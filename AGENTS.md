@@ -309,6 +309,10 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 Use `.beads/templates/bead-creation.md` for every new bead. Before creating: `bd list` + `bd search` for dedup, confirm the item is still open (closed items are in beads, not `docs/internal/explanation/design-records/index.md` — never re-create them), set type/priority, and order children with `bd dep add` so `bv` shows the work order. Descriptions are self-contained markdown: Outcome → Context (with file/section anchors) → Hooks → Tests (unit + e2e/probe, with what passing looks like). One bead, one outcome — split sequencing into separate beads. After creating, `bd show <id>` and fix anything that needs context you had to remember.
 
+For agent-written beads, identity goes in the Dolt audit trail: pass `--actor <session id>` (the `ses_…` id of the session doing the work) when creating or claiming a bead, e.g. `bd create … --actor ses_… --json` and `bd update <id> --claim --actor ses_… --json`. Without it the actor defaults to the git user name, which cannot tell which session claimed the work.
+
+When closing a bead, name the worktree the work happened in at the start of `--reason`: `bd close <id> --reason "Done in fix/ui-build-polish: <what landed>" --actor ses_…`. Use `Done in …:` rather than a bare `Done:` so a future reader can find the branch/worktree that carried the change, even after it is pruned. For work done in the main checkout, name it explicitly (`Done in master: …`) rather than leaving the worktree out.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). The engine checks are ported from the MIT-licensed `CUR_Res_CurationTools` (© 2026 Curation Services Team, Digital Research Alliance of Canada); see LICENSE for full third-party attributions.
