@@ -103,6 +103,10 @@ class ResponseSection(DetailState):
         except Exception:
             return
         if self._metadata is None:
+            try:
+                self._response_composer.set_waiting(True)
+            except Exception:
+                pass
             return
         if self._response_dirty and self._response_sections and not force:
             # Findings may have changed; keep the composer with the

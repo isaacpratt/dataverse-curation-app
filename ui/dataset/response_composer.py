@@ -195,6 +195,7 @@ class ResponseComposer(QWidget):
         self._highlights = True
         self._collapsed = False
         self._loading = False
+        self._waiting = False
         self._cards: dict[str, FindingCard] = {}
         self._rows: dict[str, ResponseRow] = {}
         self._active: str | None = None
@@ -249,7 +250,6 @@ class ResponseComposer(QWidget):
         self._empty.setObjectName("HintSM")
         self._empty.setVisible(False)
         body.addWidget(self._empty)
-
         self._footer_edit = AutoText(
             "",
             placeholder=t("detail.response.letter_footer_placeholder"),
@@ -375,6 +375,7 @@ class ResponseComposer(QWidget):
         self._ruleset = dict(ruleset or {})
         self._title = title
         self._pid = persistent_id
+        self._waiting = False
         header, footer = render_parts(self._ruleset, title, persistent_id)
         self._set_header(header)
         self._set_footer(footer)
@@ -495,7 +496,7 @@ class ResponseComposer(QWidget):
             self._rows_lay.addWidget(row)
             if section.get("included"):
                 included += 1
-        self._empty.setVisible(included == 0)
+        self._update_empty()
         self.schedule_arrows()
 
     def _rebuild_cards(self) -> None:
@@ -533,6 +534,24 @@ class ResponseComposer(QWidget):
         included = sum(1 for s in self._sections if s.get("included"))
         self._count_badge.setText(t("detail.response.active_count", included=included, total=total))
 
+    def set_waiting(self, waiting: bool) -> None:
+        """Say why the letter is empty: no metadata yet, or nothing to say."""
+        self._waiting = bool(waiting)
+        self._update_empty()
+
+    def _update_empty(self) -> None:
+        """One caption for the three empty letters, never a blank card."""
+        if self._waiting:
+            self._empty.setText(t("detail.response.letter_waiting"))
+            self._empty.setVisible(True)
+            return
+        if not self._sections:
+            self._empty.setText(t("detail.response.letter_none"))
+            self._empty.setVisible(True)
+            return
+        self._empty.setText(t("detail.response.letter_empty"))
+        self._empty.setVisible(not any(s.get("included") for s in self._sections))
+
     # -- interaction --------------------------------------------------------
     def _on_header_edited(self) -> None:
         if self._loading:
@@ -567,7 +586,7 @@ class ResponseComposer(QWidget):
         row = self._rows.get(section_id)
         if row is not None:
             row.setVisible(checked)
-        self._empty.setVisible(not any(s.get("included") for s in self._sections))
+        self._update_empty()
         self._update_counts()
         self.schedule_arrows()
         self.changed.emit()

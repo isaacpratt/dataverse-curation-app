@@ -918,6 +918,8 @@
       "letter_title": "Draft response letter",
       "letter_tip": "One editable letter to the depositor: the opening text, one paragraph per included finding, and the closing text. Edit any paragraph in place; Regenerate rebuilds the letter from the current findings and discards the edits.",
       "letter_empty": "No recommendations are included. Switch one on in Recommendations to add its paragraph here.",
+      "letter_none": "No outstanding findings — there is nothing to ask the depositor.",
+      "letter_waiting": "Load the metadata to draft the letter.",
       "letter_header_placeholder": "Opening paragraph",
       "letter_footer_placeholder": "Closing paragraph",
       "finding_toggle_tip": "Include this finding in the response letter.",
