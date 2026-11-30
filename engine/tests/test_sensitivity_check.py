@@ -5,8 +5,6 @@ Covers the CheckResult score/band/basis round-trip, the always-emit skeleton
 assessment.
 """
 
-from pathlib import Path
-
 from engine.checks.base import CheckResult
 from engine.checks.sensitivity_check import (
     BAND_NOT_SCANNED,
@@ -59,7 +57,11 @@ class TestSkeleton:
 
     def test_q1_to_q3_not_scanned(self):
         results = {r.check_id: r for r in SensitivityCheck().run_dataset([], {})}
-        for qid in ("sensitivity.human-participants", "sensitivity.indigenous-data", "sensitivity.restricted-terms"):
+        for qid in (
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+        ):
             assert results[qid].band == BAND_NOT_SCANNED
             assert results[qid].score is None
             assert results[qid].details.get("skipped") is True

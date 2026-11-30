@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from curation.storage import finding_key
+from engine.checks.sensitivity_check import result_message
 from ui.check_titles import (
     check_summary,
     check_title,
@@ -42,7 +43,6 @@ from ui.widgets import (
     set_badge_label,
     set_sheet,
 )
-from engine.checks.sensitivity_check import result_message
 
 
 class HeaderSection(DetailState):
@@ -438,7 +438,7 @@ class HeaderSection(DetailState):
             pass
 
     def _sensitivity_rows(self) -> list[Any]:
-        """The sensitivity results in the current report, in question order."""
+        """Return the sensitivity results in the current report, in question order."""
         if self._report is None:
             return []
         order = [
@@ -494,9 +494,7 @@ class HeaderSection(DetailState):
         lay = row.layout()
         assert lay is not None  # _auto_row always sets a QHBoxLayout
         # Append the chip, expander and disposition combo after the text.
-        basis_label = (
-            t("detail.sensitivity.basis", basis=basis) if basis is not None else ""
-        )
+        basis_label = t("detail.sensitivity.basis", basis=basis) if basis is not None else ""
         chip_lbl = make_badge(
             chip,
             chip=False,

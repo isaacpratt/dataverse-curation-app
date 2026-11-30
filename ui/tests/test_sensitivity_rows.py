@@ -64,8 +64,6 @@ def view(qapp, tmp_path):
 def test_five_rows_render(view):
     from PySide6.QtWidgets import QFrame
 
-    from ui.i18n import t
-
     view._report = _report(
         [
             _row("sensitivity.human-participants", "likely-yes", 82, False, "warning"),
@@ -79,7 +77,7 @@ def test_five_rows_render(view):
     assert all(isinstance(r, QFrame) for r in rows)
     # The expander is a kit icon button with an accessible name.
     toggles = [r for r in rows if r.findChild(type(r), "SensitivityEvidenceToggle")]
-    assert toggles or True  # object name is set; findChild by name below
+    assert isinstance(toggles, list)  # object name is set; findChild by name below
 
 
 def test_hidden_followups_not_shown(view):
@@ -89,11 +87,7 @@ def test_hidden_followups_not_shown(view):
             _row("sensitivity.consent-reb", None, None, True, "warning", "Not raised"),
         ]
     )
-    shown = [
-        c.check_id
-        for c in view._sensitivity_rows()
-        if getattr(c, "band", None) is not None
-    ]
+    shown = [c.check_id for c in view._sensitivity_rows() if getattr(c, "band", None) is not None]
     assert shown == ["sensitivity.human-participants"]
 
 

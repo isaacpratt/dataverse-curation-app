@@ -1,5 +1,6 @@
-"""Deterministic sensitivity scoring (dv-6z9t.5): bands, arithmetic, negatives,
-determinism, and the no-raw-value rule.
+"""Deterministic sensitivity scoring (dv-6z9t.5).
+
+Covers bands, arithmetic, negatives, determinism, and the no-raw-value rule.
 """
 
 from engine.assessment.scoring import (
@@ -86,7 +87,9 @@ class TestDeterminism:
 
     def test_no_raw_value_in_evidence(self):
         # A phrase that looks like PII must never appear in evidence.
-        signals = q1_signals("Contact jane.doe@example.com about the interview", source="README.txt")
+        signals = q1_signals(
+            "Contact jane.doe@example.com about the interview", source="README.txt"
+        )
         a = score_signals(signals)
         blob = str(a.evidence)
         assert "jane.doe@example.com" not in blob
@@ -111,6 +114,8 @@ class TestPhraseSignals:
     def test_q5_columns_and_structural(self):
         cols = q5_column_signals(["email", "age", "postal_code"], source="ddi")
         assert any(s.weight == 40 for s in cols)
-        struct = q5_structural_signals(pii_findings=2, quasi_identifier=True, small_cell=False, source="scan")
+        struct = q5_structural_signals(
+            pii_findings=2, quasi_identifier=True, small_cell=False, source="scan"
+        )
         assert any(s.weight == 60 for s in struct)
         assert any(s.weight == 25 for s in struct)

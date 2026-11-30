@@ -53,7 +53,10 @@ class TestCorroboration:
         base = evaluate_all(scan([d / "README.md"]), {"pii_finding_count": 0})
         with_pii = evaluate_all(scan([d / "README.md"]), {"pii_finding_count": 5})
         # Q1 uses PII density (+17) but Q5 findings alone do not feed back.
-        assert with_pii["sensitivity.human-participants"]["assessment"].score >= base["sensitivity.human-participants"]["assessment"].score
+        assert (
+            with_pii["sensitivity.human-participants"]["assessment"].score
+            >= base["sensitivity.human-participants"]["assessment"].score
+        )
 
 
 class TestQ3:
@@ -66,7 +69,10 @@ class TestQ3:
     def test_restricted_with_terms_is_maybe(self):
         out = evaluate_all(
             scan([]),
-            {"inventory": [{"path": "s.csv", "restricted": True}], "metadata": {"termsOfAccess": "see terms"}},
+            {
+                "inventory": [{"path": "s.csv", "restricted": True}],
+                "metadata": {"termsOfAccess": "see terms"},
+            },
         )
         # Q3 restricted-with-terms weight is 50 -> Maybe.
         assert out["sensitivity.restricted-terms"]["assessment"].band == "maybe"

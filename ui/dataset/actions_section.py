@@ -3,20 +3,17 @@
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QWidget,
 )
 
 from curation.download_manager import DownloadManager
+from curation.sensitivity import ruleset_requires
 from curation.storage import finding_key
 from engine.checks.sensitivity_check import result_message
-from curation.sensitivity import ruleset_requires
 from ui import dialogs
 from ui.dataset.state import DetailState
 from ui.download_dialog import DownloadApprovalDialog
@@ -25,7 +22,6 @@ from ui.theme import (
     FONT_SMALL,
     TEXT_AMBER,
     TEXT_MUTED,
-    TEXT_SUCCESS,
 )
 from ui.widgets import (
     add_info_tip,
@@ -35,7 +31,6 @@ from ui.widgets import (
     make_combo,
     make_field_label,
     make_multiline_input,
-    make_small_body_label,
     set_sheet,
 )
 from ui.workers import DownloadWorker
@@ -691,9 +686,9 @@ class ActionsSection(DetailState):
             answered = sum(
                 1
                 for qid in shown
-                if dispositions.get(
-                    finding_key(qid, "", result_message(by_id[qid])), {}
-                ).get("disposition")
+                if dispositions.get(finding_key(qid, "", result_message(by_id[qid])), {}).get(
+                    "disposition"
+                )
             )
             if answered >= len(shown):
                 return False, ""
@@ -706,7 +701,7 @@ class ActionsSection(DetailState):
             return False, ""
 
     def _shown_sensitivity_ids(self) -> list[str]:
-        """The sensitivity question ids that are shown (raised) in the report."""
+        """Return the sensitivity question ids that are shown (raised) in the report."""
         if self._report is None:
             return []
         order = [
@@ -717,7 +712,9 @@ class ActionsSection(DetailState):
             "sensitivity.identifier-risk",
         ]
         by_id = {c.check_id: c for c in self._report.dataset_checks}
-        return [cid for cid in order if cid in by_id and getattr(by_id[cid], "band", None) is not None]
+        return [
+            cid for cid in order if cid in by_id and getattr(by_id[cid], "band", None) is not None
+        ]
 
     def _sensitivity_verdict_state(self) -> dict[str, Any] | None:
         """Complete only when every shown question has a human disposition."""
@@ -738,8 +735,10 @@ class ActionsSection(DetailState):
         return {"complete": answered >= len(shown)}
 
     def _sensitivity_export_data(self, dispositions: dict[str, Any]) -> dict[str, Any]:
-        """The human sensitivity block for the curation record: the recorded
-        dispositions for the shown questions (dv-lrus)."""
+        """Return the human sensitivity block for the curation record.
+
+        The recorded dispositions for the shown questions (dv-lrus).
+        """
         answers: dict[str, str] = {}
         if self._report is not None:
             by_id = {c.check_id: c for c in self._report.dataset_checks}

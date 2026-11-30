@@ -104,10 +104,7 @@ def score_signals(
         authority = AUTHORITY_DOCS
     basis = round(100 * coverage * authority)
 
-    evidence = [
-        {"indicator": s.indicator, "source": s.source, "weight": s.weight}
-        for s in signals
-    ]
+    evidence = [{"indicator": s.indicator, "source": s.source, "weight": s.weight} for s in signals]
     rationale = _rationale(score, band_for(score), signals, scanned_note)
     return Assessment(
         score=score,
@@ -118,9 +115,7 @@ def score_signals(
     )
 
 
-def _rationale(
-    score: int, band: str, signals: list[Signal], scanned_note: str
-) -> str:
+def _rationale(score: int, band: str, signals: list[Signal], scanned_note: str) -> str:
     label = {
         BAND_LIKELY_NO: "Likely no",
         BAND_MAYBE: "Maybe - review",
@@ -128,7 +123,11 @@ def _rationale(
     }.get(band, band)
     head = f"{score}% {label}"
     if not signals:
-        tail = f"no matching indicator in scanned sources ({scanned_note})" if scanned_note else "no matching indicator in scanned sources"
+        tail = (
+            f"no matching indicator in scanned sources ({scanned_note})"
+            if scanned_note
+            else "no matching indicator in scanned sources"
+        )
         return f"{head}. {tail}."
     parts = "; ".join(f"{s.indicator} ({s.source}, {s.weight:+d})" for s in signals)
     return f"{head}. Indicators: {parts}."
@@ -136,7 +135,10 @@ def _rationale(
 
 # --- phrase matching -------------------------------------------------------
 
-def _compile(table: tuple[tuple[int, tuple[str, ...]], ...]) -> tuple[tuple[int, re.Pattern[str]], ...]:
+
+def _compile(
+    table: tuple[tuple[int, tuple[str, ...]], ...],
+) -> tuple[tuple[int, re.Pattern[str]], ...]:
     out: list[tuple[int, re.Pattern[str]]] = []
     for weight, phrases in table:
         alts = "|".join(re.escape(p) for p in phrases)

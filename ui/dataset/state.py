@@ -398,8 +398,11 @@ class DetailState(QWidget):
         raise NotImplementedError
 
     def _sensitivity_verdict_state(self) -> dict[str, Any] | None:
-        """The verdict's sensitivity input (complete only when every shown
-        question has a human disposition). Implemented by ActionsSection."""
+        """Return the verdict's sensitivity input.
+
+        Complete only when every shown question has a human disposition.
+        Implemented by ActionsSection.
+        """
         raise NotImplementedError
 
     def _set_auto_summary(self, text: str) -> None:

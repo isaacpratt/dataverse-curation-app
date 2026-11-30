@@ -81,9 +81,13 @@ def _human_sensitivity_block(
         token = str((dispositions.get(key) or {}).get("disposition") or "")
         if token:
             answers[qid] = token
-    if not answers and isinstance(sens.get("answers"), dict) and not any(
-        str(getattr(c, "check_id", "") or "").startswith("sensitivity.")
-        for c in (getattr(report, "dataset_checks", None) or [])
+    if (
+        not answers
+        and isinstance(sens.get("answers"), dict)
+        and not any(
+            str(getattr(c, "check_id", "") or "").startswith("sensitivity.")
+            for c in (getattr(report, "dataset_checks", None) or [])
+        )
     ):
         answers = dict(sens["answers"])
     return {

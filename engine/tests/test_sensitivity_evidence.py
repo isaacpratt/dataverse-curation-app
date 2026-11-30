@@ -1,5 +1,6 @@
-"""Shared sensitivity evidence scan (dv-6z9t.4): coverage, sampling, not-scanned,
-determinism, and read-once.
+"""Shared sensitivity evidence scan (dv-6z9t.4).
+
+Covers coverage, sampling, not-scanned, determinism, and read-once.
 """
 
 from pathlib import Path

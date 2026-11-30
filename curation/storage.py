@@ -121,9 +121,7 @@ DISPOSITION_TOKENS = (
 )
 
 
-RESOLVED_DISPOSITIONS = frozenset(
-    {"acknowledged", "wontfix", "checked-no", "checked-yes"}
-)
+RESOLVED_DISPOSITIONS = frozenset({"acknowledged", "wontfix", "checked-no", "checked-yes"})
 
 
 def finding_key(check_id: str, path: str = "", message: str = "") -> str:

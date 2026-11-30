@@ -11,9 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 from engine.assessment.evidence import DatasetEvidence, coverage_for
-from engine.assessment.lexicons import (
-    Q5_COLUMN_FRAGMENTS,
-)
 from engine.assessment.scoring import (
     BAND_NOT_SCANNED,
     Assessment,
@@ -69,9 +66,13 @@ def _corroboration(evidence: DatasetEvidence) -> tuple[list[Signal], bool, bool]
         if q4_signals(text, source=path, source_kind=kind):
             q4_present = True
     if q2_present:
-        signals.append(Signal("Indigenous-data indicator", "corroboration", Q1_CORROBORATION_Q2, "docs"))
+        signals.append(
+            Signal("Indigenous-data indicator", "corroboration", Q1_CORROBORATION_Q2, "docs")
+        )
     if q4_present:
-        signals.append(Signal("REB/consent indicator", "corroboration", Q1_CORROBORATION_Q4, "docs"))
+        signals.append(
+            Signal("REB/consent indicator", "corroboration", Q1_CORROBORATION_Q4, "docs")
+        )
     return signals, q2_present, q4_present
 
 
@@ -145,7 +146,11 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
         )
     if terms:
         return score_signals(
-            [Signal("restricted files with terms", "inventory", Q3_RESTRICTED_WITH_TERMS, "metadata")]
+            [
+                Signal(
+                    "restricted files with terms", "inventory", Q3_RESTRICTED_WITH_TERMS, "metadata"
+                )
+            ]
         )
     return score_signals(
         [Signal("restricted files without terms", "inventory", Q3_RESTRICTED_NO_TERMS, "metadata")]
@@ -191,7 +196,9 @@ def eval_identifier_risk(
     coverage = 1.0
     if evidence.tabular:
         coverage = min(coverage_for(t) for t in evidence.tabular)
-    return score_signals(signals, coverage=coverage, scanned_note=f"{len(evidence.tabular)} tabular file(s)")
+    return score_signals(
+        signals, coverage=coverage, scanned_note=f"{len(evidence.tabular)} tabular file(s)"
+    )
 
 
 def evaluate_all(
@@ -203,7 +210,7 @@ def evaluate_all(
     (False for a hidden Q4/Q5). Q1 is always evaluated first.
     """
     context = context or {}
-    q1, q2_present, q4_present = eval_human_participants(evidence, context)
+    q1, _q2_present, _q4_present = eval_human_participants(evidence, context)
     q2 = eval_indigenous_data(evidence)
     q3 = eval_restricted_terms(context)
     raise_followups = q1.score >= RAISE_THRESHOLD

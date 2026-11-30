@@ -66,7 +66,7 @@ class DatasetEvidence:
         return [(d.path, d.text) for d in self.docs]
 
     def manifest(self) -> dict[str, Any]:
-        """A serializable summary of what was scanned (no raw values)."""
+        """Return a serializable summary of what was scanned (no raw values)."""
         return {
             "seed": self.seed,
             "docs": [d.path for d in self.docs],
@@ -100,7 +100,9 @@ def _profile_tabular(path: Path) -> TabularProfile:
     try:
         raw = path.read_bytes()
     except OSError:
-        return TabularProfile(path=str(path), columns=[], rows_scanned=0, total_rows=0, sampled=False, readable=False)
+        return TabularProfile(
+            path=str(path), columns=[], rows_scanned=0, total_rows=0, sampled=False, readable=False
+        )
     text = raw.decode("utf-8", errors="replace")
     reader = csv.reader(io.StringIO(text))
     try:
@@ -149,9 +151,7 @@ def scan(files: list[Path]) -> DatasetEvidence:
             if text is None:
                 evidence.unreadable.append(str(path))
                 continue
-            evidence.docs.append(
-                DocEvidence(path=str(path), text=text, lines=text.splitlines())
-            )
+            evidence.docs.append(DocEvidence(path=str(path), text=text, lines=text.splitlines()))
             continue
         # Non-text, non-tabular files are not scanned for sensitivity text.
     return evidence

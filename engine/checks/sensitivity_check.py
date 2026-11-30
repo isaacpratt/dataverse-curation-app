@@ -47,7 +47,7 @@ BAND_NOT_SCANNED = "not-scanned"
 
 
 def _skipped_follow_up(check_id: str) -> CheckResult:
-    """An internal skip for a follow-up that is not raised (hidden in the UI)."""
+    """Return an internal skip for a follow-up that is not raised (hidden in the UI)."""
     return CheckResult(
         check_id=check_id,
         level="warning",
@@ -73,7 +73,7 @@ def _result(check_id: str, assessment: Any, message: str) -> CheckResult:
 
 
 def result_message(result: CheckResult) -> str:
-    """The stable message a result is keyed by (matches the row's key).
+    """Return the stable message a result is keyed by (matches the row's key).
 
     The disposition key is ``finding_key(check_id, "", message)``; using the
     same helper in the UI and the gate keeps the key stable across re-runs.
