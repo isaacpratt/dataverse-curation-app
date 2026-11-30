@@ -680,9 +680,7 @@ class HeaderSection(DetailState):
                 self._report,
                 self._completeness_full,
                 self._dispositions_map(),
-                self._sensitivity_verdict_state()
-                if hasattr(self, "_sensitivity_verdict_state")
-                else None,
+                self._sensitivity_verdict_state(),
             )
             faces = {
                 "ready": (SURFACE_TINT, STATE_SUCCESS_GRAPHIC, TEXT_SUCCESS, "check"),

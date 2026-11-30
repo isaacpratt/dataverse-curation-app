@@ -98,6 +98,17 @@ class TestQ2:
 
 
 class TestCheckEmits:
+    def test_pii_count_raises_q5(self, tmp_path):
+        """dv-8492: pii_finding_count in context fires Q5's +60 signal."""
+        d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
+        ctx = {"pii_finding_count": 3}
+        out = evaluate_all(scan([d / "README.md"]), ctx)
+        q1 = out["sensitivity.human-participants"]["assessment"]
+        assert q1.score >= RAISE_THRESHOLD
+        assert out["sensitivity.identifier-risk"]["raised"] is True
+        q5 = out["sensitivity.identifier-risk"]["assessment"]
+        assert any(e["weight"] == 60 for e in q5.evidence)
+
     def test_check_emits_five_ids(self, tmp_path):
         d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
         results = SensitivityCheck().run_dataset([d / "README.md"], {})

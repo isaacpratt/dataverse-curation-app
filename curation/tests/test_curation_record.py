@@ -82,7 +82,7 @@ class TestExportRecord:
         disp = json.loads((record / "dispositions.json").read_text(encoding="utf-8"))
         assert disp[key]["note"] == "contact person"
         sens = json.loads((record / "sensitivity.json").read_text(encoding="utf-8"))
-        assert sens["human"]["answers"]["human-subjects"] == "yes"
+        assert sens["human"]["answers"] == {"human-subjects": "yes"}
         assert sens["automated"] == []
         st.close()
 
@@ -118,7 +118,7 @@ class TestExportRecord:
         sens = json.loads((record / "sensitivity.json").read_text(encoding="utf-8"))
         assert sens["automated"][0]["check_id"] == "sensitivity.human-participants"
         assert sens["automated"][0]["score"] == 82
-        assert sens["human"]["answers"]["human-subjects"] == "yes"
+        assert sens["human"]["answers"] == {}
         index = json.loads((record / "index.json").read_text(encoding="utf-8"))
         assert index["sensitivity_scored"] == 1
         st.close()
