@@ -681,6 +681,8 @@ class ActionsSection(DetailState):
         try:
             if not ruleset_requires(self._ruleset):
                 return False, ""
+            if self._report is None:
+                return False, ""
             shown = self._shown_sensitivity_ids()
             if not shown:
                 return False, ""
