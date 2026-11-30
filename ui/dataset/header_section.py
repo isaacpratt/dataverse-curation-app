@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QWidget,
 )
 
 from curation.storage import finding_key
@@ -19,7 +20,6 @@ from ui.dataset.helpers import _pill_state
 from ui.dataset.state import DetailState
 from ui.i18n import t
 from ui.theme import (
-    ACTIVE_THEME,
     BORDER_SUBTLE,
     STATE_ERROR_BG,
     STATE_ERROR_BORDER,
@@ -32,7 +32,6 @@ from ui.theme import (
     TEXT_MUTED,
     TEXT_SUCCESS,
     selectable_labels,
-    surface_frame_qss,
 )
 from ui.widgets import (
     make_action_button,
@@ -41,6 +40,7 @@ from ui.widgets import (
     make_icon_button,
     make_small_body_label,
     set_badge_label,
+    set_sheet,
 )
 from engine.checks.sensitivity_check import result_message
 
@@ -265,6 +265,8 @@ class HeaderSection(DetailState):
                 item = self._auto_body.takeAt(i)
                 w = item.widget() if item is not None else None
                 if w is not None:
+                    w.hide()
+                    w.setParent(None)
                     w.deleteLater()
             if not files:
                 self._finding_keys = []
@@ -290,15 +292,28 @@ class HeaderSection(DetailState):
                     c for f in self._report.files for c in f.checks
                 ]
                 summary = summarize(all_results)
-                self._set_auto_summary(
-                    t(
-                        "detail.auto_checks.summary_counts",
-                        passed=summary["passed"],
-                        warnings=summary["failed-warning"],
-                        errors=summary["failed-error"],
-                        skipped=summary["skipped"],
-                    )
+                total_checks = (
+                    summary["passed"]
+                    + summary["failed-warning"]
+                    + summary["failed-error"]
+                    + summary["skipped"]
                 )
+                base = t(
+                    "detail.auto_checks.summary_counts",
+                    passed=summary["passed"],
+                    total=total_checks,
+                )
+                detail = t(
+                    "detail.auto_checks.summary_breakdown",
+                    warnings=summary["failed-warning"],
+                    errors=summary["failed-error"],
+                    skipped=summary["skipped"],
+                )
+                self._auto_summary_detail = detail
+                self._set_auto_summary(base)
+                # The one-line summary is N/M; the full breakdown and the
+                # resolved roll-up stay reachable in the tooltip.
+                self._auto_summary.setToolTip(base + " · " + detail)
                 from engine.status import classify
 
                 # Findings carry a stable disposition key (dv-32x): failed
@@ -576,10 +591,13 @@ class HeaderSection(DetailState):
         set_badge_label(pill, text, label=label)
 
     def _status_context(self) -> str:
-        """Short count detail for the compact widget, from state in memory."""
-        staged = int(getattr(self, "_staged_n", 0) or 0)
-        total = int(getattr(self, "_staged_total", 0) or 0)
-        return f"{staged}/{total}" if total else ""
+        """No count detail: the status line owns one full-width message.
+
+        A bare ``n/N`` beside the message was the leftover ``20/20`` element
+        users kept seeing (dv-4dg5); counts already live in the metadata and
+        file cards.
+        """
+        return ""
 
     def _refresh_rail_counts(self, summary: Any = None) -> None:
         """Feed the rail's result pills from every check family (dv-gfx.14).
@@ -663,10 +681,11 @@ class HeaderSection(DetailState):
         self._verdict_label.setTextFormat(Qt.TextFormat.RichText)
         self._verdict_label.setWordWrap(True)
         lay.addWidget(self._verdict_label)
-        lay.addStretch(1)
+        # The action chips (required/recommended changes) are the right-hand
+        # content; no extra stretch, so they sit next to the label.
         self._verdict_chips = QHBoxLayout()
         self._verdict_chips.setSpacing(6)
-        lay.addLayout(self._verdict_chips)
+        lay.addLayout(self._verdict_chips, 1)
         card.setToolTip(t("detail.verdict.banner_tip"))
         return card
 
@@ -688,25 +707,40 @@ class HeaderSection(DetailState):
                 "blocked": (STATE_ERROR_BG, STATE_ERROR_BORDER, TEXT_DANGER, "octagon-x"),
                 "unreviewed": (SURFACE_SUBTLE, BORDER_SUBTLE, TEXT_MUTED, "circle-dashed"),
             }
-            bg, border, ink, icon_name = faces.get(verdict.level, faces["unreviewed"])
-            self._verdict_card.setStyleSheet(
-                surface_frame_qss(bg, border, selector="QFrame#VerdictCard", theme=ACTIVE_THEME)
+            face_roles = {
+                "ready": ("SURFACE_TINT", "STATE_SUCCESS_GRAPHIC"),
+                "revisions": ("SURFACE_TINT", "STATE_WARNING_GRAPHIC"),
+                "blocked": ("STATE_ERROR_BG", "STATE_ERROR_BORDER"),
+                "unreviewed": ("SURFACE_SUBTLE", "BORDER_SUBTLE"),
+            }
+            _bg, _border, ink, icon_name = faces.get(verdict.level, faces["unreviewed"])
+            bg_role, border_role = face_roles.get(verdict.level, face_roles["unreviewed"])
+            set_sheet(
+                self._verdict_card,
+                "surface_frame",
+                bg_role,
+                border_role,
+                selector="QFrame#VerdictCard",
             )
             try:
                 self._verdict_icon.setPixmap(_icon(icon_name, color=ink).pixmap(18, 18))
             except Exception:
                 pass
+            # The label is body ink, not the state colour: the state reads
+            # from the border and the mark, and coloured label text on the
+            # tint measured 4.31:1 (ready) and 4.23:1 (revisions) against
+            # the 4.5:1 floor. Body ink on the same tints is 13-15:1.
             self._verdict_label.setText(
-                f"<span style='color: {ink};'>"
-                + t(_VERDICT_LEVEL_KEYS.get(verdict.level, "detail.verdict.level_unreviewed"))
-                + "</span>"
+                t(_VERDICT_LEVEL_KEYS.get(verdict.level, "detail.verdict.level_unreviewed"))
             )
             while self._verdict_chips.count():
                 item = self._verdict_chips.takeAt(0)
                 w = item.widget() if item is not None else None
                 if w is not None:
+                    w.hide()  # never paint at the old geometry while pending deletion
                     w.setParent(None)  # unparent now; deleteLater is async
                     w.deleteLater()
+            chips: list[QWidget] = []
             for reason in verdict.reasons:
                 key = _VERDICT_REASON_KEYS.get(reason.key)
                 if not key:
@@ -715,6 +749,14 @@ class HeaderSection(DetailState):
                 chip.setToolTip(t("detail.verdict.banner_tip"))
                 chip.clicked.connect(lambda _c=False, tgt=reason.target: self._on_verdict_chip(tgt))
                 self._verdict_chips.addWidget(chip)
+                chips.append(chip)
+            # The unified status element shows the required/recommended
+            # actions once the run is over, with the bar folded away
+            # (2026-11-24).
+            status = getattr(self, "_status_widget", None)
+            if status is not None:
+                status.set_chips(chips)
+                status._bar.hide()
         except Exception:
             pass
 

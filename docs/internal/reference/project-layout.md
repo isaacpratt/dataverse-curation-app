@@ -12,10 +12,10 @@ Facts about the repository's structure, tasks and test roots. Task recipes live 
 | File / directory | Role |
 | --- | --- |
 | `main.py` | `--headless`/`--out`/`--format`/`--persistent-id`/`--export-record`/`--config`/`--dataverse`/`--gallery`; lazy Qt (TYPE_CHECKING-only at import); sibling-libs loader (exe dir and its parent); exits 0/1/2; MainWindow with TopNav + QStackedWidget (dashboard/detail/settings/review-config/about/log) |
-| `config.example.json` | Configuration template (see [Configuration reference](configuration.md)) |
+| `config.example.json` | Configuration template (see [Configuration reference](../../reference/configuration.md)) |
 | `curation/startup_probe.py` | Opt-in `DOCENT_STARTUP_LOG` phase timings (process start → first paint); no-op unless the variable is set. The only `tools/`-origin module that became app code, because `main.py` and `ui/dashboard.py` import it at runtime |
 | `curation/config.py` | `DataverseConfig` (base_url, token, collection alias), `AppConfig` (workspace, tesseract, exiftool), `Config.load/save`, `resolve_config_path()` (legacy candidates: CWD → exe dir → exe parent → exe grandparent; a new portable file lands in the exe parent), `PRESETS`, DATAVERSE_* env overrides |
-| `curation/client/` | `DataverseClient` (`client.py`, `http.py`, `downloads.py`, `parsers.py`, `caches.py`, `constants.py`, `errors.py`, `refusals.py`, `access.py`) — total-driven discovery (`_search_page` → rows + `total_count`) and pooled inventory enrichment (`enrich_datasets_with_inventory`); endpoints in [Dataverse API](dataverse-api.md) |
+| `curation/client/` | `DataverseClient` (`client.py`, `http.py`, `downloads.py`, `parsers.py`, `caches.py`, `constants.py`, `errors.py`, `refusals.py`, `access.py`) — total-driven discovery (`_search_page` → rows + `total_count`) and pooled inventory enrichment (`enrich_datasets_with_inventory`); endpoints in [Dataverse API](../../reference/dataverse-api.md) |
 | `curation/download_manager.py` | `quote`/`quote_from`, `missing_files`/`is_fully_staged`, `approve_and_download` (+ `download_originals`), `verify` → `(ok, problems, warnings)`, zip-slip guard, per-dataset cache, per-PID download locks |
 | `curation/metadata_check.py` | `PROFILES`, `DEFAULT_PROFILE="McMaster"`, `check_metadata_completeness`, ORCID regex, `requirements_profiles.json` support |
 | `curation/review_rules.py` | `RULESETS_VERSION=2`, `FIELD_CATALOG`, builtin McMaster/Minimal rulesets, per-Dataverse assignment, content-rule evaluation |
@@ -27,7 +27,7 @@ Facts about the repository's structure, tasks and test roots. Task recipes live 
 | `engine/checks/base.py` | `Check` base + `CheckResult` dataclass with `to_dict`/`from_dict` |
 | `engine/checks/<format>_check.py` | 24 modules (csv, xlsx, sav, dta, sas7bdat, json, xml, ipynb, sqlite, hdf5, nc, gpkg, tiff, images, pdf, text, code, secret, containers, fastq, extensions, access, varmeta, readme); lazy heavy imports |
 | `engine/checks/_util.py` | `missing_library`, `skipped`, `detect_encoding`, `find_emails`/`find_pii` (piigex `regions=["intl"]` + CA postal/SIN; foreign national IDs disabled), `pii_result` |
-| `engine/checks/__init__.py` | Registry auto-built from `_MODULES` (24 keys) — see [Check ID index](checks.md#check-id-index) |
+| `engine/checks/__init__.py` | Registry auto-built from `_MODULES` (24 keys) — see [Check ID index](../../reference/checks.md#check-id-index) |
 | `engine/checks/guidance.py` | Per-check "Why this matters" / "How to fix" registry |
 | `engine/constants.py` | `EngineCaps` scan caps (samples, rows, members, pixels…) |
 | `engine/status.py` | `classify`/`summarize`/`file_status`/`status_label` badge taxonomy |
@@ -39,7 +39,7 @@ Facts about the repository's structure, tasks and test roots. Task recipes live 
 | `ui/table_layout.py` | The table layout controller: one per header; persists user gestures only (programmatic changes run inside `suppressed()`); owns the save, restore and reset |
 | `tools/probes/` | Offscreen UI probes (queue columns, manifest columns, page headings, card corner, buttons, gallery) — each against a throwaway workspace; the same contracts live in `ui/tests/` |
 | `tools/` (grouped helpers) | `build/` (PyInstaller, Velopack, version tag, smoke, clean), `audit/` (OSV scan, SBOM, licenses, NOTICE, complexity), `docs/` (link check), `perf/` (measured constants), `probes/`, `tests/` — see `tools/README.md` for the script-to-poe-task index |
-| `ui/` | `widgets.py` kit; `main_window.py`; `dashboard.py` (COLUMNS 12, `_SortItem`, cache-first + `diff_dashboard_datasets`); `dataset/` (the dataset detail page — see below); `review_config.py`; `settings_dialog.py`; `about_pane.py`; `workers.py` (5 QThreads); `dialogs.py`; `workflow.py` (Qt-free step derivation); `checks_tree.py`; `icons.py`; `log_panel.py` (LogPage); `download_dialog.py`; `i18n.py` + `assets/strings.json` (interface text); `status_text.py` (check taxonomy → display text); `theme.py` (single-source tokens, `asset_path()`/`mark_icon_path()`); `gallery.py` (component gallery) |
+| `ui/` | `widgets.py` kit; `main_window.py`; `dashboard.py` (COLUMNS 12, `_SortItem`, cache-first + `diff_dashboard_datasets`); `dataset/` (the dataset detail page — see below); `review_config.py`; `settings_dialog.py`; `about_pane.py`; `workers.py` (5 QThreads); `dialogs.py`; `workflow.py` (Qt-free step derivation); `checks_tree.py`; `icons.py`; `log_panel.py` (LogPage); `download_dialog.py`; `i18n.py` + `assets/strings.json` (interface text); `assets/fonts/` (bundled Inter, Fraunces, JetBrains Mono + OFL licences); `status_text.py` (check taxonomy → display text); `theme.py` (single-source tokens, `asset_path()`/`mark_icon_path()`); `gallery.py` (component gallery) |
 | `ui/dataset/` | The dataset detail page: `page.py` is the facade (layout, splitter, signals) over ten section mixins — `metadata_section.py`, `metadata_load.py`, `checks_section.py`, `files_section.py`, `versions_section.py`, `log_rail.py`, `response_section.py`, `actions_section.py`, `header_section.py`, `workflow_section.py` — over the shared contract in `state.py` (`DetailState`) and formatting helpers in `helpers.py`. The facade is imported as `from ui.dataset import DatasetDetailView` |
 
 ## Test roots
@@ -91,9 +91,12 @@ Probes in `tools/probes/` are pixel-and-geometry checks run offscreen against a 
 | `probe_manifest_columns.py` | The manifest fits, persists the user's widths, resets |
 | `probe_headings.py` | Every full-page heading wears the same token |
 | `probe_card_corner.py` | A card's bottom-right corner stays connected |
+| `probe_theme_switch.py` | A live light↔dark switch repaints every scoped sheet in a real window (page backgrounds, cards, bands, pills, search fields, chips, badges, check rows, window chrome) and re-tints Lucide glyphs, model-item glyphs and the painted ring |
 | other probes | Auto-Checks and Metadata rows, Extensions table, finding dispositions, preview card, About updates section, navigation rail, review rules table, gallery input controls, icon sheet, review-row selection, the two rule cards, entry-check params form, the two check sections |
 
 `tools/probes/_common.py:boot()` points `cfg.app.workspace` at a fresh temp directory and applies the theme; every probe goes through it and stubs out anything that would reach the network. Qt messages are classified: two environment messages are allowed (`QFontDatabase: Cannot find font directory`, `This plugin does not support propagateSizeHints()`); anything else fails the run. The same contracts live in `ui/tests/` as pytest suites (`test_table_layout.py`, `test_table_geometry.py`, `test_page_headings.py`, `test_type_scale.py`, `test_contrast.py`, `test_kit_stylesheets.py`, `test_theme_conformance.py`, `test_strings.py`, `test_gallery_contract.py`).
+
+Live-theme coverage is deliberately split. `ui/tests/test_dark_mode.py` makes one light→dark→light switch over a small harness holding one of each scoped sheet kind, plus the non-widget surfaces (widget glyph, model-item glyph, painted ring). `probe_theme_switch.py` keeps the end-to-end check on a real `MainWindow` with the dashboard, settings, about and review pages. Pytest alone does not exercise every view's scoped sheet, so run both gates; when a view gains a new sheet kind, add it to the harness. Gallery-building tests stub application theme application for the same reason — the gallery switches `ACTIVE_THEME` for each column, and re-polishing the whole app adds minutes to the suite without checking anything.
 
 ## Interface text (string catalogue)
 
@@ -129,6 +132,6 @@ Warm onedir launches reach first paint in roughly 0.9–1.1 s on the reference m
 
 ## See also
 
-- [Checks reference](checks.md)
-- [Configuration reference](configuration.md)
-- [Glossary](glossary.md)
+- [Checks reference](../../reference/checks.md)
+- [Configuration reference](../../reference/configuration.md)
+- [Glossary](../../reference/glossary.md)

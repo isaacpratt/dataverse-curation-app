@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QScrollArea,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -42,9 +43,8 @@ from ui.i18n import t
 from ui.table_layout import TableLayout
 from ui.theme import (
     ACTIVE_THEME,
-    FONT_CAPTION,
+    FONT_SMALL,
     enable_list_copy,
-    page_background_qss,
     selectable_labels,
     transparent_surface_qss,
 )
@@ -57,6 +57,8 @@ from ui.widgets import (
     make_body_label,
     make_multiline_input,
     make_page_heading,
+    set_icon,
+    set_sheet,
 )
 from ui.workers import (
     CheckWorker,
@@ -175,8 +177,10 @@ class DatasetDetailView(
         # One page-background rule for the view and every page surface it
         # hosts (top bar, stacked pages, canvases); the scroll areas that
         # carry them come with the rule.
-        self.setStyleSheet(
-            page_background_qss(
+        set_sheet(
+            self,
+            "page_background",
+            (
                 "DetailView",
                 "DetailTopBar",
                 "DetailPages",
@@ -184,8 +188,7 @@ class DatasetDetailView(
                 "DetailResponsePage",
                 "DetailResponseInner",
                 "Canvas",
-                theme=ACTIVE_THEME,
-            )
+            ),
         )
         self.setAutoFillBackground(False)
 
@@ -193,12 +196,16 @@ class DatasetDetailView(
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # ---- Fixed page header (title, actions, status) ----
+        # ---- Fixed page header: the section rail only ----
+        # The title, chips and actions live at the top of the scrolling main
+        # column (2026-11-24), so only the rail stays pinned here.
         top = QWidget()
         top.setObjectName("DetailTopBar")
         top_lay = QVBoxLayout(top)
-        top_lay.setContentsMargins(24, 16, 24, 8)
-        top_lay.setSpacing(8)
+        # Breathe around the rail: it is a white band on the page, not a
+        # second nav bar glued to the window chrome (2026-11-25).
+        top_lay.setContentsMargins(0, 8, 0, 8)
+        top_lay.setSpacing(0)
         root.addWidget(top)
 
         # ---- Pages: Review (existing assessment layout) + Response (draft) ----
@@ -212,6 +219,9 @@ class DatasetDetailView(
 
         # ---- Content row: scrolling main column + sticky sidebar ----
         content_row = QHBoxLayout(review_page)
+        # The sidebar's own host adds the air on its left and right; the
+        # row keeps its original geometry so the main column still fits at
+        # the 960px floor (2026-11-25).
         content_row.setContentsMargins(0, 0, 0, 0)
         content_row.setSpacing(0)
 
@@ -227,6 +237,8 @@ class DatasetDetailView(
         canvas_lay = QVBoxLayout(canvas)
         canvas_lay.setContentsMargins(24, 12, 12, 24)
         canvas_lay.setSpacing(20)
+        # The page header (title, chips, actions) scrolls with the column.
+        self._canvas_lay = canvas_lay
         # Main column takes the lion's share so the File Manifest tree
         # gets real horizontal room (sidebar stays 280–400 on its own).
         content_row.addWidget(main_scroll, 5)
@@ -238,7 +250,16 @@ class DatasetDetailView(
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_scroll.setMinimumWidth(280)
         side_scroll.setMaximumWidth(400)
-        content_row.addWidget(side_scroll, 2)
+        # The host owns the left/right air around the card. It folds with
+        # the scroll area so no empty gutter remains at narrow widths.
+        side_host = QWidget()
+        side_host.setObjectName("DetailSideHost")
+        side_host_lay = QVBoxLayout(side_host)
+        side_host_lay.setContentsMargins(12, 0, 12, 0)
+        side_host_lay.setSpacing(0)
+        side_host_lay.addWidget(side_scroll)
+        content_row.addWidget(side_host, 2)
+        self._side_host = side_host
         self._side_scroll = side_scroll
         # None = the width decides (the sidebar folds away below
         # _SIDEBAR_COLLAPSE_BELOW); True/False = the user decided.
@@ -281,9 +302,7 @@ class DatasetDetailView(
         self._id_badge.setCursor(Qt.CursorShape.PointingHandCursor)
         self._id_badge.setToolTip(self._pid)
         try:
-            from ui.icons import role_icon as _link_icon
-
-            self._id_badge.setIcon(_link_icon("open_external", size=14))
+            set_icon(self._id_badge, "open_external", size=14)
         except Exception:
             pass
         badge_row.addWidget(self._id_badge)
@@ -320,9 +339,7 @@ class DatasetDetailView(
         self._record_btn.setToolTip(t("detail.header.export_record_tip"))
         self._record_btn.clicked.connect(self._on_export_record)
         try:
-            from ui.icons import role_icon as _export_icon
-
-            self._record_btn.setIcon(_export_icon("export", size=14))
+            set_icon(self._record_btn, "export", size=14)
         except Exception:
             pass
         actions_row.addWidget(self._record_btn)
@@ -332,9 +349,7 @@ class DatasetDetailView(
         self._check_btn.setToolTip(t("detail.header.run_checks_tip"))
         self._check_btn.clicked.connect(self._on_run_checks)
         try:
-            from ui.icons import role_icon as _run_icon
-
-            self._check_btn.setIcon(_run_icon("run", size=14))
+            set_icon(self._check_btn, "run", size=14)
         except Exception:
             pass
         actions_row.addWidget(self._check_btn)
@@ -353,11 +368,9 @@ class DatasetDetailView(
         # rail is navigation, this is chrome (dv-6wb).
         self._sidebar_toggle_btn = make_action_button("", kind="secondary", size="md")
         try:
-            from ui.icons import role_icon as _side_icon
-
             # Sidebar is open by default (_sidebar_collapsed = False), so the
             # toggle shows the "collapse" icon (sidebar_hide = panel-right-close).
-            self._sidebar_toggle_btn.setIcon(_side_icon("sidebar_hide"))
+            set_icon(self._sidebar_toggle_btn, "sidebar_hide")
         except Exception:
             self._sidebar_toggle_btn.setText(t("detail.sidebar.collapse_a11y"))
         self._sidebar_toggle_btn.setToolTip(t("detail.sidebar.collapse_tip"))
@@ -365,7 +378,7 @@ class DatasetDetailView(
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
         actions_row.addWidget(self._sidebar_toggle_btn)
         header_row.addLayout(actions_row, 0)
-        top_lay.addLayout(header_row)
+        self._canvas_lay.addLayout(header_row)
 
         # Middle band: identity left, compact status widget right. The widget
         # is hidden while idle, so this band costs the same as the old title
@@ -381,17 +394,29 @@ class DatasetDetailView(
         self._depositor_lbl = make_body_label(t("detail.header.loading_metadata"), wrap=False)
         identity_col.addWidget(self._depositor_lbl)
         middle_row.addLayout(identity_col, 1)
+        self._canvas_lay.addLayout(middle_row)
+        # The status owns a full-width row of its own: words, then bar, then
+        # the findings buttons — never squeezed beside the title (2026-11-25).
         self._status_widget = StatusWidget()
-        middle_row.addWidget(self._status_widget, 0)
-        top_lay.addLayout(middle_row)
+        self._canvas_lay.addWidget(self._status_widget)
+        # The unified element lives in the scrolling header; the verdict
+        # refresh feeds its action chips (2026-11-24).
+        self._refresh_verdict()
         # Called last: needs _depositor_lbl/_title_lbl to exist, and cached
         # metadata makes `meta` truthy immediately.
         self._update_header_link(None)
 
-        # The rail shades the view on screen (dv-gfx.4) and takes a shadow
-        # once the column scrolls under it (dv-gfx.15).
+        # The rail is a white band with a hairline and a soft shadow under it
+        # (dv-gfx.4, 2026-11-25). The shadow is always on: it is the band's
+        # elevation, not a signal that the column has scrolled.
         self._rail.set_active_step("dataset_checks")
         self._rail_scrolled = False
+        try:
+            from ui.theme import apply_elevation
+
+            apply_elevation(self._rail, blur=12, dy=3, alpha=26)
+        except Exception:
+            pass
         try:
             self._scroll.verticalScrollBar().valueChanged.connect(self._sync_rail_shadow)
         except Exception:
@@ -405,14 +430,20 @@ class DatasetDetailView(
         main_wrap.setSpacing(20)
         main_wrap.setContentsMargins(0, 0, 0, 0)
         self._main_wrap = main_wrap
+        # The header (title/actions) scrolls with the column, above the
+        # cards (2026-11-24).
+        self._canvas_lay.addLayout(main_wrap)
 
         # Depositor follow-up banner (dv-5eg): shown while a revisions
         # decision is awaiting the depositor, and again once the draft moves.
         self._follow_up_card = self._build_follow_up_card()
         main_wrap.addWidget(self._follow_up_card)
 
+        # The verdict is folded into the unified status element in the page
+        # header (2026-11-24); the card is kept only as a hidden handle for
+        # callers that reach for it.
         self._verdict_card = self._build_verdict_card()
-        main_wrap.addWidget(self._verdict_card)
+        self._verdict_card.setVisible(False)
 
         # Dataset checks section: Load/Reload Metadata sits on the card's
         # own header line, and the metadata checklist and the automated
@@ -455,9 +486,7 @@ class DatasetDetailView(
         )
         self._raw_btn.clicked.connect(self._toggle_raw)
         try:
-            from ui.icons import icon as _rw_icon
-
-            self._raw_btn.setIcon(_rw_icon("chevron-right"))
+            set_icon(self._raw_btn, "chevron-right")
         except Exception:
             pass
         main_wrap.addWidget(self._raw_btn)
@@ -465,42 +494,66 @@ class DatasetDetailView(
             read_only=True,
             mono=True,
             min_height=180,
-            font_size=FONT_CAPTION,
+            font_size=FONT_SMALL,
         )
         self._raw_view.setVisible(False)
         main_wrap.addWidget(self._raw_view)
 
         main_container = QWidget()
-        main_container.setLayout(main_wrap)
         main_container.setObjectName("DetailMainContainer")
         main_container.setStyleSheet(
             transparent_surface_qss("DetailMainContainer", theme=ACTIVE_THEME)
         )
-        canvas_lay.addWidget(main_container)
+        # main_wrap was added to the canvas above; the container is only a
+        # handle for the section (kept for callers that reach for it).
 
-        # SIDEBAR (right, sticky): the sticky rail is the navigation map;
-        # the sidebar keeps only chrome (preview, dataset log) + fold toggle.
-        # (Assessment Action moved to the Response page.)
+        # SIDEBAR (right): one card, with its tab bar as the card header and
+        # the tabbed panels as its body (2026-11-25). The card stops halfway
+        # down the page instead of stretching with the main column.
         side_wrap = QVBoxLayout()
-        side_wrap.setSpacing(20)
-        side_wrap.setContentsMargins(12, 12, 24, 24)
+        side_wrap.setSpacing(0)
+        side_wrap.setContentsMargins(0, 0, 0, 0)
         self._side_wrap = side_wrap
+
+        self._side_tabs = QTabWidget()
+        self._side_tabs.setObjectName("DetailSideTabs")
 
         # In-app file preview (dv-koz): shows the head of the file the
         # curator clicked in the manifest; degrades to Missing-library
         # notices or an Open-folder fallback when it can't render.
         self._preview_card = self._build_preview_card()
-        side_wrap.addWidget(self._preview_card)
+        self._side_tabs.addTab(self._preview_card, t("detail.sections.preview"))
 
         # Version log between the preview and the dataset log (dv-gfx.6):
         # the sidebar reads preview → versions → log, most context first.
         self._version_card = self._build_version_card()
-        side_wrap.addWidget(self._version_card)
+        self._side_tabs.addTab(self._version_card, t("detail.sections.version_log"))
 
         self._dataset_log_card = self._build_dataset_log_card()
-        # Stretch factor 1: the log owns the sidebar's free vertical space
-        # so the timeline reads without constant scrolling.
-        side_wrap.addWidget(self._dataset_log_card, 1)
+        self._side_tabs.addTab(self._dataset_log_card, t("detail.sections.dataset_log"))
+
+        # The tabs ARE the sidebar's header: put them in a card so the
+        # whole panel reads as one surface with a header, not a bare tab
+        # widget stuck to the page edge.
+        side_card = QFrame()
+        side_card.setObjectName("Card")
+        side_card_lay = QVBoxLayout(side_card)
+        side_card_lay.setContentsMargins(0, 0, 0, 0)
+        side_card_lay.setSpacing(0)
+        side_card_lay.addWidget(self._side_tabs)
+        set_sheet(side_card, "card")
+        try:
+            from ui.theme import apply_elevation
+
+            apply_elevation(side_card)
+        except Exception:
+            pass
+        self._side_card = side_card
+
+        side_wrap.addWidget(side_card, 0, Qt.AlignmentFlag.AlignTop)
+        # The leftover page height stays empty below the card: the sidebar
+        # never claims the full column (2026-11-25).
+        side_wrap.addStretch(1)
 
         side_container = QWidget()
         side_container.setLayout(side_wrap)
@@ -509,6 +562,7 @@ class DatasetDetailView(
             transparent_surface_qss("DetailSideContainer", theme=ACTIVE_THEME)
         )
         side_scroll.setWidget(side_container)
+        side_scroll.setWidgetResizable(True)
 
         # Response page (second page per dataset) + register both pages.
         self._response_page = self._build_response_page()
@@ -611,37 +665,48 @@ class DatasetDetailView(
         except Exception:
             pass
 
+        # These cards sit flush under the tab bar: their header top corners
+        # must be square so no notch appears inside the sidebar (dv-0aoh).
+        # Applied after every builder has run, so a later repaint cannot
+        # restore the rounded standalone-card face.
+        for _card in (self._preview_card, self._version_card, self._dataset_log_card):
+            _card.setProperty("nestedCard", True)
+            set_sheet(_card, "card")
+
         self._install_shortcuts()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._sync_sidebar_height()
         self._sync_sidebar()
         self._sync_rail_shadow()
 
-    def _sync_rail_shadow(self) -> None:
-        """Shadow under the rail once the column has scrolled (dv-gfx.15).
+    def _sync_sidebar_height(self) -> None:
+        """Cap the sidebar card at roughly half the page height.
 
-        The rail sits above the scrolling canvas, so it never moves; the
-        shadow is the cue that the page has slid under it.
+        The main column scrolls; the sidebar is a compact companion card,
+        not a second full-height column (2026-11-25).
+        """
+        card = getattr(self, "_side_card", None)
+        if card is None:
+            return
+        half = max(360, int(self.height() * 0.5))
+        card.setMaximumHeight(half)
+
+    def _sync_rail_shadow(self) -> None:
+        """Keep the rail's soft shadow in place (2026-11-25).
+
+        The band reads as a floating white surface at all times, not only
+        after the column scrolls; ``apply_elevation`` reuses the effect so
+        this stays a no-cost idempotent repaint.
         """
         rail = getattr(self, "_rail", None)
-        scroll = getattr(self, "_scroll", None)
-        if rail is None or scroll is None:
+        if rail is None:
             return
-        try:
-            scrolled = scroll.verticalScrollBar().value() > 0
-        except Exception:
-            scrolled = False
-        if scrolled == bool(getattr(self, "_rail_scrolled", False)):
-            return
-        self._rail_scrolled = scrolled
         try:
             from ui.theme import apply_elevation
 
-            if scrolled:
-                apply_elevation(rail, blur=12, dy=3, alpha=26)
-            else:
-                rail.setGraphicsEffect(None)
+            apply_elevation(rail, blur=12, dy=3, alpha=26)
         except Exception:
             pass
 
@@ -716,11 +781,13 @@ class DatasetDetailView(
             # the state hasn't changed (dv-3d0.1).
             self._sidebar_collapsed = collapsed
             self._side_scroll.setVisible(not collapsed)
+            host = getattr(self, "_side_host", None)
+            if host is not None:
+                host.setVisible(not collapsed)
             try:
-                from ui.icons import role_icon as _side_icon
-
-                self._sidebar_toggle_btn.setIcon(
-                    _side_icon("sidebar_show" if collapsed else "sidebar_hide")
+                set_icon(
+                    self._sidebar_toggle_btn,
+                    "sidebar_show" if collapsed else "sidebar_hide",
                 )
             except Exception:
                 pass

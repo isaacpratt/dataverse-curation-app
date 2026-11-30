@@ -86,16 +86,16 @@ __all__ = ["GalleryWindow", "build_gallery"]
 # The label tokens the theme defines, in the order they scale down. The
 # token is the object name; the note says what the token is for.
 _TYPE_SCALE = (
-    ("DisplayLG", "22px bold"),
-    ("HeadlineLG", "22px semibold"),
-    ("HeadlineMD", "17px semibold"),
-    ("CardTitle", "15px semibold"),
-    ("BodyMD", "13px"),
-    ("BodySM", "12px muted"),
-    ("HintSM", "12px subtle"),
-    ("LabelMD", "11px semibold tracked"),
-    ("LabelStrongSM", "11px semibold strong"),
-    ("CaptionSM", "11px muted"),
+    ("DisplayLG", "22px Fraunces bold"),
+    ("HeadlineLG", "22px Fraunces semibold"),
+    ("HeadlineMD", "16px Fraunces semibold"),
+    ("CardTitle", "16px Fraunces semibold"),
+    ("BodyMD", "13px Inter"),
+    ("BodySM", "13px Inter muted"),
+    ("HintSM", "13px Inter muted"),
+    ("LabelMD", "12px semibold tracked"),
+    ("LabelStrongSM", "12px semibold strong"),
+    ("CaptionSM", "13px muted"),
     ("AccentSM", "12px brand"),
     ("SuccessSM", "12px success"),
     ("WarningSM", "12px warning"),
@@ -279,7 +279,7 @@ def _badge_section() -> QWidget:
                 background=STATE_SUCCESS_GRAPHIC,
                 foreground=SURFACE_CARD,
             ),
-            make_badge(t("gallery.badges.identifier"), label="identifier", mono=True),
+            make_badge(t("gallery.badges.identifier"), label="identifier"),
         )
     )
     return host
@@ -686,14 +686,14 @@ class GalleryWindow(QWidget):
         set_active_theme(theme_name)
         app_instance = QApplication.instance()
         if isinstance(app_instance, QApplication):
-            apply_theme(app_instance, theme_name)
+            apply_theme(app_instance, theme_name, retheme=False)
         try:
             for section in self._sections():
                 lay.addWidget(section)
         finally:
             set_active_theme(previous)
             if isinstance(app_instance, QApplication):
-                apply_theme(app_instance, previous)
+                apply_theme(app_instance, previous, retheme=False)
         return host
 
     def _show_dual_theme(self, body: QVBoxLayout) -> None:
@@ -709,6 +709,12 @@ class GalleryWindow(QWidget):
         light_content = QWidget()
         light_content.setObjectName("GalleryContentLight")
         light_content.setStyleSheet(page_background_qss("GalleryContentLight", theme="light"))
+        # Scoped sheets carry exact role colours; app-level palette()
+        # references resolve against the widget's palette, so pin each
+        # column's palette to keep the two themes independent.
+        from ui.theme import palette_for
+
+        light_content.setPalette(palette_for("light"))
         light_body = QVBoxLayout(light_content)
         light_body.setContentsMargins(0, 0, 0, 0)
         light_body.setSpacing(24)
@@ -717,6 +723,7 @@ class GalleryWindow(QWidget):
         dark_content = QWidget()
         dark_content.setObjectName("GalleryContentDark")
         dark_content.setStyleSheet(page_background_qss("GalleryContentDark", theme="dark"))
+        dark_content.setPalette(palette_for("dark"))
         dark_body = QVBoxLayout(dark_content)
         dark_body.setContentsMargins(0, 0, 0, 0)
         dark_body.setSpacing(24)
@@ -725,7 +732,7 @@ class GalleryWindow(QWidget):
         set_active_theme("light")
         app_instance = QApplication.instance()
         assert isinstance(app_instance, QApplication)
-        apply_theme(app_instance, "light")
+        apply_theme(app_instance, "light", retheme=False)
 
         # Add sections to light body
         for section in self._sections():
@@ -735,7 +742,7 @@ class GalleryWindow(QWidget):
         set_active_theme("dark")
         app_instance = QApplication.instance()
         assert isinstance(app_instance, QApplication)
-        apply_theme(app_instance, "dark")
+        apply_theme(app_instance, "dark", retheme=False)
 
         # Add sections to dark body
         for section in self._sections():
@@ -745,7 +752,7 @@ class GalleryWindow(QWidget):
         set_active_theme(previous)
         app_instance = QApplication.instance()
         assert isinstance(app_instance, QApplication)
-        apply_theme(app_instance, previous)
+        apply_theme(app_instance, previous, retheme=False)
 
         # Create side-by-side layout
         dual_host = QWidget()

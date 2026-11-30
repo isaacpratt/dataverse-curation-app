@@ -21,24 +21,13 @@ from ui.dataset.state import DetailState
 from ui.i18n import t
 from ui.theme import (
     ACCENT_PRIMARY,
-    ACTIVE_THEME,
     BORDER_SUBTLE,
-    STATE_ERROR_BG,
-    STATE_ERROR_BORDER,
     STATE_ERROR_GRAPHIC,
-    STATE_ERROR_SURFACE,
-    STATE_ERROR_TEXT,
     STATE_WARNING_GRAPHIC,
-    SURFACE_ALT,
-    SURFACE_SUBTLE,
-    SURFACE_TINT,
     TEXT_AMBER,
     TEXT_DANGER,
     TEXT_MUTED,
-    TEXT_ON_ACCENT,
     TEXT_SUCCESS,
-    surface_frame_qss,
-    transparent_surface_qss,
 )
 from ui.widgets import (
     add_info_tip,
@@ -49,6 +38,8 @@ from ui.widgets import (
     make_combo,
     make_disposition_combo,
     make_small_body_label,
+    set_icon,
+    set_sheet,
 )
 
 
@@ -91,15 +82,10 @@ class MetadataSection(DetailState):
         self._meta_summary.setTextFormat(Qt.TextFormat.RichText)
         self._meta_summary.setToolTip(t("detail.metadata_check.not_loaded_tip"))
         header_lay.insertWidget(2, self._meta_summary)
-        # The two menus and the reset button live on their own row under
-        # the title bar, like the File Manifest's filter row. In the title
-        # row the card needed 791px - wider than the column it sits in -
-        # so the page scrolled sideways at the app's own minimum width.
-        meta_tools = QWidget()
-        meta_tools.setObjectName("MetadataCheckTools")
-        meta_tools.setStyleSheet(transparent_surface_qss("MetadataCheckTools", theme=ACTIVE_THEME))
-        meta_tools_lay = QHBoxLayout(meta_tools)
-        meta_tools_lay.setContentsMargins(16, 8, 16, 8)
+        # The two menus live on the card header row, next to the title and
+        # Reload metadata (2026-11-24): one header line per card.
+        meta_tools_lay = QHBoxLayout()
+        meta_tools_lay.setContentsMargins(0, 0, 0, 0)
         meta_tools_lay.setSpacing(8)
         # One filter for the whole card (dv-3d0.3): the metadata rows and
         # the automated results below share this set of status names, so
@@ -113,7 +99,7 @@ class MetadataSection(DetailState):
                 (t("detail.checks.filter_error"), "error"),
                 (t("detail.checks.filter_skipped"), "skipped"),
             ],
-            min_width=130,
+            min_width=110,
             tip=t("detail.checks.filter_tip"),
         )
         self._check_filter.currentIndexChanged.connect(self._on_check_filter_changed)
@@ -124,14 +110,15 @@ class MetadataSection(DetailState):
         # made this menu's rows read differently-sized vs the rest).
         self._profile_combo = make_combo(
             [(info["label"], key) for key, info in PROFILES.items()],
-            min_width=140,
+            min_width=120,
         )
         idx = list(PROFILES.keys()).index(DEFAULT_PROFILE) if DEFAULT_PROFILE in PROFILES else 0
         self._profile_combo.setCurrentIndex(idx)
         self._profile_combo.currentIndexChanged.connect(self._on_profile_changed)
         meta_tools_lay.addWidget(self._profile_combo)
-        meta_tools_lay.addStretch()
-        body.addWidget(meta_tools)
+        # The tools ride on the card header row, after Reload metadata. The
+        # widgets move into the header layout (a layout has one parent).
+        header_lay.addLayout(meta_tools_lay)
         # One card per check (dv-h70), the Auto-Checks idiom: icon + bold
         # title + one-line verdict sentence + right-aligned badge, with an
         # expandable drawer for compound entries and block section headers.
@@ -185,13 +172,11 @@ class MetadataSection(DetailState):
                 and str(r.get("level") or "required") != "required"
             ]
         elif mode == "error":
-            results = [
-                r
-                for r in results
-                if r.get("status") == "incomplete"
-                and not r.get("pending")
-                and str(r.get("level") or "required") == "required"
-            ]
+            # Error is automated checks only (user decision 2026-11-24):
+            # an incomplete metadata field is never an automated error, so
+            # this filter leaves every metadata row out. The incomplete
+            # fields stay available under Incomplete.
+            results = []
         elif mode == "skipped":
             results = list(unchecked)
         else:  # "all": every row, checked and not checked
@@ -361,6 +346,7 @@ class MetadataSection(DetailState):
                 self._inventory,
                 self._staged_dir_or_none(),
                 include_unchecked=True,
+                title=getattr(self, "_title", None) or None,
             )
             self._completeness_full = [r for r in full if r.get("status") != "skipped"]
             self._unchecked_results = [r for r in full if r.get("status") == "skipped"]
@@ -370,7 +356,10 @@ class MetadataSection(DetailState):
             from curation.metadata_check import check_metadata_completeness
 
             results = check_metadata_completeness(
-                metadata, profile=self._profile, inventory=self._inventory
+                metadata,
+                profile=self._profile,
+                inventory=self._inventory,
+                title=getattr(self, "_title", None) or None,
             )
             self._unchecked_results = []
             self._completeness_full = [
@@ -429,7 +418,6 @@ class MetadataSection(DetailState):
             pass
 
     def _toggle_raw(self) -> None:
-        from ui.icons import icon as _icon
 
         vis = not self._raw_view.isVisible()
         self._raw_view.setVisible(vis)
@@ -437,7 +425,7 @@ class MetadataSection(DetailState):
             t("detail.header.hide_raw_metadata") if vis else t("detail.header.show_raw_metadata")
         )
         try:
-            self._raw_btn.setIcon(_icon("chevron-up" if vis else "chevron-right"))
+            set_icon(self._raw_btn, "chevron-up" if vis else "chevron-right")
         except Exception:
             pass
 
@@ -446,10 +434,24 @@ class MetadataSection(DetailState):
         lay = self._meta_body_lay
         self._clear_meta_body()
         self._meta_row_results = list(results)
+        # Remember what this filter last showed, so a test (and a reader)
+        # can see which metadata rows the active mode contributed.
+        try:
+            mode = self._check_filter.currentData() or "all"
+        except Exception:
+            mode = "all"
+        self._last_meta_filter_mode = mode
 
         if not results:
             if getattr(self, "_meta_loaded", False):
-                lay.addWidget(make_small_body_label(t("detail.metadata_check.no_results")))
+                if mode == "error":
+                    # Error is automated checks only: an empty metadata
+                    # set here is the correct answer, not "no results".
+                    lay.addWidget(
+                        make_small_body_label(t("detail.checks.filter_error_metadata_hint"))
+                    )
+                else:
+                    lay.addWidget(make_small_body_label(t("detail.metadata_check.no_results")))
             else:
                 lay.addWidget(self._meta_pending_row())
             return
@@ -541,67 +543,64 @@ class MetadataSection(DetailState):
         frame.setProperty("meta_field", label)
         frame.setProperty("meta_block", str(result.get("block") or ""))
         frame.setProperty("meta_rule_id", str(result.get("rule_id") or ""))
-        from ui.icons import icon as _icon
         from ui.icons import icon_label as _icon_label
 
         if pending:
             # Pending = no data yet: muted row, neutral badge, no bar.
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_SUBTLE,
-                    BORDER_SUBTLE,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_SUBTLE",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "circle-dashed", TEXT_MUTED
             badge_text = t("detail.metadata_check.status_pending")
-            badge_bg, badge_fg = SURFACE_ALT, TEXT_MUTED
+            badge_bg, badge_fg = "SURFACE_ALT", "TEXT_MUTED"
         elif status == "complete":
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_TINT, BORDER_SUBTLE, selector="QFrame#AutoCheckRow", theme=ACTIVE_THEME
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "check", ACCENT_PRIMARY
             badge_text = t("detail.metadata_check.status_complete")
-            badge_bg, badge_fg = ACCENT_PRIMARY, TEXT_ON_ACCENT
+            badge_bg, badge_fg = "ACCENT_PRIMARY", "TEXT_ON_ACCENT"
         elif status == "skipped":
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_SUBTLE,
-                    BORDER_SUBTLE,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_SUBTLE",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "circle-dashed", TEXT_MUTED
             badge_text = t("detail.metadata_check.status_unchecked")
-            badge_bg, badge_fg = SURFACE_ALT, TEXT_MUTED
+            badge_bg, badge_fg = "SURFACE_ALT", "TEXT_MUTED"
         elif level_required:
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    STATE_ERROR_BG,
-                    STATE_ERROR_BORDER,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "STATE_ERROR_BG",
+                "STATE_ERROR_BORDER",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "octagon-x", STATE_ERROR_GRAPHIC
             badge_text = t("detail.metadata_check.status_incomplete")
-            badge_bg, badge_fg = STATE_ERROR_BG, STATE_ERROR_TEXT
+            badge_bg, badge_fg = "STATE_ERROR_BG", "STATE_ERROR_TEXT"
         else:
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    STATE_ERROR_SURFACE,
-                    STATE_ERROR_BORDER,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "STATE_ERROR_SURFACE",
+                "STATE_ERROR_BORDER",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "octagon-alert", STATE_WARNING_GRAPHIC
             badge_text = t("detail.metadata_check.status_incomplete")
-            badge_bg, badge_fg = STATE_ERROR_BG, STATE_ERROR_TEXT
+            badge_bg, badge_fg = "STATE_ERROR_BG", "STATE_ERROR_TEXT"
 
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(10, 8, 10, 8)
@@ -662,7 +661,7 @@ class MetadataSection(DetailState):
             btn = QToolButton(frame)
             btn.setAutoRaise(True)
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-            btn.setIcon(_icon("chevron-right", color=TEXT_MUTED, size=14))
+            set_icon(btn, "chevron-right", color="TEXT_MUTED", size=14)
             btn.setFixedSize(28, 28)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(t("detail.metadata_check.drawer_tip"))
@@ -675,8 +674,11 @@ class MetadataSection(DetailState):
                 # Section collapse/expand reads this to restore the drawer's
                 # own open state instead of forcing it open.
                 _d.setProperty("drawer_open", opening)
-                _btn.setIcon(
-                    _icon("chevron-down" if opening else "chevron-right", color=TEXT_MUTED, size=14)
+                set_icon(
+                    _btn,
+                    "chevron-down" if opening else "chevron-right",
+                    color="TEXT_MUTED",
+                    size=14,
                 )
 
             btn.clicked.connect(_toggle_drawer)
@@ -710,8 +712,12 @@ class MetadataSection(DetailState):
         """Build the inline expansion for a compound field, one block per entry."""
         frame = QFrame()
         frame.setObjectName("AutoCheckRow")
-        frame.setStyleSheet(
-            surface_frame_qss(SURFACE_SUBTLE, BORDER_SUBTLE, selector="QFrame#AutoCheckRow")
+        set_sheet(
+            frame,
+            "surface_frame",
+            "SURFACE_SUBTLE",
+            "BORDER_SUBTLE",
+            selector="QFrame#AutoCheckRow",
         )
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(38, 6, 12, 8)
@@ -763,6 +769,12 @@ class MetadataSection(DetailState):
             item = lay.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
+                # A removed layout item keeps its parent and last geometry
+                # until Qt processes deleteLater. The "Load metadata"
+                # placeholder was painting over the rebuilt rows in that
+                # window (dv-nkip): hide and unparent it immediately.
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
         self._meta_row_results = []
         self._meta_row_widgets = []
@@ -771,8 +783,8 @@ class MetadataSection(DetailState):
         """Return the placeholder shown until completeness has been evaluated."""
         frame = QFrame()
         frame.setObjectName("AutoCheckRow")
-        frame.setStyleSheet(
-            surface_frame_qss(SURFACE_TINT, BORDER_SUBTLE, selector="QFrame#AutoCheckRow")
+        set_sheet(
+            frame, "surface_frame", "SURFACE_TINT", "BORDER_SUBTLE", selector="QFrame#AutoCheckRow"
         )
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(10, 8, 10, 8)

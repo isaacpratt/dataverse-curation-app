@@ -54,7 +54,18 @@ def pane(qapp, tmp_path, monkeypatch):
     if tabs is not None:
         tabs.setCurrentIndex(1)
     widget.show()
-    for _ in range(10):
+    # Versions are resolved by a background worker now; wait for it so the
+    # assertions see real values rather than the initial placeholder.
+    widget._start_probe_worker()
+    if widget._probe_worker is not None:
+        widget._probe_worker.wait(5000)
+    # The done signal is queued; drain events until the version lands. Ten
+    # iterations was not enough on a loaded CI worker (intermittent flake).
+    for _ in range(100):
+        qapp.processEvents()
+        if widget._ext_probe_cache.get("pyreadstat", (None, "", ""))[1] == "1.2.3":
+            break
+    for _ in range(5):
         qapp.processEvents()
     yield widget
     widget.close()

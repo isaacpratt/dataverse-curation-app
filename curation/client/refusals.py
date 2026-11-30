@@ -36,6 +36,12 @@ def _refusal(path: str, status: int, body: str = "") -> tuple[str, str]:  # noqa
     says_missing = "not found" in text or "does not exist" in text
 
     if status in (401, 403):
+        # A 401/403 whose body is about the TOKEN being rejected — or which
+        # names :guest / a bad API key — is an auth failure, never a
+        # curation-scope refusal (2026-11-25). Painting these EXPECTED was
+        # what hid a missing token behind "not in the dataset's scope".
+        if "token" in text or "api key" in text or ":guest" in text:
+            return "", ""
         if says_missing and is_versions:
             # The version is gone (not hidden): answer as the 404 case.
             if is_draft:

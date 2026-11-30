@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -49,29 +49,23 @@ from ui.dialogs import (
 from ui.i18n import t
 from ui.table_layout import TableLayout
 from ui.theme import (
-    ACCENT_PRIMARY,
-    BORDER_SUBTLE,
-    STATE_ERROR_GRAPHIC,
-    SURFACE_CARD,
-    TEXT_DANGER,
-    TEXT_ON_TINT,
     enable_table_copy,
-    page_background_qss,
+    role,
     selectable_labels,
-    surface_frame_qss,
     transparent_surface_qss,
 )
 from ui.widgets import (
     AppTable,
     PaneFooter,
-    flush_table_style,
+    ToggleSwitch,
     make_action_button,
-    make_checkbox,
     make_combo,
     make_field_label,
     make_icon_text_button,
     make_line_edit,
     make_page_heading,
+    set_flush_table_style,
+    set_sheet,
 )
 from ui.workers import register_worker
 
@@ -124,6 +118,28 @@ class _SizeWorker(QThread):
         self.done.emit(result if isinstance(result, dict) else {})
 
 
+class _ProbeWorker(QThread):
+    """Resolve package install states off the GUI thread; emits a result dict."""
+
+    done = Signal(dict)
+
+    def __init__(
+        self,
+        func: Callable[[], dict[str, tuple[bool | None, str, str]]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        register_worker(self)
+        self._func = func
+
+    def run(self) -> None:
+        try:
+            result = self._func()
+        except Exception:
+            result = {}
+        self.done.emit(result)
+
+
 class SettingsPane(QWidget):
     """Edit dataverse.base_url/api_token/subtree, app.workspace and tool paths.
 
@@ -159,7 +175,8 @@ class SettingsPane(QWidget):
         # Scoped to self: a bare `background` rule would act subtree-wide
         # and override app-level backgrounds (e.g. the extensions table).
         self.setObjectName("SettingsDialog")
-        self.setStyleSheet(page_background_qss("SettingsDialog"))
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        set_sheet(self, "page_background", ("SettingsDialog",))
         # Baseline-based dirty tracking: capture the saved values after a
         # reload, compare on every edit, and guard every exit.
         self._loading = False
@@ -167,7 +184,9 @@ class SettingsPane(QWidget):
         self._baseline: dict[str, str] = {}
 
         outer = QVBoxLayout()
-        outer.setContentsMargins(24, 24, 24, 24)
+        # 20px top/bottom (was 24): the page fits a standard viewport without
+        # a scrollbar on General (2026-11-25).
+        outer.setContentsMargins(24, 20, 24, 20)
         outer.setSpacing(16)
 
         # Shared page-heading contract (HeadlineLG + BodyMD theme tokens):
@@ -181,6 +200,7 @@ class SettingsPane(QWidget):
             outer.addWidget(sub)
 
         tabs = QTabWidget()
+        self._tabs = tabs
 
         # General tab
         general = QWidget()
@@ -285,48 +305,26 @@ class SettingsPane(QWidget):
 
         tabs.addTab(general, t("settings.tabs.general"))
 
-        # Appearance tab
-        appearance = QWidget()
-        appearance.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        appearance_layout = QVBoxLayout(appearance)
-        appearance_layout.setContentsMargins(16, 16, 16, 16)
-        appearance_layout.setSpacing(16)
-
-        # Theme mode selector
-        theme_group = QWidget()
-        theme_group.setObjectName("Card")
-        theme_group.setStyleSheet(
-            surface_frame_qss(SURFACE_CARD, BORDER_SUBTLE, selector="QWidget#Card", radius="8px")
-        )
-        theme_layout = QVBoxLayout(theme_group)
-        theme_layout.setContentsMargins(16, 16, 16, 16)
-        theme_layout.setSpacing(12)
-
+        # Theme: one Tailwind-style light/dark switch instead of a dropdown
+        # plus a separate auto checkbox (2026-11-25). Existing configs that
+        # still say "auto" are resolved to the current system theme here.
         theme_label = make_field_label(t("settings.appearance.theme_label"))
-        theme_layout.addWidget(theme_label)
-
-        self.theme_mode_combo = make_combo(
-            [
-                (t("settings.appearance.theme_light"), "light"),
-                (t("settings.appearance.theme_dark"), "dark"),
-                (t("settings.appearance.theme_auto"), "auto"),
-            ],
-            min_width=200,
-        )
-        self.theme_mode_combo.currentIndexChanged.connect(self._on_theme_mode_changed)
-        theme_layout.addWidget(self.theme_mode_combo)
-
-        # Auto-switch checkbox
-        self.auto_theme_checkbox = make_checkbox(t("settings.appearance.auto_switch"))
-        self.auto_theme_checkbox.setToolTip(t("settings.appearance.auto_switch_tip"))
-        self.auto_theme_checkbox.toggled.connect(self._on_auto_theme_toggled)
-        theme_layout.addWidget(self.auto_theme_checkbox)
-
-        theme_layout.addStretch(1)
-        appearance_layout.addWidget(theme_group)
-        appearance_layout.addStretch(1)
-
-        tabs.addTab(appearance, t("settings.tabs.appearance"))
+        form.addRow(theme_label)
+        theme_row = QHBoxLayout()
+        theme_row.setContentsMargins(0, 0, 0, 0)
+        theme_row.setSpacing(8)
+        light_lbl = QLabel(t("settings.appearance.theme_light"))
+        light_lbl.setObjectName("CaptionSM")
+        theme_row.addWidget(light_lbl)
+        self.theme_toggle = ToggleSwitch()
+        self.theme_toggle.setToolTip(t("settings.appearance.theme_toggle_tip"))
+        self.theme_toggle.toggled.connect(self._on_theme_toggled)
+        theme_row.addWidget(self.theme_toggle)
+        dark_lbl = QLabel(t("settings.appearance.theme_dark"))
+        dark_lbl.setObjectName("CaptionSM")
+        theme_row.addWidget(dark_lbl)
+        theme_row.addStretch(1)
+        form.addRow("", theme_row)
 
         # Extensions tab: optional libs + external binaries.
         # Flush tab page (card pattern): zero layout margins; the table
@@ -367,7 +365,7 @@ class SettingsPane(QWidget):
         # vertical padding here (12px horizontal inset kept, item text stays
         # centered at the same y) lets the cell fill the row; the row
         # separator still comes from the app rule's border-bottom.
-        self.ext_table.setStyleSheet(flush_table_style(last=False, item_padding="0px 12px"))
+        set_flush_table_style(self.ext_table, last=False, item_padding="0px 12px")
         # Remember the user's column widths/order across sessions. The
         # controller owns the persistence: it saves user gestures only.
         try:
@@ -420,6 +418,20 @@ class SettingsPane(QWidget):
         bottom_lay.addLayout(ext_btn_row)
         ext_layout.addWidget(bottom)
         tabs.addTab(ext_tab, t("settings.tabs.extensions"))
+        self._ext_tab = ext_tab
+
+        def _sync_ext_table_height(index: int) -> None:
+            """Only the visible Extensions tab claims the tall table."""
+            full = index == tabs.indexOf(ext_tab)
+            height = (
+                getattr(self, "_ext_full_height", 0)
+                if full
+                else getattr(self, "_ext_compact_height", 0)
+            )
+            if height:
+                self.ext_table.setMinimumHeight(height)
+
+        tabs.currentChanged.connect(_sync_ext_table_height)
         # Outline wrapper: the tab pane cannot draw rounded corners itself
         # (Qt drops the arcs — see theme.py TabWidget note), so a plain
         # card draws the outline. Standard card inset keeps flush children
@@ -427,7 +439,7 @@ class SettingsPane(QWidget):
         tabs_card = QFrame()
         tabs_card.setObjectName("Card")
         card_lay = QVBoxLayout(tabs_card)
-        card_lay.setContentsMargins(16, 12, 16, 12)
+        card_lay.setContentsMargins(16, 10, 16, 10)
         card_lay.setSpacing(8)
         card_lay.addWidget(tabs)
         outer.addWidget(tabs_card, 1)
@@ -469,23 +481,78 @@ class SettingsPane(QWidget):
         self._tool_paths: dict[str, str] = {}
         self._shell_worker: _ShellWorker | None = None
         self._size_worker: _SizeWorker | None = None
+        self._probe_worker: _ProbeWorker | None = None
+        # Package version probing falls back to importing libraries in a
+        # frozen build, which takes >1s on first open. Cache the result and
+        # compute it off the GUI thread (dv-sfkb).
+        self._ext_probe_cache: dict[str, tuple[bool | None, str, str]] = {}
         # Package-size cache: os.walk per package is seconds-slow, so sizes
         # are computed once per pane lifetime; Refresh re-walks on demand.
         # First paint shows "…" and fills in from a background worker so the
         # GUI thread never blocks on importlib.metadata + os.walk.
         self._size_cache: dict[str, str] = {}
+        # Build the widgets now, but defer the slow first fill (package
+        # metadata + the size walk) so opening Settings is not blocked
+        # (2026-11-24). The size worker already runs off the GUI thread;
+        # this only moves its start past the first paint.
         self.reload()
-        self._start_size_worker()
         try:
             selectable_labels(self)
             enable_table_copy(self.ext_table)
         except Exception:
             pass
+        QTimer.singleShot(0, self._start_size_worker)
+        QTimer.singleShot(0, self._start_probe_worker)
 
-    def _start_size_worker(self) -> None:
+    def _start_probe_worker(self) -> None:
+        """Resolve installed states/versions off the GUI thread (dv-sfkb)."""
+        if self._probe_worker is not None and self._probe_worker.isRunning():
+            return
+
+        def _work() -> dict[str, tuple[bool | None, str, str]]:
+            return {
+                pip_name: self._probe_extension(pip_name, import_name)
+                for pip_name, import_name, _desc in self.EXTENSIONS
+            }
+
+        worker = _ProbeWorker(_work, self)
+        worker.done.connect(self._on_probe_done)
+        worker.finished.connect(self._clear_probe_worker)
+        worker.finished.connect(worker.deleteLater)
+        self._probe_worker = worker
+        worker.start()
+
+    @staticmethod
+    def _probe_extension(pip_name: str, import_name: str) -> tuple[bool | None, str, str]:
+        try:
+            ver = importlib.metadata.version(pip_name)
+            return True, str(ver), t("settings.extensions.installed_lower")
+        except importlib.metadata.PackageNotFoundError:
+            try:
+                __import__(import_name)
+                return True, "—", t("settings.extensions.installed_lower")
+            except ImportError:
+                return False, "—", t("settings.extensions.not_installed")
+        except Exception:
+            return None, "?", "?"
+
+    def _on_probe_done(self, result: dict[str, Any]) -> None:
+        if not isinstance(result, dict):
+            return
+        self._ext_probe_cache.update(result)
+        self._refresh_extensions()
+
+    def _clear_probe_worker(self) -> None:
+        self._probe_worker = None
+
+    def _start_size_worker(self, *, force: bool = False) -> None:
         """Compute package sizes off the GUI thread; patch rows when done."""
         if self._size_worker is not None and self._size_worker.isRunning():
             return
+        # The first fill already ran at construction; a refresh re-walks.
+        if getattr(self, "_sizes_started", False) and not force:
+            return
+        self._sizes_started = True
         rows = list(self.EXTENSIONS)
 
         # The scan is interruptible: the process may need to stop it
@@ -543,7 +610,7 @@ class SettingsPane(QWidget):
         """Clear the size cache and re-walk installed packages on demand."""
         self._size_cache = {}
         self._refresh_extensions()
-        self._start_size_worker()
+        self._start_size_worker(force=True)
 
     def _on_reset_ext_view(self) -> None:
         """Reset the extensions table to its construction view."""
@@ -574,14 +641,15 @@ class SettingsPane(QWidget):
                 "tesseract": self._config.app.tesseract or "",
                 "exiftool": self._config.app.exiftool or "",
             }
-            # Load theme settings
+            # Load theme into the single switch. An older "auto" setting is
+            # resolved to the system theme, but saving writes light/dark.
+            from ui.theme import resolve_theme_mode
+
             theme_mode = getattr(self._config.app, "theme_mode", "light")
-            self.theme_mode_combo.setCurrentIndex(self.theme_mode_combo.findData(theme_mode))
-            # Auto-switch checkbox
-            auto_theme = theme_mode == "auto"
-            self.auto_theme_checkbox.setChecked(auto_theme)
-            if auto_theme:
-                self.theme_mode_combo.setEnabled(False)
+            dark = resolve_theme_mode(theme_mode) == "dark"
+            self.theme_toggle.blockSignals(True)
+            self.theme_toggle.setChecked(dark)
+            self.theme_toggle.blockSignals(False)
             self._on_preset_changed(self.preset_combo.currentText())
         finally:
             self._loading = False
@@ -599,6 +667,7 @@ class SettingsPane(QWidget):
             "workspace": self.workspace_edit.text().strip(),
             "tesseract": (self._tool_paths or {}).get("tesseract", "").strip(),
             "exiftool": (self._tool_paths or {}).get("exiftool", "").strip(),
+            "theme_mode": "dark" if self.theme_toggle.isChecked() else "light",
         }
 
     def _refresh_dirty(self) -> None:
@@ -768,7 +837,7 @@ class SettingsPane(QWidget):
         return "—"
 
     def _refresh_extensions(self) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        from ui.icons import icon as _ext_icon  # hoisted: also used in TOOLS rows below
+        from ui.icons import set_item_icon
 
         frozen = bool(getattr(sys, "frozen", False))
         # Hide the cells being replaced before repopulating: Qt only
@@ -784,39 +853,25 @@ class SettingsPane(QWidget):
         for row, (pip_name, import_name, desc) in enumerate(self.EXTENSIONS):
             self.ext_table.setItem(row, 0, QTableWidgetItem(pip_name))
 
-            try:
-                ver = importlib.metadata.version(pip_name if pip_name != "Pillow" else "Pillow")
-                is_installed = True
-                version_text = str(ver)
-                state_tip = t("settings.extensions.installed_lower")
-            except importlib.metadata.PackageNotFoundError:
-                try:
-                    __import__(import_name)
-                    is_installed = True
-                    version_text = "—"
-                    state_tip = t("settings.extensions.installed_lower")
-                except ImportError:
-                    is_installed = False
-                    version_text = "—"
-                    state_tip = t("settings.extensions.not_installed")
-            except Exception:
-                is_installed = None  # unknown — minus glyph
-                version_text = "?"
-                state_tip = "?"
+            # The probe worker owns the slow metadata/import work; until it
+            # answers, show a quiet placeholder instead of blocking the UI.
+            is_installed, version_text, state_tip = self._ext_probe_cache.get(
+                pip_name, (None, "…", "…")
+            )
             # Installed column: icon only (check / X / minus); words live in
             # the tooltip/accessible text so the state isn't colour-only.
             inst_item = QTableWidgetItem("")
             if is_installed is False:
-                inst_item.setForeground(QColor(TEXT_DANGER))
+                inst_item.setForeground(QColor(role("TEXT_DANGER")))
             elif is_installed:
-                inst_item.setForeground(QColor(ACCENT_PRIMARY))
+                inst_item.setForeground(QColor(role("ACCENT_PRIMARY")))
             try:
                 if is_installed is False:
-                    inst_item.setIcon(_ext_icon("x", color=STATE_ERROR_GRAPHIC))
+                    set_item_icon(inst_item, "x", color="STATE_ERROR_GRAPHIC")
                 elif is_installed:
-                    inst_item.setIcon(_ext_icon("check", color=ACCENT_PRIMARY))
+                    set_item_icon(inst_item, "check", color="ACCENT_PRIMARY")
                 else:
-                    inst_item.setIcon(_ext_icon("minus", color=TEXT_ON_TINT))
+                    set_item_icon(inst_item, "minus", color="TEXT_ON_TINT")
             except Exception:
                 pass
             inst_item.setToolTip(state_tip)
@@ -880,12 +935,12 @@ class SettingsPane(QWidget):
             resolved = self._detect_tool(key, configured)
             self.ext_table.setItem(row, 0, QTableWidgetItem(label))
             status_item = QTableWidgetItem("")
-            status_item.setForeground(QColor(ACCENT_PRIMARY if resolved else TEXT_DANGER))
+            status_item.setForeground(QColor(role("ACCENT_PRIMARY" if resolved else "TEXT_DANGER")))
             try:
-                status_item.setIcon(
-                    _ext_icon("check", color=ACCENT_PRIMARY)
-                    if resolved
-                    else _ext_icon("x", color=STATE_ERROR_GRAPHIC)
+                set_item_icon(
+                    status_item,
+                    "check" if resolved else "x",
+                    color="ACCENT_PRIMARY" if resolved else "STATE_ERROR_GRAPHIC",
                 )
             except Exception:
                 pass
@@ -934,11 +989,18 @@ class SettingsPane(QWidget):
         # column's cell forces a 168px preferred width via sizeHint, so
         # the fit never shrinks it below Reinstall+Uninstall.
         self.ext_table.fit_columns_to_content()
-        # dv-ub0: the table is at least as tall as its content, so no row
-        # is ever clipped inside it; the Settings pane scrolls instead.
+        # dv-ub0: no row is clipped when the Extensions tab is open, but its
+        # content height must not dictate the pane's height on General —
+        # that forced a page scrollbar and a blank strip (2026-11-25).
         try:
             header_h = self.ext_table.horizontalHeader().height() or 30
-            self.ext_table.setMinimumHeight(header_h + self.ext_table.rowCount() * 44 + 2)
+            self._ext_full_height = header_h + self.ext_table.rowCount() * 44 + 2
+            self._ext_compact_height = header_h + 2 * 44
+            self.ext_table.setMinimumHeight(
+                self._ext_full_height
+                if self._tabs.currentIndex() == self._tabs.indexOf(self._ext_tab)
+                else self._ext_compact_height
+            )
         except Exception:
             pass
 
@@ -1413,6 +1475,16 @@ class SettingsPane(QWidget):
 
     def persist(self) -> bool:
         """Validate and write config.json; no navigation, no `saved` signal."""
+        # Nothing changed: skip the disk/keyring write, the retheme and the
+        # dashboard refresh entirely (dv-7cy8).
+        if self._snapshot() == self._baseline:
+            return True
+        old_connection = (
+            self._config.dataverse.base_url,
+            self._config.dataverse.api_token,
+            self._config.dataverse.collection,
+            self._config.app.workspace,
+        )
         try:
             base = normalise_base_url(self.url_edit.text())
         except ValueError:
@@ -1430,16 +1502,13 @@ class SettingsPane(QWidget):
         self._config.dataverse.api_token = self.token_edit.text().strip()
         collection = self.subtree_edit.text().strip()
         self._config.dataverse.collection = collection
-        # keep subtree alias in sync for compat
-        try:
-            self._config.dataverse.subtree = collection
-        except Exception:
-            pass
+        # ``subtree`` is a property backed by ``collection``; assigning the
+        # canonical field already keeps the legacy alias in sync.
         self._config.app.workspace = ws
         self._config.app.tesseract = (self._tool_paths or {}).get("tesseract", "").strip()
         self._config.app.exiftool = (self._tool_paths or {}).get("exiftool", "").strip()
-        # Save theme settings
-        self._config.app.theme_mode = self.theme_mode_combo.currentData() or "light"
+        # Save the theme the switch shows (light/dark).
+        self._config.app.theme_mode = "dark" if self.theme_toggle.isChecked() else "light"
         try:
             self._config.save()
             # Apply theme immediately after saving
@@ -1455,29 +1524,27 @@ class SettingsPane(QWidget):
         self._dirty = False
         self._footer.set_dirty(False)
         self._footer.set_status(t("settings.save.saved_to"))
-        self.configurationChanged.emit()
+        new_connection = (
+            self._config.dataverse.base_url,
+            self._config.dataverse.api_token,
+            self._config.dataverse.collection,
+            self._config.app.workspace,
+        )
+        if new_connection != old_connection:
+            self.configurationChanged.emit()
         return True
 
     def _on_save(self) -> None:
         if self.persist():
             self.saved.emit()
 
-    def _on_theme_mode_changed(self, index: int) -> None:
-        """Handle theme mode combo change."""
-        theme_mode = self.theme_mode_combo.currentData()
-        if theme_mode:
-            self._config.app.theme_mode = theme_mode
-            self._refresh_dirty()
-
-    def _on_auto_theme_toggled(self, checked: bool) -> None:
-        """Handle auto-switch checkbox toggle."""
-        if checked:
-            self._config.app.theme_mode = "auto"
-        else:
-            # If unchecking auto, keep current theme but don't auto-switch
-            if self._config.app.theme_mode == "auto":
-                self._config.app.theme_mode = "light"
+    def _on_theme_toggled(self, checked: bool) -> None:
+        """Write the chosen light/dark mode and paint it live."""
+        if self._loading:
+            return
+        self._config.app.theme_mode = "dark" if checked else "light"
         self._refresh_dirty()
+        self._apply_theme()
 
     def _apply_theme(self) -> None:
         """Apply the current theme setting to the app."""
@@ -1492,16 +1559,22 @@ class SettingsPane(QWidget):
         )
 
         theme = resolve_theme_mode(self._config.app.theme_mode)
+        # The toggle already paints a live switch; do not walk and re-polish
+        # every widget again just because Settings was saved (dv-7cy8).
+        if theme == ACTIVE_THEME:
+            return
         app = QApplication.instance()
         if not isinstance(app, QApplication):
             set_active_theme(theme)
             return
 
         # Swap the palette at the dimmest point of a short fade, so the
-        # change reads as a transition rather than a one-frame cut.
+        # change reads as a transition rather than a one-frame cut. The
+        # repaint also re-runs every scoped sheet (cards, buttons, tables),
+        # which is the half Qt does not do for us (dv-4jm.7).
         def _repaint() -> None:
             set_active_theme(theme)
-            apply_theme(app, theme)
+            apply_theme(app, theme, retheme=True)
 
         if theme == ACTIVE_THEME:
             _repaint()

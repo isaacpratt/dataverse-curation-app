@@ -162,6 +162,14 @@ type = "simple"
   help = "Run tests with engine coverage (floor from [tool.coverage.report])"
   cmd = "pytest -q --cov=engine --cov-report=term-missing"
 
+  # UI-only coverage, parallel because the UI suite is ~15 min serial and
+  # ~4 min with four workers. The floor is the honest clean-clone measurement
+  # and ratchets upward as UI tests land (dv-9ps); --cov-fail-under overrides
+  # the engine floor in [tool.coverage.report] for this task only.
+  [tool.poe.tasks.cover-ui]
+  help = "Run the UI suite with UI-only coverage against its ratcheting floor"
+  cmd = "pytest -q -n 4 ui/tests/ --cov=ui --cov-report=term-missing --cov-fail-under=71"
+
   # Parity tests against the R tooling's sample data. They are deselected by
   # default (the `samples` marker) because that data is a sibling clone, not
   # part of this repository; run this on purpose when you have it.
@@ -233,9 +241,17 @@ type = "simple"
   help = "Fail when the generated CLI reference is stale"
   cmd = "python tools/docs/gen_cli_reference.py --check"
 
+  [tool.poe.tasks.docs-gen-tech-stack]
+  help = "Regenerate the tech-stack reference in docs/internal/reference/tech-stack.md from pyproject.toml, uv.lock and the toolchain pins"
+  cmd = "python tools/docs/gen_tech_stack.py --write"
+
+  [tool.poe.tasks.docs-gen-tech-stack-check]
+  help = "Fail when the generated tech-stack reference is stale"
+  cmd = "python tools/docs/gen_tech_stack.py --check"
+
   [tool.poe.tasks.docs-check]
   help = "Full docs gate: markdown lint + offline links + generated sections + strict build"
-  sequence = ["docs-lint", "docs-links", "docs-gen-checks-check", "docs-gen-cli-check", "docs"]
+  sequence = ["docs-lint", "docs-links", "docs-gen-checks-check", "docs-gen-cli-check", "docs-gen-tech-stack-check", "docs"]
 
   [tool.poe.tasks.docs-serve]
   help = "Preview the Zensical docs with live reload"
@@ -449,14 +465,16 @@ type = "forbidden"
 source_modules = ["tools"]
 forbidden_modules = ["ui"]
 # The probes ARE the UI's test harness: they drive the views offscreen and
-# assert on pixels and geometry. The paint benchmark is the same kind of
-# tool: it drives the real dashboard to measure the queue's painting
-# window. Every other tool (audit, sbom, licenses, notice, smoke, doc
-# links, complexity) is an operational helper that runs outside the app
-# and must stay importable without Qt.
+# assert on pixels and geometry. The benchmarks are the same kind of tool:
+# bench_paint_window measures the queue's painting window, bench_session
+# times each phase of a live session. Every other tool (audit, sbom,
+# licenses, notice, smoke, doc links, complexity) is an operational helper
+# that runs outside the app and must stay importable without Qt.
 ignore_imports = [
     "tools.perf.bench_paint_window -> ui.dashboard",
     "tools.perf.bench_paint_window -> ui.theme",
+    "tools.perf.bench_session -> ui.main_window",
+    "tools.perf.bench_session -> ui.theme",
     "tools.probes._common -> ui.theme",
     "tools.probes.probe_about_updates -> ui.about_pane",
     "tools.probes.probe_about_updates -> ui.updater",
@@ -488,4 +506,12 @@ ignore_imports = [
     "tools.probes.probe_review_params -> ui.widgets",
     "tools.probes.probe_check_sections -> ui.dataset",
     "tools.probes.probe_dataset_header -> ui.dataset",
+    "tools.probes.probe_text_fit -> ui.dataset",
+    "tools.probes.probe_text_fit -> ui.gallery",
+    "tools.probes.probe_text_fit -> ui.main_window",
+    "tools.probes.probe_text_fit -> ui.settings_dialog",
+    "tools.probes.probe_text_fit -> ui.widgets",
+    "tools.probes.probe_theme_switch -> ui.main_window",
+    "tools.probes.probe_theme_switch -> ui.theme",
+    "tools.probes.probe_theme_switch -> ui.widgets",
 ]

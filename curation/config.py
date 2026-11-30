@@ -34,16 +34,47 @@ KEYRING_SERVICE = "Dataverse Docent"
 CONFIG_SCHEMA_VERSION = 1
 
 
-try:  # optional, hard-imported but never fatal to the app at runtime
-    import keyring as _keyring
-except Exception:  # pragma: no cover - keyring absent entirely
-    _keyring = None  # type: ignore[assignment]
+class _LazyKeyring:
+    """Import the OS credential store only when a token operation needs it.
+
+    ``keyring`` pulls in ``jaraco.context`` (~60ms) at import time. A curator
+    whose token lives in config.json never needs the store, so defer the
+    import to the first operation. Tests replace ``_keyring`` wholesale, so
+    the proxy must keep the module-level name and its truthiness contract.
+    """
+
+    def __init__(self) -> None:
+        self._module: Any = None
+        self._resolved = False
+
+    def _resolve(self) -> Any:
+        if not self._resolved:
+            try:
+                import keyring
+
+                self._module = keyring
+            except Exception:
+                self._module = None
+            self._resolved = True
+        return self._module
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
+
+    def __bool__(self) -> bool:
+        return self._resolve() is not None
+
+
+_keyring = _LazyKeyring()
 
 
 PRESETS: dict[str, str] = {
     "Borealis Demo — demo.borealisdata.ca": "https://demo.borealisdata.ca",
     "Custom…": "",
 }
+
+
+_PRINCIPAL_CACHE: dict[str, str] = {}
 
 
 def _windows_owner_principal() -> str:
@@ -55,6 +86,10 @@ def _windows_owner_principal() -> str:
     may hold a plaintext token must never be granted to ``Everyone``.
     """
     import subprocess
+
+    cache_key = f"{os.environ.get('USERDOMAIN', '')}|{os.environ.get('USERNAME', '')}"
+    if cache_key in _PRINCIPAL_CACHE:
+        return _PRINCIPAL_CACHE[cache_key]
 
     domain = os.environ.get("USERDOMAIN", "").strip()
     user = os.environ.get("USERNAME", "").strip()
@@ -70,6 +105,7 @@ def _windows_owner_principal() -> str:
             principal = ""
     if not principal or principal.lower() in {"everyone", "users", "authenticated users", "*"}:
         raise RuntimeError("could not resolve the current Windows account")
+    _PRINCIPAL_CACHE[cache_key] = principal
     return principal
 
 
@@ -84,6 +120,36 @@ def _warn_acl_failure(reason: str) -> None:
         )
     except Exception:
         pass
+
+
+def _warn_token_missing(reason: str) -> None:
+    """Say why the app is about to run anonymous (never logs the token)."""
+    try:
+        from curation.applog import get_app_log
+
+        get_app_log().warn(
+            f"no Dataverse API token available ({reason}) — requests will be "
+            "anonymous; add a token in Settings"
+        )
+    except Exception:
+        pass
+
+
+def _keyring_token(base_url: str) -> tuple[str, str]:
+    """Read the credential store for ``base_url``; return (token, error).
+
+    ``error`` is a redaction-safe reason for a miss, so the caller can warn
+    instead of silently running anonymous. Never raises.
+    """
+    if not _keyring:
+        return "", "credential store unavailable"
+    try:
+        token = _keyring.get_password(KEYRING_SERVICE, str(base_url or "").rstrip("/") or "token")
+    except Exception as exc:
+        return "", f"credential store read failed ({type(exc).__name__})"
+    if not token:
+        return "", "no credential stored for this Dataverse"
+    return str(token), ""
 
 
 def validate_raw(raw: object) -> dict[str, Any]:
@@ -346,6 +412,9 @@ class DataverseConfig:
     # where the persisted token lives at rest: "keyring" | "config" | "env"
     # (absent in older configs - treated as "config")
     api_token_source: str = "config"
+    # True when the configured source was asked for a token but none came
+    # back. The UI surfaces this instead of firing anonymous reads.
+    token_missing: bool = False
 
     # backward-compat alias for older configs / docs
     @property
@@ -394,6 +463,16 @@ class Config:
             if env_token:
                 cfg.dataverse.api_token = env_token
                 cfg.dataverse.api_token_source = "env"
+            else:
+                # No config file is not a reason to ignore a token already
+                # stored in the OS credential store (2026-11-25).
+                kr, error = _keyring_token(cfg.dataverse.base_url)
+                if kr:
+                    cfg.dataverse.api_token = kr
+                    cfg.dataverse.api_token_source = "keyring"
+                else:
+                    cfg.dataverse.token_missing = True
+                    _warn_token_missing(error)
             if env_collection:
                 cfg.dataverse.collection = env_collection
             env_ws = _env_workspace()
@@ -456,28 +535,25 @@ class Config:
         # Keyring holds the token when the config says so (or when a stale
         # source marker names it); a stored plaintext token wins whenever
         # the store is empty/unreadable (pre-migration or fallback case).
-        if cfg.dataverse.api_token_source == "keyring" and _keyring is not None:
-            try:
-                kr = _keyring.get_password(
-                    KEYRING_SERVICE, cfg.dataverse.base_url.rstrip("/") or "token"
-                )
-            except Exception:
-                kr = None
-                try:
-                    from curation.applog import get_app_log
-
-                    get_app_log().warn("keyring read failed; falling back to token in config.json")
-                except Exception:
-                    pass
+        if cfg.dataverse.api_token_source == "keyring":
+            kr, error = _keyring_token(cfg.dataverse.base_url)
             if kr:
                 cfg.dataverse.api_token = kr
                 cfg.dataverse.api_token_source = "keyring"
+            else:
+                cfg.dataverse.token_missing = not bool(cfg.dataverse.api_token)
+                if cfg.dataverse.token_missing:
+                    _warn_token_missing(error)
+        if not cfg.dataverse.api_token:
+            cfg.dataverse.token_missing = True
+            _warn_token_missing("config.json holds no token")
         # Env overrides apply on top of file.
         if env_url:
             cfg.dataverse.base_url = normalise_base_url(env_url)
         if env_token:
             cfg.dataverse.api_token = env_token
             cfg.dataverse.api_token_source = "env"
+            cfg.dataverse.token_missing = False
         if env_collection:
             cfg.dataverse.collection = env_collection
         env_ws = _env_workspace()
@@ -495,7 +571,7 @@ class Config:
         token = self.dataverse.api_token
         persisted = token
         source = self.dataverse.api_token_source or "config"
-        if token and _keyring is not None:
+        if token and _keyring:
             try:
                 _keyring.set_password(KEYRING_SERVICE, kr_key, token)
                 return "", "keyring"
@@ -509,10 +585,13 @@ class Config:
                 except Exception:
                     pass
                 return token, "config"
-        if not token and _keyring is not None:
-            # Token cleared in Settings: drop the stale credential too.
+        if not token and _keyring:
+            # Token cleared in Settings: drop a stale credential, but do not
+            # pay for a delete when there is nothing stored. On domain or
+            # roaming profiles delete_password can block for seconds (dv-7cy8).
             try:
-                _keyring.delete_password(KEYRING_SERVICE, kr_key)
+                if _keyring.get_password(KEYRING_SERVICE, kr_key):
+                    _keyring.delete_password(KEYRING_SERVICE, kr_key)
             except Exception:
                 pass
         return persisted, source

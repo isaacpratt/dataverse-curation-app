@@ -2,7 +2,8 @@
 
 Palette is Material 3-like: primary #004ccd, tertiary #4142cf, error #ba1a1a,
 surface #faf8ff, backgrounds #f2f3ff/#eaedff, outline-variant #c3c6d8.
-Typography is Inter (body) + JetBrains Mono (monospace).
+Typography is bundled: Inter for 12/13px body text, Fraunces for the
+16/22px display steps, and JetBrains Mono for identifiers and raw payloads.
 
 The colour layer is split in two: the palette says what a colour IS,
 the role layer says what it is FOR, and the role layer is a table per
@@ -10,15 +11,19 @@ theme - so switching theme is a table swap, not a re-skin.
 """
 
 import os
+import re
 import subprocess
 import sys
+import weakref
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import (
         QApplication,
+        QLabel,
         QListWidget,
         QTableWidget,
         QWidget,
@@ -71,6 +76,12 @@ SUCCESS = "#16a34a"
 SUCCESS_DARK = "#15803d"  # green-700 — "string" tone in the log
 WARNING = "#d97706"  # amber-600
 WARNING_DARK = "#b45309"  # amber-700 — large-download caution
+# Warning state face: amber-tinted row + edge + ink, the counterpart of
+# ERROR_SURFACE/ERROR_OUTLINE/ON_ERROR_CONTAINER (dv-gc9: a warning row
+# must not wear the error's red face).
+WARNING_SURFACE = "#fff4e0"  # fail-warning row face
+WARNING_OUTLINE = "#fdba74"  # warning-row edge
+ON_WARNING_CONTAINER = "#713f12"  # warning copy on the warning surface
 AMBER_700 = "#a16207"  # log java tokens, identifier palette
 PRIMARY_DEEP = "#00174c"  # deepest brand blue — live badge text
 PRIMARY_PRESSED = "#002a78"
@@ -123,7 +134,6 @@ SURFACE_PAGE = BACKGROUND  # the page behind everything
 SURFACE_CARD = SURFACE_CONTAINER_LOWEST  # cards, tables, sheets
 SURFACE_TINT = SURFACE_CONTAINER  # a tinted panel (header band, hover)
 SURFACE_SUBTLE = SURFACE_CONTAINER_LOW  # quiet rows, inset panels
-SURFACE_ROW = SURFACE_CONTAINER_LOW  # alternating / separated rows
 SURFACE_HEADER = SURFACE_CONTAINER  # table and tree header bands
 SURFACE_RAISED = SURFACE_CONTAINER_HIGH  # a raised panel (hover, metric card)
 SURFACE_ALT = SURFACE_VARIANT  # an alternate surface (divider band)
@@ -131,7 +141,6 @@ SURFACE_DISABLED = MUTED_BG  # a disabled control's face
 
 # --- Border roles ---
 BORDER_SUBTLE = OUTLINE_VARIANT  # card and section edges
-BORDER_STRONG = OUTLINE  # dividers that carry meaning
 BORDER_CONTROL = CONTROL_OUTLINE  # input / button edges (>= 3:1)
 BORDER_DISABLED = MUTED_BORDER  # a disabled control's edge
 
@@ -156,10 +165,11 @@ STATE_ERROR_SURFACE = ERROR_SURFACE
 STATE_ERROR_BORDER = ERROR_OUTLINE
 STATE_ERROR_TEXT = ON_ERROR_CONTAINER
 STATE_ERROR_GRAPHIC = ERROR  # an error icon or mark (6.5:1 on a card)
-STATE_SUCCESS_TEXT = SUCCESS_DARK
 STATE_SUCCESS_GRAPHIC = SUCCESS  # a success icon or mark (3.3:1 on a card)
-STATE_WARNING_TEXT = WARNING_DARK
-STATE_WARNING_GRAPHIC = WARNING  # a warning icon or mark (3.2:1 on a card)
+STATE_WARNING_GRAPHIC = WARNING_DARK  # a warning icon or mark (4.5:1 on a card)
+STATE_WARNING_SURFACE = WARNING_SURFACE  # a warning row's face
+STATE_WARNING_BORDER = WARNING_OUTLINE  # a warning row's edge
+STATE_WARNING_INK = ON_WARNING_CONTAINER  # warning copy on that face
 
 # --- Badge roles (a status label's fill, text and border) ---
 BADGE_NEUTRAL_BG = "#e4e7f2"
@@ -248,13 +258,11 @@ _ROLE_NAMES: tuple[str, ...] = (
     "SURFACE_CARD",
     "SURFACE_TINT",
     "SURFACE_SUBTLE",
-    "SURFACE_ROW",
     "SURFACE_HEADER",
     "SURFACE_RAISED",
     "SURFACE_ALT",
     "SURFACE_DISABLED",
     "BORDER_SUBTLE",
-    "BORDER_STRONG",
     "BORDER_CONTROL",
     "BORDER_DISABLED",
     "ACCENT_PRIMARY",
@@ -275,10 +283,11 @@ _ROLE_NAMES: tuple[str, ...] = (
     "STATE_ERROR_BORDER",
     "STATE_ERROR_TEXT",
     "STATE_ERROR_GRAPHIC",
-    "STATE_SUCCESS_TEXT",
     "STATE_SUCCESS_GRAPHIC",
-    "STATE_WARNING_TEXT",
     "STATE_WARNING_GRAPHIC",
+    "STATE_WARNING_SURFACE",
+    "STATE_WARNING_BORDER",
+    "STATE_WARNING_INK",
     "BADGE_NEUTRAL_BG",
     "BADGE_NEUTRAL_TEXT",
     "BADGE_NEUTRAL_BORDER",
@@ -356,13 +365,11 @@ DARK_ROLE_TABLE: dict[str, str] = {
     "SURFACE_CARD": "#191c25",
     "SURFACE_TINT": "#232735",
     "SURFACE_SUBTLE": "#1f2330",
-    "SURFACE_ROW": "#1f2330",
     "SURFACE_HEADER": "#242938",
     "SURFACE_RAISED": "#2a3040",
     "SURFACE_ALT": "#20242f",
     "SURFACE_DISABLED": "#252936",
     "BORDER_SUBTLE": "#343a4b",
-    "BORDER_STRONG": "#4a5165",
     "BORDER_CONTROL": "#6b7488",
     "BORDER_DISABLED": "#333849",
     "ACCENT_PRIMARY": "#6ea8ff",
@@ -381,10 +388,11 @@ DARK_ROLE_TABLE: dict[str, str] = {
     "STATE_ERROR_BORDER": "#ffb4ab",
     "STATE_ERROR_TEXT": "#ffdad6",
     "STATE_ERROR_GRAPHIC": "#d92d20",
-    "STATE_SUCCESS_TEXT": "#7ee2a8",
     "STATE_SUCCESS_GRAPHIC": "#4ade80",
-    "STATE_WARNING_TEXT": "#ffcf7a",
     "STATE_WARNING_GRAPHIC": "#fbbf24",
+    "STATE_WARNING_SURFACE": "#3d2c12",
+    "STATE_WARNING_BORDER": "#a16207",
+    "STATE_WARNING_INK": "#fde68a",
     "BADGE_NEUTRAL_BG": "#2b3040",
     "BADGE_NEUTRAL_TEXT": "#d6dae6",
     "BADGE_NEUTRAL_BORDER": "#454c60",
@@ -445,6 +453,45 @@ ROLE_TABLES: dict[str, dict[str, str]] = {
 ACTIVE_THEME = "light"
 
 
+#: Live widgets carrying a retheme spec. Weak, with entries dropped on
+#: ``destroyed``, so enumeration never touches a deleted C++ widget.
+RETHEME_WIDGETS: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
+def register_retheme_widget(widget: "QWidget") -> None:
+    """Track a spec-bearing widget for live switches (dv-tqi4).
+
+    ``QApplication.topLevelWidgets()`` hands back Python wrappers whose C++
+    object may already be gone; touching one corrupted the heap on Windows
+    xdist workers. Tracking the widgets we own and dropping them on
+    ``destroyed`` removes that whole failure mode.
+    """
+    try:
+        if widget not in RETHEME_WIDGETS:
+            RETHEME_WIDGETS.add(widget)
+            widget.destroyed.connect(lambda *_a, w=widget: RETHEME_WIDGETS.discard(w))
+    except Exception:
+        pass
+
+
+def retheme_top_levels() -> list["QWidget"]:
+    """Top-level windows that own a tracked spec widget, visible or not."""
+    tops: list[QWidget] = []
+    for widget in list(RETHEME_WIDGETS):
+        try:
+            window = widget.window()
+            if window not in tops:
+                tops.append(window)
+        except Exception:
+            continue
+    return tops
+
+
+def visible_retheme_roots() -> list["QWidget"]:
+    """Return the visible windows a live switch should paint."""
+    return [w for w in retheme_top_levels() if w.isVisible()]
+
+
 def role_table(theme: str | None = None) -> Mapping[str, str]:
     """Return the role mapping for a theme (the active one by default)."""
     name = theme or ACTIVE_THEME
@@ -454,13 +501,142 @@ def role_table(theme: str | None = None) -> Mapping[str, str]:
     return table
 
 
-def role(name: str, theme: str | None = None) -> str:
-    """Resolve one role name to the colour it wears in a theme."""
+def _resolve_role(name: str, theme: str | None = None) -> str:
+    """Look a role up in a theme's table, with no resolver in play."""
     table = role_table(theme)
     try:
         return table[name]
     except KeyError:
         raise KeyError(f"unknown role {name!r} in theme {theme or ACTIVE_THEME!r}") from None
+
+
+#: An optional resolver used while generating the static palette sheet.
+#: A ContextVar (rather than a module-global swap) keeps the override local
+#: to the generating thread/task and restores it by token, so generation is
+#: re-entrant and cannot leak into a parallel theme build.
+_ROLE_RESOLVER: ContextVar[Callable[[str, str | None], str] | None] = ContextVar(
+    "_ROLE_RESOLVER", default=None
+)
+
+
+def role(name: str, theme: str | None = None) -> str:
+    """Resolve one role name to the colour it wears in a theme."""
+    resolver = _ROLE_RESOLVER.get()
+    if resolver is not None:
+        return resolver(name, theme)
+    return _resolve_role(name, theme)
+
+
+#: Which of our semantic roles back a standard ``QPalette`` role. Only
+#: generic colours can live in the palette: Qt exposes 21 roles, while the
+#: app stylesheet uses 29 distinct ones. Role-specific faces (badges, state
+#: colours, focus tints) stay in scoped sheets and are re-tinted by the
+#: retheme hook.
+PALETTE_ROLE_MAP: dict[str, str] = {
+    "SURFACE_PAGE": "Window",
+    "SURFACE_CARD": "Base",
+    "SURFACE_SUBTLE": "AlternateBase",
+    "SURFACE_TINT": "Midlight",
+    "SURFACE_RAISED": "Light",
+    "SURFACE_ALT": "Shadow",
+    "BORDER_SUBTLE": "Dark",
+    "BORDER_CONTROL": "Mid",
+    "ACCENT_PRIMARY": "Highlight",
+    "ACCENT_SECONDARY": "Accent",
+    "ACCENT_TINT": "ToolTipBase",
+    "TEXT_PRIMARY": "WindowText",
+    "TEXT_MUTED": "Text",
+    "TEXT_ON_ACCENT": "HighlightedText",
+    "TEXT_ON_SECONDARY": "BrightText",
+    "TEXT_ON_TINT": "ToolTipText",
+    "TEXT_PLACEHOLDER": "PlaceholderText",
+    "TEXT_SUCCESS": "Link",
+    "TEXT_WARNING": "LinkVisited",
+}
+
+
+#: App-sheet-only fallbacks for roles with no distinct QPalette slot.
+#: Duplicates are fine here: scoped sheets keep the exact role colour on
+#: the widgets that own those faces, so the app sheet only needs a
+#: theme-correct approximation.
+PALETTE_QSS_FALLBACK: dict[str, str] = {
+    "ACCENT_FOCUS_TINT": "ToolTipBase",
+    "ACCENT_FOCUS_RING": "Shadow",
+    "ACCENT_TERTIARY": "LinkVisited",
+    "BADGE_BLUE_BORDER": "Dark",
+    "BADGE_BLUE_TEXT": "Text",
+    "STATE_ERROR_BG": "AlternateBase",
+    "STATE_ERROR_BORDER": "Dark",
+    "STATE_ERROR_GRAPHIC": "LinkVisited",
+    "STATE_ERROR_SURFACE": "Base",
+    "STATE_ERROR_TEXT": "BrightText",
+}
+
+
+def _qt_qss_token(qt_role: str) -> str:
+    """Return Qt's hyphenated stylesheet name for a QPalette role."""
+    special = {"ToolTipBase": "tooltip-base", "ToolTipText": "tooltip-text"}
+    return special.get(qt_role, re.sub(r"(?<!^)(?=[A-Z])", "-", qt_role).lower())
+
+
+def palette_qss() -> str:
+    """Return one theme-independent application stylesheet.
+
+    Colours come from ``palette(<role>)``, so switching the app palette
+    re-colours the app without calling ``setStyleSheet`` again. That call
+    costs ~1ms per live widget on a populated window; a palette swap is
+    effectively free. Exact, role-specific faces stay in scoped sheets
+    and are re-tinted by the retheme hook.
+    """
+    mapping = {**PALETTE_QSS_FALLBACK, **PALETTE_ROLE_MAP}
+
+    def mapped(name: str, theme: str | None = None) -> str:
+        qt_role = mapping.get(name)
+        if qt_role is None:
+            return _resolve_role(name, theme)
+        return f"palette({_qt_qss_token(qt_role)})"
+
+    token = _ROLE_RESOLVER.set(mapped)
+    try:
+        sheet = global_qss("light")
+    finally:
+        _ROLE_RESOLVER.reset(token)
+    # Qt accepts palette() in colour values, not in the `background`
+    # shorthand.
+    return re.sub(r"background: palette\(([^)]+)\)", r"background-color: palette(\1)", sheet)
+
+
+def palette_for(theme: str | None = None) -> Any:
+    """Return a ``QPalette`` carrying the active theme's generic roles.
+
+    A palette swap is effectively free (~0.0s on a 1,200-widget window)
+    against ~1.05s for a stylesheet swap, so generic colours should come
+    from the palette and only structural/role-specific QSS should be
+    re-applied on a switch.
+    """
+    from PySide6.QtGui import QColor, QPalette
+
+    table_name = theme or ACTIVE_THEME
+    palette = QPalette()
+    for role_name, qt_name in PALETTE_ROLE_MAP.items():
+        qt_role = getattr(QPalette.ColorRole, qt_name)
+        palette.setColor(qt_role, QColor(role(role_name, table_name)))
+    return palette
+
+
+def colour(value: str, theme: str | None = None) -> str:
+    """Return ``value`` as a colour, resolving a role name when it is one.
+
+    Generators that take a fill or an edge accept either a role name
+    (``"SURFACE_CARD"``) or a literal (``"#ffffff"``). The name form is
+    what lets a scoped sheet be rebuilt on a live theme switch: the
+    stored argument is the role, so re-running the generator in the new
+    theme resolves it again. A literal is returned untouched.
+    """
+    if not isinstance(value, str):
+        return value
+    table = role_table(theme)
+    return table.get(value, value)
 
 
 def set_active_theme(name: str) -> None:
@@ -482,10 +658,37 @@ def set_active_theme(name: str) -> None:
     globals().update(table)
 
 
+def _qt_color_scheme() -> str | None:
+    """Ask Qt for the OS colour scheme, or return None when it cannot say.
+
+    Qt 6.5+ exposes the desktop's light/dark preference through
+    ``QStyleHints.colorScheme()``. It is the platform-native source and
+    needs no registry reads or subprocesses. Headless/offscreen runs (and
+    older Qt) report ``Unknown``, which is why the platform fallbacks in
+    :func:`detect_os_theme` still matter.
+    """
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+
+        app = cast(Any, QApplication.instance())
+        if app is None:
+            return None
+        scheme = app.styleHints().colorScheme()
+        if scheme == Qt.ColorScheme.Dark:
+            return "dark"
+        if scheme == Qt.ColorScheme.Light:
+            return "light"
+    except Exception:
+        return None
+    return None
+
+
 def detect_os_theme() -> str:
     """Return "light" or "dark" for the desktop's current appearance.
 
-    "Auto" follows the OS, so the app needs one read per platform:
+    Qt's colour scheme is consulted first. Where Qt cannot answer (or no
+    application exists yet), the platform fallbacks are:
 
     * **Windows** - ``AppsUseLightTheme`` under the per-user Personalize
       key (0 = dark).
@@ -499,6 +702,9 @@ def detect_os_theme() -> str:
     Anything else, or any failure, reads as light: a wrong guess must
     never leave the curator on an unreadable palette.
     """
+    qt_scheme = _qt_color_scheme()
+    if qt_scheme is not None:
+        return qt_scheme
     platform = sys.platform
     try:
         if platform.startswith("win"):
@@ -570,8 +776,19 @@ def resolve_theme_mode(mode: str) -> str:
 
 
 # --- Typography (Qt QSS uses px) ---
+# All three faces are bundled in ui/assets/fonts and registered by
+# register_fonts(); the trailing names are system fallbacks if a file cannot
+# be loaded. Fraunces is the display face for the 16px and 22px steps.
 FONT_FAMILY = "Inter, 'Segoe UI', sans-serif"
+HEADING_FAMILY = "Fraunces, Georgia, serif"
 MONO_FAMILY = "'JetBrains Mono', Consolas, monospace"
+
+# (family, file) pairs; the files are shipped by PyInstaller with ui/assets.
+BUNDLED_FONTS: tuple[tuple[str, str], ...] = (
+    ("Inter", "Inter.ttf"),
+    ("Fraunces", "Fraunces.ttf"),
+    ("JetBrains Mono", "JetBrainsMono.ttf"),
+)
 
 # --- Radii / Sizes ---
 # Unified app-wide corner radius: everything (cards, inputs, tables, panes,
@@ -597,13 +814,10 @@ MARGIN_CARD_H = 16  # card header/body horizontal padding
 MARGIN_CARD_V = 12  # card header/body vertical padding
 
 # --- Type scale (px) ---
-FONT_MICRO = 11  # log level badges (the smallest text in the app; dv-vw0)
 FONT_HEADLINE = 22
 FONT_TITLE = 16
-FONT_SECTION = 15
 FONT_BODY = 13
 FONT_SMALL = 12
-FONT_CAPTION = 11
 
 # --- Shadows (simulated via border) ---
 CARD_BORDER = f"1px solid {OUTLINE_VARIANT}"
@@ -670,10 +884,18 @@ CONTRAST_PAIRS: tuple[tuple[str, str, str, str, float], ...] = (
     ("muted text on a card", TEXT_MUTED, SURFACE_CARD, "text", 4.5),
     ("muted text on the page", TEXT_MUTED, SURFACE_PAGE, "text", 4.5),
     ("muted text on a tinted panel", TEXT_MUTED, SURFACE_TINT, "text", 4.5),
+    ("body text on a tinted panel", TEXT_PRIMARY, SURFACE_TINT, "text", 4.5),
+    ("body text on a subtle panel", TEXT_PRIMARY, SURFACE_SUBTLE, "text", 4.5),
+    ("body text on the error surface", TEXT_PRIMARY, STATE_ERROR_BG, "text", 4.5),
+    ("success mark on a tinted panel", TEXT_SUCCESS, SURFACE_TINT, "graphic", 3.0),
+    ("caution mark on a tinted panel", TEXT_AMBER, SURFACE_TINT, "graphic", 3.0),
+    ("error mark on the error surface", TEXT_DANGER, STATE_ERROR_BG, "graphic", 3.0),
     ("subtle hint text on a card", TEXT_SUBTLE, SURFACE_CARD, "text", 4.5),
     ("text on the brand fill", TEXT_ON_ACCENT, ACCENT_PRIMARY, "text", 4.5),
     ("text on a tint", TEXT_ON_TINT, SURFACE_TINT, "text", 4.5),
     ("error text on a card", TEXT_DANGER, SURFACE_CARD, "text", 4.5),
+    ("warning ink on warning fill", STATE_WARNING_INK, STATE_WARNING_SURFACE, "text", 4.5),
+    ("warning mark on warning fill", STATE_WARNING_GRAPHIC, STATE_WARNING_SURFACE, "graphic", 3.0),
     ("error text on the error surface", STATE_ERROR_TEXT, STATE_ERROR_SURFACE, "text", 4.5),
     ("success text on a card", TEXT_SUCCESS, SURFACE_CARD, "text", 4.5),
     ("warning text on a card", TEXT_WARNING, SURFACE_CARD, "text", 4.5),
@@ -713,11 +935,25 @@ CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str, str, float], ...] = (
     ("muted text on a card", "TEXT_MUTED", "SURFACE_CARD", "text", 4.5),
     ("muted text on the page", "TEXT_MUTED", "SURFACE_PAGE", "text", 4.5),
     ("muted text on a tinted panel", "TEXT_MUTED", "SURFACE_TINT", "text", 4.5),
+    ("body text on a tinted panel", "TEXT_PRIMARY", "SURFACE_TINT", "text", 4.5),
+    ("body text on a subtle panel", "TEXT_PRIMARY", "SURFACE_SUBTLE", "text", 4.5),
+    ("body text on the error surface", "TEXT_PRIMARY", "STATE_ERROR_BG", "text", 4.5),
+    ("success mark on a tinted panel", "TEXT_SUCCESS", "SURFACE_TINT", "graphic", 3.0),
+    ("caution mark on a tinted panel", "TEXT_AMBER", "SURFACE_TINT", "graphic", 3.0),
+    ("error mark on the error surface", "TEXT_DANGER", "STATE_ERROR_BG", "graphic", 3.0),
     ("subtle hint text on a card", "TEXT_SUBTLE", "SURFACE_CARD", "text", 4.5),
     ("text on the brand fill", "TEXT_ON_ACCENT", "ACCENT_PRIMARY", "text", 4.5),
     ("text on a tint", "TEXT_ON_TINT", "SURFACE_TINT", "text", 4.5),
     ("error text on a card", "TEXT_DANGER", "SURFACE_CARD", "text", 4.5),
     ("error text on the error surface", "STATE_ERROR_TEXT", "STATE_ERROR_SURFACE", "text", 4.5),
+    ("warning ink on warning fill", "STATE_WARNING_INK", "STATE_WARNING_SURFACE", "text", 4.5),
+    (
+        "warning mark on warning fill",
+        "STATE_WARNING_GRAPHIC",
+        "STATE_WARNING_SURFACE",
+        "graphic",
+        3.0,
+    ),
     ("success text on a card", "TEXT_SUCCESS", "SURFACE_CARD", "text", 4.5),
     ("warning text on a card", "TEXT_WARNING", "SURFACE_CARD", "text", 4.5),
     ("brand text on a card", "ACCENT_PRIMARY", "SURFACE_CARD", "text", 4.5),
@@ -912,7 +1148,7 @@ def header_section_qss(*, flush: bool = False, theme: str | None = None) -> str:
         # vertical bar between sections, which reads as a column divider
         # and crept back into the review-config and dataset tables.
         f"border: none; border-bottom: 1px solid {role('BORDER_SUBTLE', theme)}; "
-        f"font-size: {FONT_CAPTION}px; "
+        f"font-size: {FONT_SMALL}px; "
         # No text-transform here: Qt applies it when it *paints* a label
         # but not when it *measures* one, so the painted header was wider
         # than the text Qt elided against and a narrow section lost its
@@ -997,6 +1233,7 @@ BUTTON_OBJECTS = {
     "link": "LinkButton",
     "nav-active": "NavActive",
     "nav": "NavItem",
+    "nav-dataset": "NavDataset",
 }
 
 
@@ -1113,6 +1350,16 @@ def button_qss(
             f'{sel}[focusVisible="true"] {{ background: {role("ACCENT_FOCUS_TINT", theme)}; '
             f"color: {role('TEXT_PRIMARY', theme)}; }}"
         )
+    if kind == "nav-dataset":
+        # A dataset chip in the nav: the nav surface, so the rail band can
+        # match it (2026-11-24).
+        return (
+            f"{sel} {{ background: {role('SURFACE_CARD', theme)}; color: {role('TEXT_PRIMARY', theme)}; "
+            f"border: none; border-radius: {RADIUS_LG}; padding: 6px 12px; "
+            f"font-weight: 600; font-size: {FONT_SMALL}px; }} "
+            f'{sel}[focusVisible="true"] {{ background: {role("ACCENT_FOCUS_TINT", theme)}; }} '
+            f"{sel}:hover {{ background: {role('SURFACE_RAISED', theme)}; }}"
+        )
     # nav
     return (
         f"{sel} {{ background: transparent; color: {role('TEXT_MUTED', theme)}; "
@@ -1189,7 +1436,11 @@ def surface_frame_qss(
     The fill and edge arrive as arguments, so the caller decides which
     role they came from; ``theme`` is accepted so a call site can name
     the theme it resolved them against and keep one call shape app-wide.
+    A fill or edge may be a role name, which is resolved here - that is
+    what lets a live switch rebuild the sheet (dv-314).
     """
+    background = colour(background, theme)
+    border = colour(border, theme)
     return (
         f"{selector} {{ background: {background}; "
         f"border: 1px {border_style} {border}; border-radius: {radius}; }}"
@@ -1213,8 +1464,11 @@ def band_qss(
     corners and carries its border along the top.
 
     The fill and edge arrive as arguments; ``theme`` is accepted so every
-    generator shares one call shape.
+    generator shares one call shape. Either may be a role name, resolved
+    here so a live switch can rebuild the band (dv-314).
     """
+    background = colour(background, theme)
+    border = colour(border, theme)
     if edge == "top":
         return (
             f"{selector} {{ background: {background}; "
@@ -1229,12 +1483,50 @@ def band_qss(
     )
 
 
+def rule_qss(selector: str, background: str, *, theme: str | None = None) -> str:
+    """Build a one-colour rule with no border (a divider or a separator).
+
+    A hairline is a background and nothing else, but it still has to
+    follow a theme switch, so it takes a role name like the other
+    generators (dv-314).
+    """
+    return f"{selector} {{ background: {colour(background, theme)}; border: none; }}"
+
+
+def caption_button_qss(kind: str, *, theme: str | None = None) -> str:
+    """Build a frameless window-caption button's face (window chrome).
+
+    A caption control keeps the square Windows caption face and the red
+    close hover, which the kit's button kinds cannot express. Built from
+    the role table so a live theme switch repaints it (dv-314).
+    """
+    theme = theme or ACTIVE_THEME
+    base = (
+        f"QPushButton {{ background: transparent; color: {role('TEXT_PRIMARY', theme)}; "
+        "border: none; border-radius: 0px; }"
+        f'QPushButton[focusVisible="true"] {{ background: {role("ACCENT_FOCUS_TINT", theme)}; }}'
+    )
+    if kind == "close":
+        return base + (
+            f'QPushButton:hover, QPushButton[hovered="true"] {{ '
+            f"background: {role('STATE_ERROR_GRAPHIC', theme)}; "
+            f"color: {role('TEXT_ON_ACCENT', theme)}; }}"
+            f"QPushButton:pressed {{ background: {role('STATE_ERROR_BG', theme)}; "
+            f"color: {role('TEXT_ON_ACCENT', theme)}; }}"
+        )
+    return base + (
+        f'QPushButton:hover, QPushButton[hovered="true"] {{ '
+        f"background: {role('SURFACE_RAISED', theme)}; }}"
+        f"QPushButton:pressed {{ background: {role('ACCENT_SECONDARY', theme)}; }}"
+    )
+
+
 def status_strip_qss(
     background: str,
     border: str,
     text_color: str,
     *,
-    font_size: int = FONT_CAPTION,
+    font_size: int = FONT_SMALL,
     padding: str = "6px 10px",
     selector: str = "QLabel",
     weight: int | None = None,
@@ -1274,42 +1566,45 @@ def workflow_step_qss(
     theme = theme or ACTIVE_THEME
     hover = f"QPushButton#WorkflowStep:hover {{ background: {role('SURFACE_TINT', theme)}; border-radius: 8px; }}"
     if state == "nav":
-        # Tab face: 36px fixed height, padding for text, no border by default
-        # Active tab gets a shaded background
+        # Tab face: 36px fixed height, padding for text, no border by default.
+        # The active face keeps the SAME box metrics AND the same font
+        # weight as the resting face, so clicking a link never changes its
+        # size or position (2026-11-24). The current view is carried by the
+        # tint and the accent colour alone.
         if active:
             return (
-                f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: 12px; "
-                f"font-weight: 700; background: {role('ACCENT_TINT', theme)}; "
+                f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: {FONT_SMALL}px; "
+                f"font-weight: 500; background: {role('ACCENT_TINT', theme)}; "
                 f"border: none; border-radius: {RADIUS_MD}; "
-                f"padding: 0 12px; min-width: 0; height: 36px; }} "
+                f"padding: 0 12px; min-width: 0; height: 32px; }} "
                 f"QPushButton#WorkflowStep:hover {{ background: {role('ACCENT_TINT', theme)}; }}"
             )
         return (
-            f"QPushButton#WorkflowStep {{ color: {role('TEXT_MUTED', theme)}; font-size: 12px; "
+            f"QPushButton#WorkflowStep {{ color: {role('TEXT_MUTED', theme)}; font-size: {FONT_SMALL}px; "
             f"font-weight: 500; background: transparent; border: none; "
-            f"padding: 0 12px; min-width: 0; height: 36px; }} {hover}"
+            f"padding: 0 12px; min-width: 0; height: 32px; }} {hover}"
         )
     if active:
         return (
-            f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: 12px; "
+            f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: {FONT_SMALL}px; "
             f"font-weight: 700; background: {role('ACCENT_TINT', theme)}; "
             f"border: 1px solid {role('ACCENT_FOCUS_TINT', theme)}; border-radius: {RADIUS_MD}; "
-            f"padding: 3px 10px; }} "
+            f"padding: 2px 8px; height: 30px; }} "
             f"QPushButton#WorkflowStep:hover {{ background: {role('ACCENT_TINT', theme)}; "
             f"border: 1px solid {role('ACCENT_PRIMARY', theme)}; }}"
         )
     if state == "done":
         return (
-            f"QPushButton#WorkflowStep {{ color: {role('TEXT_SUCCESS', theme)}; font-size: 12px; "
+            f"QPushButton#WorkflowStep {{ color: {role('TEXT_SUCCESS', theme)}; font-size: {FONT_SMALL}px; "
             f"font-weight: 600; background: transparent; border: none; "
             f"padding: 3px 6px; }} {hover}"
         )
     if state == "current":
         return (
-            f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: 12px; "
+            f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: {FONT_SMALL}px; "
             f"font-weight: 700; background: {role('ACCENT_TINT', theme)}; "
             f"border: 1px solid {role('ACCENT_FOCUS_TINT', theme)}; border-radius: 8px; "
-            f"padding: 2px 8px; }} "
+            f"padding: 2px 8px; height: 30px; }} "
             f"QPushButton#WorkflowStep:hover {{ background: {role('SURFACE_RAISED', theme)}; "
             f"border: 1px solid {role('ACCENT_PRIMARY', theme)}; }}"
         )
@@ -1317,27 +1612,26 @@ def workflow_step_qss(
         # A blocked step is guidance, not a disabled control: it stays
         # clickable and stays legible (the lock mark carries the state).
         return (
-            f"QPushButton#WorkflowStep {{ color: {role('TEXT_BLOCKED', theme)}; font-size: 12px; "
+            f"QPushButton#WorkflowStep {{ color: {role('TEXT_BLOCKED', theme)}; font-size: {FONT_SMALL}px; "
             f"background: transparent; border: none; padding: 3px 6px; }} {hover}"
         )
     return (
-        f"QPushButton#WorkflowStep {{ color: {role('TEXT_MUTED', theme)}; font-size: 12px; "
-        f"background: transparent; border: none; padding: 3px 6px; }} {hover}"
+        f"QPushButton#WorkflowStep {{ color: {role('TEXT_MUTED', theme)}; font-size: {FONT_SMALL}px; "
+        f"background: transparent; border: none; padding: 2px 6px; height: 30px; }} {hover}"
     )
 
 
 def workflow_rail_qss(theme: str | None = None) -> str:
-    """Build the section rail's band: nav-bar hairlines, full width (dv-gfx.4).
+    """Build the section rail's band: nav-bar surface, one bottom rule.
 
-    The rail sits directly under the app nav bar and above the header
-    chips, so it takes the nav bar's own separator rule and reads as part
-    of that stack rather than as another card. In nav mode (dv-3d0.2) the
-    rail is a row of tabs with a bottom hairline spanning the page width.
+    The rail sits directly under the app nav bar and reads as part of that
+    stack: the same surface, a single 1px bottom hairline, and no other
+    border (2026-11-24).
     """
     theme = theme or ACTIVE_THEME
     return (
-        f"QWidget#WorkflowRail {{ background: {role('SURFACE_PAGE', theme)}; "
-        f"border-bottom: 1px solid {role('BORDER_SUBTLE', theme)}; }}"
+        f"QWidget#WorkflowRail {{ background: {role('SURFACE_CARD', theme)}; "
+        f"border: none; border-bottom: 1px solid {role('BORDER_SUBTLE', theme)}; }}"
     )
 
 
@@ -1376,7 +1670,7 @@ def badge_qss(
     foreground: str,
     border: str,
     *,
-    font_size: int = FONT_MICRO,
+    font_size: int = FONT_SMALL,
     padding: str = "0 6px",
     theme: str | None = None,
 ) -> str:
@@ -1385,11 +1679,13 @@ def badge_qss(
     A badge is text on a fill: the fill, the text and the edge are three
     roles, and the badge's contract (a rounded, bordered, bold label)
     is the same everywhere. The three colours arrive as arguments;
-    ``theme`` is accepted so every generator shares one call shape.
+    ``theme`` is accepted so every generator shares one call shape. Each
+    may be a role name, resolved here so a live switch can rebuild the
+    badge (dv-314).
     """
     return (
-        f"QLabel {{ background: {background}; color: {foreground}; "
-        f"border: 1px solid {border}; border-radius: {RADIUS_LG}; "
+        f"QLabel {{ background: {colour(background, theme)}; color: {colour(foreground, theme)}; "
+        f"border: 1px solid {colour(border, theme)}; border-radius: {RADIUS_LG}; "
         f"font-size: {font_size}px; font-weight: 700; padding: {padding}; }}"
     )
 
@@ -1434,7 +1730,8 @@ QMainWindow, QStackedWidget, QScrollArea {{
     font-weight: 600;
 }}
 #TopNav QLabel#Brand {{
-    font-size: 16px;
+    font-family: {HEADING_FAMILY};
+    font-size: {FONT_TITLE}px;
     font-weight: 700;
     color: {role("ACCENT_PRIMARY", theme)};
 }}
@@ -1569,15 +1866,15 @@ QComboBox::drop-down {{
     subcontrol-position: top right;
 }}
 {_chevron_qss(theme=theme)}
-/* Popup descends straight from the button: square top corners meet the
-   (squared when open) button flush, 8px rounds only the bottom. Item
-   metrics are pinned (not font-implied) so every menu spaces choices
-   identically no matter which card hosts the combo. */
+/* Popup opens flush below the button: fully rounded on every corner, so
+   opening it never changes the field's shape and no white strip appears
+   between the selector and its options. Item metrics are pinned (not
+   font-implied) so every menu spaces choices identically. */
 QComboBox QAbstractItemView {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_SUBTLE", theme)};
-    border-top-left-radius: 0px;
-    border-top-right-radius: 0px;
+    border-top-left-radius: {RADIUS_LG};
+    border-top-right-radius: {RADIUS_LG};
     border-bottom-left-radius: {RADIUS_LG};
     border-bottom-right-radius: {RADIUS_LG};
     selection-background-color: {role("ACCENT_SECONDARY", theme)};
@@ -1594,12 +1891,8 @@ QComboBox QAbstractItemView::item:selected {{
     color: {role("TEXT_PRIMARY", theme)};
     border: none;
 }}
-/* While open, the field's bottom corners go square so they meet the
-   popup flush — no notch/gap artifacts at the junction. */
-QComboBox:on {{
-    border-bottom-left-radius: 0px;
-    border-bottom-right-radius: 0px;
-}}
+/* The field keeps its rounded corners while open: the popup sits directly
+   below it, so there is no junction to square off and no gap to paint. */
 
 /* ===== Table ===== */
 /* Item views mark the current cell/row with the secondary fill (the
@@ -1629,23 +1922,26 @@ QToolTip {{
     border: 1px solid {role("BORDER_SUBTLE", theme)};
     border-radius: {RADIUS_LG};
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: {FONT_SMALL}px;
 }}
 
 /* ===== Labels ===== */
 /* The type scale (FONT_* above) is the only place a size is written. */
 QLabel#DisplayLG {{
+    font-family: {HEADING_FAMILY};
     font-size: {FONT_HEADLINE}px;
     font-weight: 700;
     color: {role("TEXT_PRIMARY", theme)};
 }}
 QLabel#HeadlineLG {{
+    font-family: {HEADING_FAMILY};
     font-size: {FONT_HEADLINE}px;
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
     letter-spacing: -0.2px;
 }}
 QLabel#HeadlineMD {{
+    font-family: {HEADING_FAMILY};
     font-size: {FONT_TITLE}px;
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
@@ -1655,29 +1951,30 @@ QLabel#BodyMD {{
     color: {role("TEXT_MUTED", theme)};
 }}
 QLabel#LabelMD {{
-    font-size: {FONT_CAPTION}px;
+    font-size: {FONT_SMALL}px;
     font-weight: 600;
     color: {role("TEXT_MUTED", theme)};
     letter-spacing: 0.5px;
 }}
 QLabel#CardTitle {{
-    font-size: {FONT_SECTION}px;
+    font-family: {HEADING_FAMILY};
+    font-size: {FONT_TITLE}px;
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
 }}
 /* The separator between two steps of the dataset step rail. */
 QLabel#WorkflowSeparator {{
-    font-size: 13px;
+    font-size: {FONT_BODY}px;
     color: {role("BORDER_SUBTLE", theme)};
 }}
 QLabel#CaptionSM {{
-    font-size: {FONT_CAPTION}px;
+    font-size: {FONT_BODY}px;
     color: {role("TEXT_MUTED", theme)};
 }}
 /* A field or section label on the primary text colour (11px, semibold,
    tracked) - "Decision State", "Internal Notes". */
 QLabel#LabelStrongSM {{
-    font-size: {FONT_CAPTION}px;
+    font-size: {FONT_SMALL}px;
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
     letter-spacing: 0.5px;
@@ -1723,7 +2020,7 @@ QLabel#ValueMD {{
     color: {role("TEXT_PRIMARY", theme)};
 }}
 QLabel#BodySM {{
-    font-size: {FONT_SMALL}px;
+    font-size: {FONT_BODY}px;
     color: {role("TEXT_MUTED", theme)};
 }}
 /* A loaded value (a signed-in user's checked identity): the same size
@@ -1734,21 +2031,19 @@ QLabel#ValueSM {{
     font-size: {FONT_SMALL}px;
     color: {role("TEXT_PRIMARY", theme)};
 }}
-/* A de-emphasised hint: the explanatory sentence under a field. */
+/* A field hint: body size and muted ink. TEXT_ON_TINT was intentionally
+   de-emphasised and read as smaller than its size, so the hint now uses
+   the same muted ink as body copy while keeping the 12px value tokens
+   distinct. */
 QLabel#HintSM {{
-    font-size: {FONT_SMALL}px;
-    color: {role("TEXT_ON_TINT", theme)};
+    font-size: {FONT_BODY}px;
+    color: {role("TEXT_MUTED", theme)};
 }}
 QLabel#StateMD {{
     font-size: {FONT_SMALL}px;
     font-weight: 600;
     color: {role("TEXT_MUTED", theme)};
     letter-spacing: 0.5px;
-}}
-QLabel#MonoSM {{
-    font-family: {MONO_FAMILY};
-    font-size: {FONT_SMALL}px;
-    color: {role("TEXT_MUTED", theme)};
 }}
 
 /* ===== Status pills (QLabel with objectName) ===== */
@@ -1758,7 +2053,7 @@ QLabel#PillInReview {{
     border: 1px solid {role("BADGE_BLUE_BORDER", theme)};
     border-radius: {RADIUS_LG};
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: {FONT_SMALL}px;
     font-weight: 700;
 }}
 QLabel#PillDraft {{
@@ -1767,7 +2062,7 @@ QLabel#PillDraft {{
     border: 1px solid {role("BORDER_SUBTLE", theme)};
     border-radius: {RADIUS_LG};
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: {FONT_SMALL}px;
     font-weight: 700;
 }}
 QLabel#PillAuthorContacted {{
@@ -1776,7 +2071,7 @@ QLabel#PillAuthorContacted {{
     border: 1px solid {role("STATE_ERROR_BORDER", theme)};
     border-radius: {RADIUS_LG};
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: {FONT_SMALL}px;
     font-weight: 700;
 }}
 QLabel#PillReady {{
@@ -1785,17 +2080,17 @@ QLabel#PillReady {{
     border: 1px solid {role("ACCENT_TERTIARY", theme)};
     border-radius: {RADIUS_LG};
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: {FONT_SMALL}px;
     font-weight: 700;
 }}
 QLabel#PillClean {{
     color: {role("ACCENT_PRIMARY", theme)};
-    font-size: 12px;
+    font-size: {FONT_SMALL}px;
     font-weight: 600;
 }}
 QLabel#PillFlagged {{
     color: {role("STATE_ERROR_GRAPHIC", theme)};
-    font-size: 12px;
+    font-size: {FONT_SMALL}px;
     font-weight: 600;
 }}
 
@@ -1872,7 +2167,7 @@ QTabBar::tab {{
     padding: 8px 14px;
     border: 1px solid transparent;
     border-bottom: 2px solid transparent;
-    font-size: 12px;
+    font-size: {FONT_SMALL}px;
     font-weight: 600;
 }}
 QTabBar::tab:selected {{
@@ -1903,11 +2198,9 @@ QMenuBar::item:selected {{ background: {role("SURFACE_TINT", theme)}; }}
 QMenu {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_SUBTLE", theme)};
-    /* Square top corners: a menu opens directly under its button, so the
-       popup connects flush into the element that opened it (same junction
-       contract as QComboBox popups above). Only the bottom rounds. */
-    border-top-left-radius: 0px;
-    border-top-right-radius: 0px;
+    /* Fully rounded: a menu never changes shape when it opens (2026-11-24). */
+    border-top-left-radius: {RADIUS_LG};
+    border-top-right-radius: {RADIUS_LG};
     border-bottom-left-radius: {RADIUS_LG};
     border-bottom-right-radius: {RADIUS_LG};
     padding: 4px;
@@ -1919,7 +2212,7 @@ QStatusBar {{
     background: {role("SURFACE_CARD", theme)};
     border-top: 1px solid {role("BORDER_SUBTLE", theme)};
     color: {role("TEXT_MUTED", theme)};
-    font-size: 11px;
+    font-size: {FONT_SMALL}px;
 }}
 QStatusBar::item {{ border: none; }}
 
@@ -1941,25 +2234,145 @@ QSplitter::handle:vertical {{ height: 1px; }}
 """
 
 
-def apply_theme(app: "QApplication", theme: str | None = None) -> None:
-    """Apply global QSS and default font.
+# addApplicationFont returns a NEW id on every call even for the same file,
+# so repeated registration leaks font entries. Register once per process.
+_REGISTERED_FONTS: dict[str, int] = {}
+
+
+def register_fonts() -> dict[str, bool]:
+    """Load the three bundled variable faces into Qt's font database.
+
+    Called from :func:`apply_theme` (before the app font and stylesheet are
+    set), and safe to call again: a file already registered is skipped.
+    Returns ``{family: loaded}`` so a probe/test can assert the bundle.
+    """
+    from PySide6.QtGui import QFontDatabase
+
+    loaded: dict[str, bool] = {}
+    for family, filename in BUNDLED_FONTS:
+        path = asset_path(f"fonts/{filename}")
+        if not path:
+            loaded[family] = False
+            continue
+        if path not in _REGISTERED_FONTS:
+            _REGISTERED_FONTS[path] = QFontDatabase.addApplicationFont(path)
+        font_id = _REGISTERED_FONTS[path]
+        loaded[family] = font_id >= 0 and family in QFontDatabase.applicationFontFamilies(font_id)
+    return loaded
+
+
+#: Attribute a kit factory sets on a widget to carry its own repaint.
+#: The value is a list of ``(rebuilder_name, args, kwargs)`` tuples of plain
+#: data - never a closure. A closure would capture the widget, and the widget
+#: holding the closure makes a reference cycle; a cycle keeps the Python
+#: wrapper alive after Qt has deleted the C++ object, and the next method call
+#: on that wrapper aborts the process. Plain data cannot do that, and it dies
+#: with the widget. A list, so one widget can carry both a sheet and an icon.
+RETHEME_ATTR = "_retheme_spec"
+
+#: Installed by ``ui.widgets`` at import. ``ui.theme`` must not import the
+#: kit (the kit imports the theme), so the extension point lives here and
+#: the implementation registers itself.
+_retheme_hook: Callable[["QApplication"], int] | None = None
+
+
+def set_retheme_hook(hook: Callable[["QApplication"], int] | None) -> None:
+    """Install the callable that repaints scoped sheets (used by ``ui.widgets``)."""
+    global _retheme_hook
+    _retheme_hook = hook
+
+
+def retheme_widgets(app: "QApplication") -> int:
+    """Repaint every widget that carries a scoped sheet. Returns how many ran.
+
+    Called from :func:`apply_theme` after the application sheet is replaced.
+    Without a hook (the kit not imported) this is a no-op.
+    """
+    if _retheme_hook is None:
+        return 0
+    try:
+        return _retheme_hook(app)
+    except Exception:
+        return 0
+
+
+#: The palette-based application sheet is installed once; a switch only
+#: swaps the palette, which Qt applies without re-polishing every widget.
+_APP_QSS_INSTALLED = False
+#: Avoid repeated setPalette calls: Qt re-policies on every one, and the
+#: suite applies the same theme many times per worker.
+_APPLIED_PALETTE_THEME: str | None = None
+
+
+def _repolish_for_palette(app: "QApplication") -> None:
+    """Re-resolve ``palette(...)`` tokens after a palette swap.
+
+    Qt caches a resolved palette colour when a widget is polished, so
+    ``setPalette`` alone leaves already-polished widgets on the old palette
+    (dv-w0b9, dv-ygyv). Re-applying the whole application stylesheet re-
+    polishes every widget - ~1.6s on a populated window - just to refresh
+    those cached tokens. Calling ``unpolish``/``polish`` on the same
+    widgets resolves them in ~0.25s and paints identically.
+    """
+    from PySide6.QtWidgets import QWidget
+
+    for root in visible_retheme_roots():
+        for widget in [root, *root.findChildren(QWidget)]:
+            try:
+                style = widget.style()
+                style.unpolish(widget)
+                style.polish(widget)
+            except Exception:
+                continue
+
+
+def apply_theme(app: "QApplication", theme: str | None = None, *, retheme: bool = False) -> None:
+    """Register the bundled faces, then apply global QSS and default font.
 
     ``theme`` is the role table to paint; it defaults to the active one,
     so a plain ``apply_theme(app)`` after ``set_active_theme(name)``
     repaints in that theme.
-    """
-    from PySide6.QtGui import QFont
 
-    # Prefer Inter if installed; fall back to Segoe UI
-    font = QFont("Inter")
-    if font.family() != "Inter":
-        font = QFont("Segoe UI")
+    ``retheme`` also repaints widgets that carry their own scoped sheet
+    (cards, buttons, tables). Pass ``False`` when building a second theme's
+    widgets in one process - the gallery does - so a temporary switch does
+    not repaint the column that is already built.
+    """
+    from PySide6.QtGui import QFont, QFontDatabase
+
+    register_fonts()
+    # A QFont keeps its requested name even when the family is absent, so
+    # `QFont("Inter").family()` cannot detect a fallback. Ask the database
+    # instead; with the bundle loaded this branch always takes Inter.
+    base = "Inter" if "Inter" in QFontDatabase.families() else "Segoe UI"
+    font = QFont(base)
     # Pixel size (not point size) so Qt measures what the QSS paints:
     # tokens are px (FONT_BODY=13) while a 9pt app font is ~12px.
     font.setPixelSize(FONT_BODY)
     app.setFont(font)
-    app.setStyleSheet(global_qss(theme or ACTIVE_THEME))
+
+    # One static, palette-based application sheet for the process lifetime.
+    # Switching themes replaces the palette (~0s) instead of the stylesheet
+    # (~1ms per live widget). Role-specific faces keep their exact colours
+    # in scoped sheets, re-tinted below.
+    global _APP_QSS_INSTALLED, _APPLIED_PALETTE_THEME
+    if not _APP_QSS_INSTALLED:
+        app.setStyleSheet(palette_qss())
+        _APP_QSS_INSTALLED = True
+    name = theme or ACTIVE_THEME
+    if name != _APPLIED_PALETTE_THEME:
+        app.setPalette(palette_for(name))
+        _APPLIED_PALETTE_THEME = name
+        # Qt resolves palette(base) / palette(light) / palette(accent) when a
+        # widget is polished and caches the result. setPalette alone leaves
+        # every already-polished widget on the old palette: the nav bar, page
+        # backgrounds and nav-button hovers stayed light in dark mode
+        # (dv-w0b9, dv-ygyv). Re-polishing the widgets refreshes those tokens
+        # without re-applying - and re-parsing - the whole stylesheet.
+        _repolish_for_palette(app)
     _install_interaction_tracking(app)
+    if retheme:
+        retheme_widgets(app)
     _log_active_role_table()
 
 
@@ -2081,22 +2494,22 @@ def action_button_style(primary: bool = False, theme: str | None = None) -> str:
 # at a glance, and every role is in the contrast contract (the test
 # checks each role's text against its fill).
 _BADGE_ROLES: dict[str, tuple[str, str, str]] = {
-    "neutral": (BADGE_NEUTRAL_BG, BADGE_NEUTRAL_TEXT, BADGE_NEUTRAL_BORDER),
-    "grey": (BADGE_GREY_BG, BADGE_GREY_TEXT, BADGE_GREY_BORDER),
-    "blue": (BADGE_BLUE_BG, BADGE_BLUE_TEXT, BADGE_BLUE_BORDER),
-    "indigo": (BADGE_INDIGO_BG, BADGE_INDIGO_TEXT, BADGE_INDIGO_BORDER),
-    "green": (BADGE_GREEN_BG, BADGE_GREEN_TEXT, BADGE_GREEN_BORDER),
-    "green-soft": (BADGE_GREEN_SOFT_BG, BADGE_GREEN_SOFT_TEXT, BADGE_GREEN_SOFT_BORDER),
-    "red": (BADGE_RED_BG, BADGE_RED_TEXT, BADGE_RED_BORDER),
-    "red-soft": (BADGE_RED_SOFT_BG, BADGE_RED_SOFT_TEXT, BADGE_RED_SOFT_BORDER),
-    "orange": (BADGE_ORANGE_BG, BADGE_ORANGE_TEXT, BADGE_ORANGE_BORDER),
-    "violet": (BADGE_VIOLET_BG, BADGE_VIOLET_TEXT, BADGE_VIOLET_BORDER),
-    "amber": (BADGE_AMBER_BG, BADGE_AMBER_TEXT, BADGE_AMBER_BORDER),
-    "teal": (BADGE_TEAL_BG, BADGE_TEAL_TEXT, BADGE_TEAL_BORDER),
-    "pink": (BADGE_PINK_BG, BADGE_PINK_TEXT, BADGE_PINK_BORDER),
-    "lime": (BADGE_LIME_BG, BADGE_LIME_TEXT, BADGE_LIME_BORDER),
-    "sky": (BADGE_SKY_BG, BADGE_SKY_TEXT, BADGE_SKY_BORDER),
-    "sand": (BADGE_SAND_BG, BADGE_SAND_TEXT, BADGE_SAND_BORDER),
+    "neutral": ("BADGE_NEUTRAL_BG", "BADGE_NEUTRAL_TEXT", "BADGE_NEUTRAL_BORDER"),
+    "grey": ("BADGE_GREY_BG", "BADGE_GREY_TEXT", "BADGE_GREY_BORDER"),
+    "blue": ("BADGE_BLUE_BG", "BADGE_BLUE_TEXT", "BADGE_BLUE_BORDER"),
+    "indigo": ("BADGE_INDIGO_BG", "BADGE_INDIGO_TEXT", "BADGE_INDIGO_BORDER"),
+    "green": ("BADGE_GREEN_BG", "BADGE_GREEN_TEXT", "BADGE_GREEN_BORDER"),
+    "green-soft": ("BADGE_GREEN_SOFT_BG", "BADGE_GREEN_SOFT_TEXT", "BADGE_GREEN_SOFT_BORDER"),
+    "red": ("BADGE_RED_BG", "BADGE_RED_TEXT", "BADGE_RED_BORDER"),
+    "red-soft": ("BADGE_RED_SOFT_BG", "BADGE_RED_SOFT_TEXT", "BADGE_RED_SOFT_BORDER"),
+    "orange": ("BADGE_ORANGE_BG", "BADGE_ORANGE_TEXT", "BADGE_ORANGE_BORDER"),
+    "violet": ("BADGE_VIOLET_BG", "BADGE_VIOLET_TEXT", "BADGE_VIOLET_BORDER"),
+    "amber": ("BADGE_AMBER_BG", "BADGE_AMBER_TEXT", "BADGE_AMBER_BORDER"),
+    "teal": ("BADGE_TEAL_BG", "BADGE_TEAL_TEXT", "BADGE_TEAL_BORDER"),
+    "pink": ("BADGE_PINK_BG", "BADGE_PINK_TEXT", "BADGE_PINK_BORDER"),
+    "lime": ("BADGE_LIME_BG", "BADGE_LIME_TEXT", "BADGE_LIME_BORDER"),
+    "sky": ("BADGE_SKY_BG", "BADGE_SKY_TEXT", "BADGE_SKY_BORDER"),
+    "sand": ("BADGE_SAND_BG", "BADGE_SAND_TEXT", "BADGE_SAND_BORDER"),
 }
 
 # Which role a curation label wears. Order matters: substring match on
@@ -2131,6 +2544,12 @@ _LABEL_BADGE_FALLBACK_ROLES: tuple[str, ...] = (
 )
 
 
+def _resolve_badge(colours: tuple[str, str, str]) -> tuple[str, str, str]:
+    """Resolve a badge's three role names in the active theme (dv-314)."""
+    background, foreground, border = colours
+    return colour(background), colour(foreground), colour(border)
+
+
 def label_badge_colors(label: str) -> tuple[str, str, str]:
     """(background, text, border) for a status/curation label. Never raises."""
     try:
@@ -2139,15 +2558,15 @@ def label_badge_colors(label: str) -> tuple[str, str, str]:
         lowered = ""
     for phrase, role in _LABEL_BADGE_ROLES:
         if phrase and phrase in lowered:
-            return _BADGE_ROLES[role]
+            return _resolve_badge(_BADGE_ROLES[role])
     try:
         import hashlib
 
         digest = hashlib.md5(lowered.encode("utf-8")).digest()
         role = _LABEL_BADGE_FALLBACK_ROLES[digest[0] % len(_LABEL_BADGE_FALLBACK_ROLES)]
-        return _BADGE_ROLES[role]
+        return _resolve_badge(_BADGE_ROLES[role])
     except Exception:
-        return _BADGE_ROLES["teal"]
+        return _resolve_badge(_BADGE_ROLES["teal"])
 
 
 def label_badge_style(label: str) -> str:
@@ -2168,6 +2587,12 @@ def label_badge_style(label: str) -> str:
 def _install_interaction_tracking(app: "QApplication") -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
     """Pointing-hand cursors + keyboard-only focus tint, in one app filter.
 
+    Installed once per application. ``apply_theme`` is called on every
+    theme switch; adding a fresh app-wide event filter and focusChanged
+    connection each time stacked them up, so every Qt event crossed into
+    Python once per switch ever made (2-4s per switch on a long session).
+    The guard below keeps exactly one pair for the process lifetime.
+
     Two behaviours share one QApplication event filter: QSS cannot set
     cursors, and it has no "focus arrived from the keyboard" selector.
     Keeping them together halves the Python callbacks during startup, when
@@ -2181,7 +2606,9 @@ def _install_interaction_tracking(app: "QApplication") -> None:  # noqa: C901 - 
     one loses it, painted as a colour tint — tabbing shows focus, clicking
     never does, and no outline is ever drawn (2026-10-02).
     """
-    try:
+    if getattr(app, "_interaction_installed", False):
+        return
+    try:  # optional, best-effort; a failed install must not break the theme
         from PySide6.QtCore import QEvent, QObject, Qt
         from PySide6.QtWidgets import QAbstractButton
 
@@ -2249,8 +2676,25 @@ def _install_interaction_tracking(app: "QApplication") -> None:  # noqa: C901 - 
                 pass
 
         app.focusChanged.connect(_on_focus_changed)
+        try:
+            cast(Any, app)._interaction_installed = True
+        except Exception:
+            pass
     except Exception:
         pass
+
+
+def selectable_label_palette(label: "QLabel") -> None:
+    """Paint one selectable label's selection from the active role table."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPalette
+
+    pal = label.palette()
+    pal.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
+    pal.setColor(QPalette.ColorRole.Window, Qt.GlobalColor.transparent)
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(role("ACCENT_TINT")))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(role("TEXT_ON_ACCENT")))
+    label.setPalette(pal)
 
 
 def selectable_labels(root: "QWidget") -> None:
@@ -2258,13 +2702,13 @@ def selectable_labels(root: "QWidget") -> None:
 
     The selection is themed: the system highlight colour is not used (it
     renders as a black box behind the text on a dark palette), the app
-    paints the same light-blue selection its inputs use. A rich-text
-    label also paints its document background with the palette's Base
-    role, which is kept transparent so no box shows behind the text.
+    paints the same blue selection its inputs use. A rich-text label also
+    paints its document background with the palette's Base role, which is
+    kept transparent so no box shows behind the text. The palette is
+    registered for re-tinting on a live switch.
     """
     try:
         from PySide6.QtCore import Qt
-        from PySide6.QtGui import QColor, QPalette
         from PySide6.QtWidgets import QLabel
 
         for lbl in root.findChildren(QLabel):
@@ -2275,12 +2719,20 @@ def selectable_labels(root: "QWidget") -> None:
                     | Qt.TextInteractionFlag.TextSelectableByMouse
                     | Qt.TextInteractionFlag.TextSelectableByKeyboard
                 )
-                pal = lbl.palette()
-                pal.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
-                pal.setColor(QPalette.ColorRole.Window, Qt.GlobalColor.transparent)
-                pal.setColor(QPalette.ColorRole.Highlight, QColor(PRIMARY_FIXED))
-                pal.setColor(QPalette.ColorRole.HighlightedText, QColor(ON_SURFACE))
-                lbl.setPalette(pal)
+                selectable_label_palette(lbl)
+                # Append, never overwrite: a kit label may already carry
+                # a text-colour spec.
+                specs = getattr(lbl, RETHEME_ATTR, None)
+                if not isinstance(specs, list):
+                    specs = []
+                specs = [
+                    s
+                    for s in specs
+                    if not (isinstance(s, tuple) and len(s) == 3 and s[0] == "label_palette")
+                ]
+                specs.append(("label_palette", (), {}))
+                setattr(lbl, RETHEME_ATTR, specs)
+                register_retheme_widget(lbl)
             except Exception:
                 continue
     except Exception:

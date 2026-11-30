@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -44,22 +44,15 @@ from ui.theme import (
     ACCENT_PRIMARY,
     ACCENT_TERTIARY,
     ACTIVE_THEME,
-    BORDER_SUBTLE,
     STATE_ERROR_GRAPHIC,
-    SURFACE_CARD,
-    SURFACE_TINT,
     TEXT_MUTED,
-    band_qss,
-    page_background_qss,
     selectable_labels,
-    surface_frame_qss,
     transparent_surface_qss,
 )
 from ui.widgets import (
     AppTable,
     ElidedLabel,
     RingProgress,
-    flush_table_style,
     human_size,
     make_action_button,
     make_caption_label,
@@ -69,6 +62,8 @@ from ui.widgets import (
     make_refresh_button,
     make_search_field,
     make_small_body_label,
+    set_flush_table_style,
+    set_sheet,
 )
 from ui.workers import BulkCheckWorker, CrawlWorker
 
@@ -538,7 +533,8 @@ class DashboardView(QWidget):
         # Scoped to self: a bare `background` rule acts subtree-wide and
         # would override app-level backgrounds (e.g. the queue table face).
         self.setObjectName("DashboardView")
-        self.setStyleSheet(page_background_qss("DashboardView", theme=ACTIVE_THEME))
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        set_sheet(self, "page_background", ("DashboardView",))
 
         # ---- Metrics cards (values always from real data; 0 when empty) ----
         self._metrics_row = QHBoxLayout()
@@ -572,10 +568,8 @@ class DashboardView(QWidget):
         # ---- Curation Queue card ----
         queue_card = QFrame()
         queue_card.setObjectName("Card")
-        queue_card.setStyleSheet(
-            surface_frame_qss(
-                SURFACE_CARD, BORDER_SUBTLE, selector="QFrame#Card", theme=ACTIVE_THEME
-            )
+        set_sheet(
+            queue_card, "surface_frame", "SURFACE_CARD", "BORDER_SUBTLE", selector="QFrame#Card"
         )
         queue_layout = QVBoxLayout(queue_card)
         queue_layout.setContentsMargins(0, 0, 0, 0)
@@ -583,11 +577,7 @@ class DashboardView(QWidget):
 
         header = QFrame()
         header.setObjectName("QueueHeaderBar")
-        header.setStyleSheet(
-            band_qss(
-                SURFACE_TINT, BORDER_SUBTLE, selector="QFrame#QueueHeaderBar", theme=ACTIVE_THEME
-            )
-        )
+        set_sheet(header, "band", "SURFACE_TINT", "BORDER_SUBTLE", selector="QFrame#QueueHeaderBar")
         # The queue header follows the card contract: the title row carries
         # the title (and only the title - no tools), and every tool lives
         # on the row below. The tools row fits at the 960px floor because
@@ -627,7 +617,7 @@ class DashboardView(QWidget):
             ],
             min_width=110,
         )
-        self._state_filter.currentTextChanged.connect(self._on_state_filter_changed)
+        self._state_filter.currentIndexChanged.connect(self._on_state_filter_changed)
         filter_row.addWidget(self._state_filter)
 
         self._label_filter = make_combo(
@@ -638,7 +628,7 @@ class DashboardView(QWidget):
             min_width=130,
             tip=t("dashboard.filters.label_tip"),
         )
-        self._label_filter.currentTextChanged.connect(self._apply_filter)
+        self._label_filter.currentIndexChanged.connect(self._apply_filter)
         filter_row.addWidget(self._label_filter)
 
         self._collection_filter = make_combo(
@@ -646,7 +636,7 @@ class DashboardView(QWidget):
             min_width=130,
             tip=t("dashboard.filters.collection_tip"),
         )
-        self._collection_filter.currentTextChanged.connect(self._apply_filter)
+        self._collection_filter.currentIndexChanged.connect(self._apply_filter)
         filter_row.addWidget(self._collection_filter)
 
         self._columns_btn = make_action_button(t("dashboard.queue.columns"), kind="chip")
@@ -687,7 +677,7 @@ class DashboardView(QWidget):
         self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # Flush under the banner header (last child: square top meets the
         # banner, 8px bottom meets the card border — see flush_table_style).
-        self._table.setStyleSheet(flush_table_style())
+        set_flush_table_style(self._table)
         self._table.cellDoubleClicked.connect(self._on_double_click)
         # Keyboard parity for the queue: Enter/Return opens the focused row
         # (double-click alone locks out keyboard-only users), F5 refreshes,
@@ -741,10 +731,8 @@ class DashboardView(QWidget):
         # (replaces the separate pill row + status bar).
         pill = QFrame()
         pill.setObjectName("StatusPill")
-        pill.setStyleSheet(
-            surface_frame_qss(
-                SURFACE_CARD, BORDER_SUBTLE, selector="QFrame#StatusPill", theme=ACTIVE_THEME
-            )
+        set_sheet(
+            pill, "surface_frame", "SURFACE_CARD", "BORDER_SUBTLE", selector="QFrame#StatusPill"
         )
         pill_lay = QHBoxLayout(pill)
         pill_lay.setContentsMargins(14, 6, 14, 6)
@@ -1170,14 +1158,13 @@ class DashboardView(QWidget):
 
         card = QFrame()
         card.setObjectName("EmptyStateCard")
-        card.setStyleSheet(
-            surface_frame_qss(
-                SURFACE_CARD,
-                BORDER_SUBTLE,
-                selector="QFrame#EmptyStateCard",
-                theme=ACTIVE_THEME,
-                border_style="dashed",
-            )
+        set_sheet(
+            card,
+            "surface_frame",
+            "SURFACE_CARD",
+            "BORDER_SUBTLE",
+            selector="QFrame#EmptyStateCard",
+            border_style="dashed",
         )
         inner = QVBoxLayout(card)
         inner.setContentsMargins(32, 32, 32, 28)
@@ -1325,8 +1312,10 @@ class DashboardView(QWidget):
 
         The fit sizes the columns to their content; the slack that is left
         over goes to the filler column so the queue still reads at window
-        width.
+        width. Construction widths saved by the first viewport fit are no
+        longer the widths to restore on a widen (dv-81l follow-up).
         """
+        self._queue_unscaled = None
         self._fit_queue_columns()
 
     def _schedule_column_fit(self) -> None:
@@ -1485,8 +1474,20 @@ class DashboardView(QWidget):
         self._fit_queue_columns()
 
     def _apply_default_column_visibility(self) -> None:
-        for i, (_key, _h, visible) in enumerate(COLUMNS):
-            self._set_column_visible(i, visible)
+        # Qt emits sectionResized when a column is hidden. At construction
+        # that looked like a user drag to AppTable, which locked content
+        # auto-fit before any rows arrived — the first-load squish from
+        # dv-81l. Apply defaults with header signals blocked, then do a
+        # single viewport fit (2026-11-25).
+        hdr = self._table.horizontalHeader()
+        was_blocked = hdr.signalsBlocked()
+        hdr.blockSignals(True)
+        try:
+            for i, (_key, _h, visible) in enumerate(COLUMNS):
+                self._table.setColumnHidden(i, not visible)
+        finally:
+            hdr.blockSignals(was_blocked)
+        self._fit_queue_columns()
 
     def _show_columns_menu(self) -> None:
         self._show_columns_menu_at(
@@ -2190,7 +2191,6 @@ class DashboardView(QWidget):
         """Rebuild the capped visible slice (filtering itself is uncapped)."""
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(paint_rows))
-        mono = QFont("JetBrains Mono")
         for row, ds in enumerate(paint_rows):
             for col, (key, _h, _v) in enumerate(COLUMNS):
                 text_val = self._cell_text(ds, key)
@@ -2205,8 +2205,11 @@ class DashboardView(QWidget):
                     self._decorate_size_cell(ds, item, text_val)
                 sort_key = self._cell_sort_key(ds, key)
                 item.setData(Qt.ItemDataRole.UserRole, sort_key)
-                if key in ("date_created", "date_published", "downloaded_at", "persistent_id"):
-                    item.setFont(mono)
+                # PID/date cells used to carry a raw JetBrains Mono QFont.
+                # Table items are not widgets, so QSS never reached them and
+                # they rendered in an arbitrary system substitution at 12pt.
+                # Leaving the item font unset makes the table's own Inter face
+                # apply, like every other cell.
                 if key == "title":
                     f = item.font()
                     f.setBold(True)
@@ -2215,7 +2218,16 @@ class DashboardView(QWidget):
         self._table.setSortingEnabled(True)
         # Content-width columns first (no-op once fitted/locked); the
         # columns_fitted signal mirrors sizes onto the display header.
-        self._table.fit_columns_to_content()
+        # Re-arm the one-shot latch before fitting: cached rows can land
+        # before the view has its final width, and the fit would otherwise
+        # latch at that too-small width and leave the columns squished
+        # until the user reset them (dv-81l).
+        self._table.refit_columns_to_content()
+        # dv-81l follow-up: fitting in this same call measures stale content
+        # hints (Qt has not re-laid the new items yet) and latches squished
+        # widths. Defer one event-loop turn so the fit sees final geometry —
+        # the same widths a manual Reset Columns produces (2026-11-25).
+        QTimer.singleShot(0, self._table.fit_columns_to_content)
         self._table.viewport().update()
 
     def _apply_filter(self) -> None:

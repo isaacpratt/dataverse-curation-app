@@ -34,6 +34,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QMouseEvent,
     QPainter,
+    QPaintEvent,
+    QPen,
     QPixmap,
     QShortcut,
     QShowEvent,
@@ -55,25 +57,18 @@ from curation.config import Config
 from ui.dashboard import DashboardView
 from ui.dialogs import show_warning
 from ui.i18n import t
-from ui.icons import icon as lucide_icon
 from ui.theme import (
-    ACCENT_FOCUS_TINT,
-    ACCENT_SECONDARY,
-    ACTIVE_THEME,
-    BORDER_SUBTLE,
-    STATE_ERROR_BG,
-    STATE_ERROR_GRAPHIC,
-    SURFACE_CARD,
-    SURFACE_RAISED,
-    TEXT_MUTED,
-    TEXT_ON_ACCENT,
-    TEXT_ON_SECONDARY,
-    TEXT_PRIMARY,
-    page_background_qss,
-    surface_frame_qss,
+    role,
     transparent_surface_qss,
 )
-from ui.widgets import AppButton, make_caption_label, make_split_chip, set_chip_room_limited
+from ui.widgets import (
+    AppButton,
+    make_caption_label,
+    make_split_chip,
+    set_chip_room_limited,
+    set_icon,
+    set_sheet,
+)
 
 if TYPE_CHECKING:
     from ui.settings_dialog import SettingsPane
@@ -265,27 +260,6 @@ def _maximized_client_rect(hwnd: int) -> tuple[int, int, int, int] | None:
 # control keeps the square Windows caption face and the red close hover,
 # which the kit's button kinds cannot express (the marker at the call
 # site records that exception).
-_WIN_BTN_QSS = (
-    f"QPushButton {{ background: transparent; color: {TEXT_PRIMARY}; border: none; "
-    "border-radius: 0px; }"
-    # Keyboard-focus tint: before hover so hover feedback wins when both apply.
-    f'QPushButton[focusVisible="true"] {{ background: {ACCENT_FOCUS_TINT}; }}'
-    f'QPushButton:hover, QPushButton[hovered="true"] {{ '
-    f"background: {SURFACE_RAISED}; }}"
-    f"QPushButton:pressed {{ background: {ACCENT_SECONDARY}; }}"
-)
-_WIN_CLOSE_QSS = (
-    f"QPushButton {{ background: transparent; color: {TEXT_PRIMARY}; border: none; "
-    "border-radius: 0px; }"
-    f'QPushButton[focusVisible="true"] {{ background: {ACCENT_FOCUS_TINT}; }}'
-    f'QPushButton:hover, QPushButton[hovered="true"] {{ '
-    f"background: {STATE_ERROR_GRAPHIC}; color: {TEXT_ON_ACCENT}; }}"
-    f"QPushButton:pressed {{ background: {STATE_ERROR_BG}; color: {TEXT_ON_ACCENT}; }}"
-)
-
-# The nav's hairline separators: a 1px frame in the subtle border colour.
-_SEPARATOR_QSS = surface_frame_qss(SURFACE_CARD, BORDER_SUBTLE, radius="0px", theme=ACTIVE_THEME)
-
 # QStyle standard pixmaps: the exact glyphs Windows paints in a native
 # caption (text characters never matched them, especially restore).
 _CAPTION_GLYPHS = {
@@ -339,9 +313,11 @@ def _tinted_icon(source: QIcon, color: str, size: int = 16) -> QIcon:
 class _CaptionButton(QPushButton):
     """Windows caption button (minimize / maximize / restore / close).
 
-    Glyphs are QStyle standard pixmaps — the same artwork a native title
-    bar draws — instead of text characters. The close glyph flips to
-    white-on-red on hover/press, like the real thing.
+    The glyphs are painted as the thin, 1px shapes a modern Windows caption
+    uses. QStyle's standard pixmaps are the older, heavy outlined variants
+    (a filled square, an X in a box), which do not match the system chrome
+    on current Windows (dv-gl4p). The close glyph flips to white-on-red on
+    hover/press, like the real thing.
     """
 
     def __init__(self, kind: str, parent: QWidget | None = None) -> None:
@@ -359,7 +335,8 @@ class _CaptionButton(QPushButton):
         # theme-allow: a frameless window's caption button is window chrome,
         # not an app button (square caption face, red close hover) — the kit's
         # button kinds cannot express it.
-        self.setStyleSheet(_WIN_CLOSE_QSS if kind == "close" else _WIN_BTN_QSS)
+        set_sheet(self, "caption_button", kind)
+        self.setIcon(QIcon())  # glyphs are painted directly in paintEvent
         self._apply_icon()
 
     def set_glyph(self, kind: str) -> None:
@@ -377,19 +354,36 @@ class _CaptionButton(QPushButton):
         self._apply_icon()
 
     def _apply_icon(self) -> None:
-        try:
-            glyph = self.style().standardIcon(_CAPTION_GLYPHS[self._kind])
-            if self._kind == "close" and (self._hovered or self.underMouse() or self.isDown()):
-                glyph = _tinted_icon(glyph, TEXT_ON_ACCENT, 14)
-            self.setIcon(glyph)
-        except Exception:
-            pass
+        """Repaint the hand-drawn glyph (colour depends on hover/theme)."""
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        # Let QSS paint the square caption face and the close hover first.
+        super().paintEvent(event)
+        hot = self._kind == "close" and (self._hovered or self.underMouse() or self.isDown())
+        ink = QColor(role("TEXT_ON_ACCENT") if hot else role("TEXT_PRIMARY"))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setPen(QPen(ink, 1, Qt.PenStyle.SolidLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        cx, cy = self.width() // 2, self.height() // 2
+        if self._kind == "min":
+            painter.drawLine(cx - 5, cy, cx + 5, cy)
+        elif self._kind == "max":
+            painter.drawRect(cx - 5, cy - 5, 10, 10)
+        elif self._kind == "restore":
+            painter.drawRect(cx - 6, cy - 6, 8, 8)
+            painter.drawRect(cx - 3, cy - 3, 8, 8)
+        else:  # close
+            painter.drawLine(cx - 5, cy - 5, cx + 5, cy + 5)
+            painter.drawLine(cx + 5, cy - 5, cx - 5, cy + 5)
+        painter.end()
 
     def set_hovered(self, on: bool) -> None:
         """Mirror hover into a dynamic property and force the restyle.
 
         Qt's :hover state paint can be left stale when the cursor
-        teleports onto the button (see _WIN_CLOSE_QSS); the property
+        teleports onto the button (see ``caption_button_qss``); the property
         rule repaints deterministically from enter/leaveEvent instead.
         """
         on = bool(on)
@@ -487,7 +481,7 @@ class MainWindow(QMainWindow):
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setStyleSheet(_SEPARATOR_QSS)
+        set_sheet(sep, "rule", "QFrame", "BORDER_SUBTLE")
         sep.setFixedWidth(1)
         nav_lay.addWidget(sep)
 
@@ -540,7 +534,7 @@ class MainWindow(QMainWindow):
 
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.Shape.VLine)
-        sep2.setStyleSheet(_SEPARATOR_QSS)
+        set_sheet(sep2, "rule", "QFrame", "BORDER_SUBTLE")
         sep2.setFixedWidth(1)
         nav_lay.addWidget(sep2)
 
@@ -660,6 +654,38 @@ class MainWindow(QMainWindow):
         except Exception:
             self._cloaked = False
 
+        # "Auto" used to read the OS once, when Settings was saved. Qt can
+        # report changes live, so follow them while the mode is auto.
+        self._install_os_theme_watcher()
+
+    def _install_os_theme_watcher(self) -> None:
+        """Follow the OS colour scheme while the configured mode is auto."""
+        from PySide6.QtWidgets import QApplication
+
+        app = cast(Any, QApplication.instance())
+        if not isinstance(app, QApplication):
+            return
+        try:
+            app.styleHints().colorSchemeChanged.connect(self._on_os_theme_changed)
+        except Exception:
+            # Older Qt has no signal; the setting still applies on save.
+            pass
+
+    def _on_os_theme_changed(self, *_args: object) -> None:
+        """Repaint for a live OS scheme change, but only in Auto mode."""
+        from PySide6.QtWidgets import QApplication
+
+        if getattr(self._config.app, "theme_mode", "light") != "auto":
+            return
+        app = cast(Any, QApplication.instance())
+        if not isinstance(app, QApplication):
+            return
+        from ui.theme import apply_theme, detect_os_theme, set_active_theme
+
+        name = detect_os_theme()
+        set_active_theme(name)
+        apply_theme(app, name, retheme=True)
+
     # -- status / repo badge -------------------------------------------
 
     @staticmethod
@@ -673,7 +699,7 @@ class MainWindow(QMainWindow):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet(page_background_qss(theme=ACTIVE_THEME))
+        set_sheet(scroll, "page_background")
         scroll.setWidget(pane)
         return scroll
 
@@ -738,6 +764,17 @@ class MainWindow(QMainWindow):
             self._dashboard.start_background_load()
         except Exception:
             pass
+
+        # The Settings module pulls in curation.client/requests on first
+        # import (~400ms). Warm it while the dashboard paints so clicking
+        # Settings never pays that cost (dv-sfkb).
+        def _warm_settings() -> None:
+            try:
+                import ui.settings_dialog  # noqa: F401
+            except Exception:
+                pass
+
+        QTimer.singleShot(0, _warm_settings)
 
     # -- slots ----------------------------------------------------------
 
@@ -811,8 +848,8 @@ class MainWindow(QMainWindow):
     def _set_nav_icon(self, btn: QPushButton, name: str, active: bool) -> None:
         """Lucide glyph for a nav button, tinted to its active state."""
         try:
-            color = TEXT_ON_SECONDARY if active else TEXT_MUTED
-            btn.setIcon(lucide_icon(name, color=color, size=16))
+            color = "TEXT_ON_SECONDARY" if active else "TEXT_MUTED"
+            set_icon(btn, name, color=color, size=16)
             btn.setIconSize(QSize(16, 16))
         except Exception:
             pass
@@ -894,11 +931,6 @@ class MainWindow(QMainWindow):
         self._show_pane("log" if checked else None)
 
     def _on_settings_toggled(self, checked: bool) -> None:
-        if checked:
-            try:
-                self._ensure_settings().reload()
-            except Exception:
-                pass
         if not self._show_pane("settings" if checked else None):
             # Cancel kept the pane open; snap the toggle back without
             # re-entering this handler.
@@ -925,10 +957,6 @@ class MainWindow(QMainWindow):
         self._show_pane("help")
 
     def _open_settings(self) -> None:
-        try:
-            self._ensure_settings().reload()
-        except Exception:
-            pass
         self._show_pane("settings")
 
     def _on_configuration_changed(self) -> None:

@@ -25,18 +25,9 @@ from ui.theme import (
     ACCENT_PRIMARY,
     ACTIVE_THEME,
     BORDER_SUBTLE,
-    STATE_ERROR_BG,
-    STATE_ERROR_BORDER,
     STATE_ERROR_GRAPHIC,
-    STATE_ERROR_SURFACE,
-    STATE_ERROR_TEXT,
     STATE_WARNING_GRAPHIC,
-    SURFACE_ALT,
-    SURFACE_SUBTLE,
-    SURFACE_TINT,
     TEXT_MUTED,
-    TEXT_ON_ACCENT,
-    surface_frame_qss,
     transparent_surface_qss,
 )
 from ui.widgets import (
@@ -48,6 +39,7 @@ from ui.widgets import (
     make_disposition_combo,
     make_field_label,
     make_small_body_label,
+    set_sheet,
 )
 from ui.workers import CheckWorker
 
@@ -79,7 +71,7 @@ class ChecksSection(DetailState):
         rule = QFrame()
         rule.setObjectName("ChecksDivider")
         rule.setFixedHeight(1)
-        rule.setStyleSheet(f"QFrame#ChecksDivider {{ background: {BORDER_SUBTLE}; border: none; }}")
+        set_sheet(rule, "rule", "QFrame#ChecksDivider", "BORDER_SUBTLE")
         outer.addWidget(rule)
 
         head = QWidget()
@@ -197,13 +189,12 @@ class ChecksSection(DetailState):
                 or "Missing" in (badge or desc)
             )
         ):
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_SUBTLE,
-                    BORDER_SUBTLE,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_SUBTLE",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "circle-dashed", TEXT_MUTED
             badge_text = (
@@ -211,58 +202,65 @@ class ChecksSection(DetailState):
                 if "SKIP" in (badge or "").upper() or "skipped" in desc.lower()
                 else (badge or t("status.badges.warning"))
             )
-            badge_bg = SURFACE_ALT
-            badge_fg = TEXT_MUTED
+            badge_bg = "SURFACE_ALT"
+            badge_fg = "TEXT_MUTED"
         elif not passed and level in ("error", "warning"):
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    STATE_ERROR_BG,
-                    STATE_ERROR_BORDER,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            # A warning row wears the warning face; only a real error
+            # wears red (dv-gc9: "Unknown File Types" must read as a
+            # warning, never as an error). Role names, not resolved values,
+            # so a live theme switch repaints with the new palette (dv-314).
+            is_error = level == "error"
+            set_sheet(
+                frame,
+                "surface_frame",
+                "STATE_ERROR_BG" if is_error else "STATE_WARNING_SURFACE",
+                "STATE_ERROR_BORDER" if is_error else "STATE_WARNING_BORDER",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = (
                 ("octagon-x", STATE_ERROR_GRAPHIC)
-                if level == "error"
+                if is_error
                 else ("octagon-alert", STATE_WARNING_GRAPHIC)
             )
-            badge_text = badge or t("status.badges.error")
-            badge_bg = STATE_ERROR_BG
-            badge_fg = STATE_ERROR_TEXT
+            badge_text = badge or t("status.badges.error" if is_error else "status.badges.warning")
+            badge_bg = "STATE_ERROR_BG" if is_error else "STATE_WARNING_SURFACE"
+            badge_fg = "STATE_ERROR_TEXT" if is_error else "STATE_WARNING_INK"
         elif passed and level == "warning" and "Missing" in (badge or desc):
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    STATE_ERROR_SURFACE,
-                    STATE_ERROR_BORDER,
-                    selector="QFrame#AutoCheckRow",
-                    theme=ACTIVE_THEME,
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "STATE_WARNING_SURFACE",
+                "STATE_WARNING_BORDER",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "octagon-alert", STATE_WARNING_GRAPHIC
             badge_text = badge or t("status.badges.warning")
-            badge_bg = STATE_ERROR_BG
-            badge_fg = STATE_ERROR_TEXT
+            badge_bg = "STATE_WARNING_SURFACE"
+            badge_fg = "STATE_WARNING_INK"
         elif passed:
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_TINT, BORDER_SUBTLE, selector="QFrame#AutoCheckRow", theme=ACTIVE_THEME
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "check", ACCENT_PRIMARY
             badge_text = badge or t("status.badges.passed")
-            badge_bg = ACCENT_PRIMARY
-            badge_fg = TEXT_ON_ACCENT
+            badge_bg = "ACCENT_PRIMARY"
+            badge_fg = "TEXT_ON_ACCENT"
         else:
-            frame.setStyleSheet(
-                surface_frame_qss(
-                    SURFACE_TINT, BORDER_SUBTLE, selector="QFrame#AutoCheckRow", theme=ACTIVE_THEME
-                )
+            set_sheet(
+                frame,
+                "surface_frame",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#AutoCheckRow",
             )
             icon_name, icon_color = "minus", TEXT_MUTED
             badge_text = badge or t("common.em_dash")
-            badge_bg = SURFACE_ALT
-            badge_fg = TEXT_MUTED
+            badge_bg = "SURFACE_ALT"
+            badge_fg = "TEXT_MUTED"
         lay = QHBoxLayout(frame)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
@@ -289,7 +287,7 @@ class ChecksSection(DetailState):
             )
         lay.addLayout(txt, 1)
         # Inline disposition controls for findings (dv-32x): the combo
-        # writes through _on_disposition_changed; Note… edits the stored
+        # writes through _on_disposition_changed; Note edits the stored
         # note (tooltip carries it once one exists).
         if disposition_key:
             current = self._dispositions_map().get(disposition_key, {})
@@ -609,7 +607,12 @@ class ChecksSection(DetailState):
         return out
 
     def _set_disposition(self, key: str, token: str, note: str = "", refresh: bool = False) -> None:
-        """Persist one disposition, update the cache, the log, and views."""
+        """Persist one disposition, update the cache, and refresh views.
+
+        A disposition is curator working state, not a dataset action, so it
+        is deliberately NOT written to the dataset log (user decision
+        2026-11-24); the persistence call below is what records it.
+        """
         try:
             st = self._state()
             if st is not None:
@@ -624,12 +627,6 @@ class ChecksSection(DetailState):
                 cache.pop(key, None)
         self._refresh_finding_summary()
         self._refresh_workflow()
-        self._log_action(
-            "disposition",
-            (disposition_label(token) if token else t("detail.disposition.cleared"))
-            + (t("detail.dataset_log.action_notes", notes=(note or "")[:120]) if note else ""),
-            {"finding_key": key, "disposition": token},
-        )
         if refresh:
             # Reflection surfaces: manifest tint + response exclusion.
             try:
@@ -708,9 +705,20 @@ class ChecksSection(DetailState):
         self._show_disposition_menu(key, tree.viewport().mapToGlobal(pos))
 
     def _set_auto_summary(self, text: str) -> None:
-        """Set the Auto-Checks header text, re-applying the roll-up suffix."""
+        """Set the Auto-Checks header text; detail moves to the tooltip.
+
+        The one-line summary reads as `N/M complete` (user decision
+        2026-11-24); the per-class breakdown and the resolved roll-up stay
+        reachable in the tooltip so nothing is lost.
+        """
         self._auto_summary_base = text
-        self._auto_summary.setText(text + self._disposition_suffix())
+        self._auto_summary.setText(text)
+        detail = getattr(self, "_auto_summary_detail", None)
+        suffix = self._disposition_suffix()
+        if detail:
+            self._auto_summary.setToolTip(text + " · " + detail + suffix)
+        else:
+            self._auto_summary.setToolTip(text + suffix)
 
     def _disposition_suffix(self) -> str:
         keys = getattr(self, "_finding_keys", [])
@@ -725,4 +733,4 @@ class ChecksSection(DetailState):
         base = getattr(self, "_auto_summary_base", None)
         if base is None:
             return
-        self._auto_summary.setText(base + self._disposition_suffix())
+        self._set_auto_summary(base)

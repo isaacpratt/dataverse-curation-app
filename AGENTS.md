@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Design decisions: native PySide6 desktop app (single process), API-token authentication against the Dataverse Native/Search API, SQLite for local state, PyInstaller packaging. See `docs/explanation/architecture.md`.
+Design decisions: native PySide6 desktop app (single process), API-token authentication against the Dataverse Native/Search API, SQLite for local state, PyInstaller packaging. See `docs/internal/explanation/architecture.md`.
 
 ## Repository layout
 
@@ -87,7 +87,7 @@ Published at https://isaacpratt.github.io/dataverse-curation-app/, built from
 Markdown in `docs/` by Zensical (`zensical.toml`, native config, explicit nav
 grouped by quadrant). **Documentation as code:** the Markdown tree is the only
 source of truth; no HTML source remains. Every page declares its quadrant and
-TGDP template in front matter; `docs/style-guide.md` and root `CONTRIBUTING.md`
+TGDP template in front matter; `docs/internal/style-guide.md` and root `CONTRIBUTING.md`
 are the rules for docs changes, and `docs/reports/diataxis-audit.md` records the
 quadrant audit. Build/preview with `uv run poe docs` / `uv run poe docs-serve`;
 the full docs gate is `uv run poe docs-check` (Markdown lint, offline links,
@@ -98,10 +98,11 @@ External links are checked on a weekly schedule, not per PR.
 
 - `docs/index.md` — home and quadrant map
 - `docs/tutorials/first-review.md` — guided first review (TGDP Tutorial)
-- `docs/how-to/` — install, configure, run checks, respond/export, headless, add-a-check, gates, package/release
-- `docs/reference/` — checks, report contract, configuration, CLI, Dataverse API, entry checks, project layout, glossary
-- `docs/explanation/` — architecture, discovery flow, entry correctness, engine port, UI conventions, design records
-- `docs/troubleshooting.md`, `docs/release-notes.md`, `docs/style-guide.md` — TGDP troubleshooting/release-notes and the docs style guide
+- `docs/how-to/` — install, configure, run checks, respond/export, headless (curator-facing only)
+- `docs/reference/` — checks, report contract, configuration, CLI, Dataverse API, entry checks, glossary
+- `docs/internal/` (not published) — design decisions, explanation pages, developer how-tos, project layout, tech stack, style guide
+- `docs/internal/explanation/` (not published) — architecture, discovery flow, entry correctness, engine port, UI conventions, design records
+- `docs/troubleshooting.md`, `docs/release-notes.md`, `docs/internal/style-guide.md` — TGDP troubleshooting/release-notes and the docs style guide
 
 This project uses **bd** (beads) for issue tracking and project plan. Run `bd prime` for full workflow context.
 
@@ -131,8 +132,10 @@ bd dolt push          # Push beads data to remote
 Gate before handoff; run from the repository root when code (not docs-only) changed:
 
 - `uv run pytest -q` — must exit 0. The default run is the repository's own suite: the parity tests that read the sibling `CUR_Res_CurationTools` clone carry the `samples` marker and are deselected, so the same tests run on every machine
+- Live-theme coverage is split: `ui/tests/test_dark_mode.py` makes one light→dark→light switch over a small harness holding one of each scoped sheet kind, while `python tools/probes/probe_theme_switch.py` is the real-window check (page backgrounds, cards, bands, badges, item glyphs, ring). Both are gates — pytest alone does not exercise every view's scoped sheet. Keep the harness in step when a view gains a new sheet kind
 - `uv run poe samples` — the opt-in parity run against that sample data (skipped when the clone is absent). Not part of the gate: CI has no such clone, and a gate whose result depends on a developer's disk is not a gate
 - `uv run poe cover` — engine coverage, compared against the floor in `[tool.coverage.report]` (65). The measure omits `*/tests/*`: test modules used to sit inside the measured packages and counted as covered source, which is how `83%` was reported while the production number was ~65%
+- `uv run poe cover-ui` — UI-only coverage on `ui/tests/` with four workers, against its own ratcheting floor (currently 71; see `pyproject.toml`). Raise the floor with real view tests, never by widening the measure; the CI Gate runs the same task
 - `uv run poe typecheck` — must report `Success: no issues found`; the scope is `[tool.mypy] files` (`engine/`, `curation/`, `tools/tests`, `ui/`, `main.py`), so run bare `uv run mypy`. Every application module — `ui.*` included — is checked under full `--strict`; only the four test packages relax three "you must annotate" rules (`disallow_untyped_defs`, `disallow_incomplete_defs`, `disallow_untyped_decorators`), while `check_untyped_defs` and every shape check stay on (ADR 0008)
 - `uv run poe contracts` — import-linter contracts must stay green: `engine/` and `curation/` may not import `ui/` or `PySide6`, and the operational helpers in `tools/` may not import `ui/` (the UI probes are the documented exception)
 - `python tools/probes/run_all.py` — must end with `all N probes passed`; mandatory for UI/theme changes, and cheap enough to always run
@@ -304,7 +307,11 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 ## Bead creation
 
-Use `.beads/templates/bead-creation.md` for every new bead. Before creating: `bd list` + `bd search` for dedup, confirm the item is still open (closed items are in beads, not `docs/explanation/design-records/index.md` — never re-create them), set type/priority, and order children with `bd dep add` so `bv` shows the work order. Descriptions are self-contained markdown: Outcome → Context (with file/section anchors) → Hooks → Tests (unit + e2e/probe, with what passing looks like). One bead, one outcome — split sequencing into separate beads. After creating, `bd show <id>` and fix anything that needs context you had to remember.
+Use `.beads/templates/bead-creation.md` for every new bead. Before creating: `bd list` + `bd search` for dedup, confirm the item is still open (closed items are in beads, not `docs/internal/explanation/design-records/index.md` — never re-create them), set type/priority, and order children with `bd dep add` so `bv` shows the work order. Descriptions are self-contained markdown: Outcome → Context (with file/section anchors) → Hooks → Tests (unit + e2e/probe, with what passing looks like). One bead, one outcome — split sequencing into separate beads. After creating, `bd show <id>` and fix anything that needs context you had to remember.
+
+For agent-written beads, identity goes in the Dolt audit trail: pass `--actor <session id>` (the `ses_…` id of the session doing the work) when creating or claiming a bead, e.g. `bd create … --actor ses_… --json` and `bd update <id> --claim --actor ses_… --json`. Without it the actor defaults to the git user name, which cannot tell which session claimed the work.
+
+When closing a bead, name the worktree the work happened in at the start of `--reason`: `bd close <id> --reason "Done in fix/ui-build-polish: <what landed>" --actor ses_…`. Use `Done in …:` rather than a bare `Done:` so a future reader can find the branch/worktree that carried the change, even after it is pruned. For work done in the main checkout, name it explicitly (`Done in master: …`) rather than leaving the worktree out.
 
 ## License
 

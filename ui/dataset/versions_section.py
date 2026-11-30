@@ -2,9 +2,11 @@
 
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
+    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -14,25 +16,21 @@ from ui.dataset.state import DetailState
 from ui.i18n import t
 from ui.theme import (
     ACCENT_PRIMARY,
-    STATE_ERROR_GRAPHIC,
-    STATE_SUCCESS_GRAPHIC,
-    STATE_WARNING_GRAPHIC,
-    TEXT_AMBER,
     TEXT_DANGER,
     TEXT_SUBTLE,
     TEXT_SUCCESS,
+    colour,
     enable_list_copy,
 )
 from ui.widgets import (
     AppTable,
     add_info_tip,
-    flush_list_style,
-    flush_table_style,
     make_card,
     make_field_label,
     make_list,
-    make_reset_columns_button,
     make_small_body_label,
+    set_flush_table_style,
+    set_sheet,
 )
 
 
@@ -52,20 +50,15 @@ class VersionsSection(DetailState):
         # edge and paint their own corners in _populate_version_diff.
         _body_host.setContentsMargins(0, 0, 0, 0)
         _body_host.setSpacing(0)
+        # The log's rows hang from the header, never float in the middle of
+        # a stretched card (2026-11-25).
+        _body_host.setAlignment(Qt.AlignmentFlag.AlignTop)
         # Named not-loaded state, never "—" (2026-10-02 P2).
         self._version_summary = make_field_label(t("detail.version_log.not_loaded"))
         header_lay.addWidget(self._version_summary)
-        # The reset is a table tool: it rides on the card's title bar so
-        # there is one header line per card (dv-gfx.5, item 8).
-        self._version_reset_btn = make_reset_columns_button(
-            "",
-            tip=t("detail.version_log.reset_columns_tip"),
-            accessible_name=t("detail.version_log.reset_columns_a11y"),
-            fallback_text=t("common.reset"),
-        )
-        self._version_reset_btn.clicked.connect(self._on_reset_version_view)
-        header_lay.addStretch(1)
-        header_lay.addWidget(self._version_reset_btn)
+        # No reset control (user decision 2026-11-24): the version log's
+        # table restores the curator's saved layout on load, so there is
+        # nothing the reset button needs to offer here.
         self._version_body = _body_host
         return card
 
@@ -87,9 +80,13 @@ class VersionsSection(DetailState):
         from PySide6.QtWidgets import QListWidgetItem
 
         while self._version_body.count():
-            item = self._version_body.takeAt(0)
-            w = item.widget()
+            layout_item = self._version_body.takeAt(0)
+            w = layout_item.widget() if layout_item is not None else None
             if w:
+                # Removed rows keep painting at their old geometry until
+                # deferred deletion runs; take them out of sight now.
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         diff = self._version_diff
         versions = self._versions if isinstance(self._versions, list) else []
@@ -102,11 +99,10 @@ class VersionsSection(DetailState):
             for i, (w, kind) in enumerate(flush_widgets):
                 last = i == len(flush_widgets) - 1
                 try:
-                    w.setStyleSheet(
-                        flush_table_style(last=last)
-                        if kind == "table"
-                        else flush_list_style(last=last)
-                    )
+                    if kind == "table" and isinstance(w, QTableWidget):
+                        set_flush_table_style(w, last=last)
+                    else:
+                        set_sheet(w, "list", last, True)
                 except Exception:
                     pass
 
@@ -242,15 +238,15 @@ class VersionsSection(DetailState):
                 return f"{path}/{name}"
             return name or path or t("detail.dataset_log.unnamed_file")
 
-        from ui.icons import icon as _ver_icon
+        from ui.icons import set_item_icon
 
         entries: list[tuple[str, str, str, str]] = []
         for f in diff.get("files_added") or []:
             entries.append(
                 (
                     t("detail.version_log.file_added", file=_fname(f)),
-                    TEXT_SUCCESS,
-                    STATE_SUCCESS_GRAPHIC,
+                    "TEXT_SUCCESS",
+                    "STATE_SUCCESS_GRAPHIC",
                     "plus",
                 )
             )
@@ -258,8 +254,8 @@ class VersionsSection(DetailState):
             entries.append(
                 (
                     t("detail.version_log.file_removed", file=_fname(f)),
-                    TEXT_DANGER,
-                    STATE_ERROR_GRAPHIC,
+                    "TEXT_DANGER",
+                    "STATE_ERROR_GRAPHIC",
                     "minus",
                 )
             )
@@ -272,8 +268,8 @@ class VersionsSection(DetailState):
                         old=_fname(old_f),
                         new=_fname(new_f),
                     ),
-                    TEXT_AMBER,
-                    STATE_WARNING_GRAPHIC,
+                    "TEXT_AMBER",
+                    "STATE_WARNING_GRAPHIC",
                     "arrow-right-left",
                 )
             )
@@ -286,8 +282,8 @@ class VersionsSection(DetailState):
                             file=fc.get("file", ""),
                             field=ch.get("field", ""),
                         ),
-                        ACCENT_PRIMARY,
-                        ACCENT_PRIMARY,
+                        "ACCENT_PRIMARY",
+                        "ACCENT_PRIMARY",
                         "pencil",
                     )
                 )
@@ -297,23 +293,12 @@ class VersionsSection(DetailState):
             for text, color, icon_color, icon_name in entries:
                 item = QListWidgetItem(text)
                 item.setToolTip(text)
-                item.setForeground(QColor(color))
+                item.setForeground(QColor(colour(color)))
                 try:
-                    item.setIcon(_ver_icon(icon_name, color=icon_color))
+                    set_item_icon(item, icon_name, color=icon_color)
                 except Exception:
                     pass
                 flist.addItem(item)
             self._version_body.addWidget(flist)
             flush_widgets.append((flist, "list"))
         _apply_flush_corners()
-
-    def _on_reset_version_view(self) -> None:
-        try:
-            from PySide6.QtWidgets import QTableWidget
-
-            table = self._version_body.findChild(QTableWidget)
-            if table is not None:
-                self._reset_table_view("dataset_version", table.horizontalHeader())
-            self._populate_version_diff()
-        except Exception:
-            pass
