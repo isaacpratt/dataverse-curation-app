@@ -14,13 +14,14 @@ Use these steps after you have [run the checks](run-checks.md) on a dataset.
 
 2. To edit the rules themselves, open **Configure Rules** from the top nav (its page is titled **Review configuration**). Set each metadata field to **Required**, **Optional**, or **Not checked**, and manage text-search rules under **Content-based Rules**. A **Required** rule blocks approval under the active ruleset; an **Optional** rule is a recommendation and never blocks. Rulesets apply per Dataverse (`*` means all instances) and are stored in `requirements_profiles.json` beside `config.json`. Select **Save** to apply your edits or **Revert** to discard them.
 
-3. Open the **Response** page. It assembles standard text from the incomplete rules and failed checks. Clear the checkbox on any line you do not want to send, and edit the text as needed — edits are saved automatically.
+3. Open the **Response** page. The letter on the left is assembled from the findings listed in **Recommendations** on the right: every incomplete metadata check and every failed file check. Switch a finding off to drop its paragraph from the letter, edit any paragraph in place — edits are saved automatically per dataset — and use the filter buttons above the list to show one severity at a time. **Link highlights** draws a line from each recommendation to its paragraph and highlights both when you hover or edit one; hide the list with the sidebar button, and use a finding's up and down arrows to change where its paragraph appears.
 
-4. Use the Response page actions.
+4. Use the letter's actions.
 
-   - **Regenerate** rebuilds the draft from the findings you left checked and discards your edits.
-   - **Copy** copies the draft text to the clipboard.
-   - **Export** in the draft actions saves the draft as Markdown.
+   - **Regenerate** rebuilds the letter from the findings still switched on and discards your edits.
+   - **Copy** copies the letter as Markdown.
+   - **Export** saves the letter as Markdown.
+   - **Reset templates** puts every paragraph back to its standard text.
 
 5. Complete the **Sensitivity & ethics review** on the Response page. Answer the five judgment calls: human subjects, consent/IRB documentation, small-cell risk, Indigenous data (CARE), and restricted files under terms of access. The two machine-derivable answers are prefilled with a **Suggested:** value from the scans. Answers persist per dataset. If the active ruleset has `requires_sensitivity` set to `true`, selecting **Approve & Publish** stays blocked until every answer is filled in. When the instance supplies curation labels, those labels replace the generic decision options and this particular gate does not apply.
 

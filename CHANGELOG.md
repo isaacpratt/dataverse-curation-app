@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed (Response page)
+
+- **The Response page is now a composer (dv-d568):** the findings moved into a collapsible sidebar on the right — one card per finding with its severity and origin pills, an include switch, a per-card reset and up/down arrows — and the letter is one editable page of paragraphs on the left, each carrying the same pills and a field name. Connector arrows (a mouse-transparent painter overlay) link every card to its paragraph and highlight both on hover, edit or click; filters narrow the list by severity; **Link highlights** turns the arrows off; collapsing the sidebar gives the letter full width. The letter, its include switches and the curator's section order persist per dataset (`response_draft.json` + the `response_order` table), **Regenerate** still discards edits, and Copy/Export read the composed letter. Sections gained `field` and `default_message`, so a reset restores each paragraph's rendered template text instead of its raw placeholders.
+
 ### Fixed (UI and auth)
 
 - **Removed the ghost "Load metadata" row over the completeness list (dv-nkip):** widgets dropped from a layout are now hidden and unparented before deferred deletion, so the pending placeholder cannot paint across the rebuilt metadata rows (same guard applied to the auto-check, verdict-chip and version-log rebuilds).

@@ -50,6 +50,7 @@ from ui.widgets import AppButton, AppTree, ElidedLabel, WorkflowRail
 from ui.workers import CheckWorker, DownloadWorker, MetadataWorker
 
 if TYPE_CHECKING:
+    from ui.dataset.response_composer import ResponseComposer
     from ui.preview import PreviewCard
 
 
@@ -114,15 +115,12 @@ class DetailState(QWidget):
     # -- response state -----------------------------------------------------
     _completeness_full: list[Any]
     _response_sections: list[Any]
+    _response_order: list[str]
     _response_dirty: bool
     _response_loading: bool
     _response_save_timer: QTimer | None
     _response_page: QWidget
-    _response_list: QListWidget
-    _response_edit: QTextEdit | QPlainTextEdit
-    _response_hint: QLabel
-    _response_summary: QLabel
-    _response_dirty_lbl: QLabel
+    _response_composer: ResponseComposer
     _assessment_card: QFrame
     _notes_edit: QTextEdit | QPlainTextEdit
 

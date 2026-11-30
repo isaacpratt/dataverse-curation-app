@@ -23,6 +23,7 @@ The entries below are condensed from `CHANGELOG.md`; see that file for the full 
 
 ### Unreleased
 
+- **The Response page is a composer** — the findings list sits in a collapsible sidebar on the right and the letter is one editable page: switch a finding off to drop its paragraph, edit any paragraph in place, follow the connector line from each recommendation to its text, filter by severity, hide the sidebar for a full-width letter, and move a finding with its up/down arrows. Regenerate, Copy, Export and Reset templates stay on the letter, and the letter, its switches and its order are saved per dataset.
 - **Dataset header rebuilt** in three bands from the approved mockups, with a compact status widget and rail actions that only navigate.
 - **Checks declare their scope** — all 24 checks now state whether their findings are dataset-level or file-level, and the dispatcher routes on that declaration.
 - **The application core moved to `curation/`**, and the dataset detail page was split into sections under `ui/dataset/`.

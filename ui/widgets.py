@@ -339,7 +339,37 @@ _REBUILDERS: dict[str, Any] = {
     "label_palette": lambda w: _theme.selectable_label_palette(w),
     "workflow_rail": lambda w: w._retheme(),
     "toggle_switch": lambda w: w._retheme(),
+    # --- Response composer (findings beside one editable letter) ---
+    # The letter's text rows are frameless editors: the row carries the
+    # surface, the editor only carries type and selection.
+    "response_text": lambda w, font_size, mono: w.setStyleSheet(
+        _response_text_qss(font_size, mono)
+    ),
+    "response_card": lambda w, background, border, border_style: w.setStyleSheet(
+        surface_frame_qss(
+            background,
+            border,
+            selector="QFrame#ResponseFindingCard",
+            border_style=border_style,
+            theme=_active_theme(),
+        )
+    ),
+    "response_tint": lambda w, background, selector: w.setStyleSheet(
+        surface_frame_qss(background, background, selector=selector, theme=_active_theme())
+    ),
 }
+
+
+def _response_text_qss(font_size: int, mono: bool) -> str:
+    """Frameless editor face for one letter row (or its intro/closing)."""
+    theme = _active_theme()
+    family = f"font-family: {MONO_FAMILY}; " if mono else ""
+    return (
+        "QPlainTextEdit { background: transparent; border: none; padding: 0; "
+        f"{family}font-size: {font_size}px; "
+        f"color: {role('TEXT_PRIMARY', theme)}; "
+        f"selection-background-color: {role('ACCENT_TINT', theme)}; }}"
+    )
 
 
 def _retheme_widget(widget: Any) -> int:
@@ -2364,8 +2394,12 @@ def make_card(
     outer.setSpacing(0)
     top = QFrame()
     # Scoped (#id): a bare `QFrame {...}` rule would restyle every QFrame
-    # below this bar — inline scope beats app-level rules subtree-wide.
+    # below this bar - inline scope beats app-level rules subtree-wide.
     top.setObjectName("CardTopBar")
+    # The title bar keeps its content height: in a stretched card (the
+    # response composer's letter grows to match the taller sidebar) it must
+    # not absorb half the extra height and float the title mid-card.
+    top.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
 
     def _apply() -> None:
         theme = _active_theme()

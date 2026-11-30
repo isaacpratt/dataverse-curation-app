@@ -163,7 +163,12 @@ def test_response_refresh_from_completeness(detail: Any) -> None:
     assert detail._response_sections
     assert any("title" in str(section).lower() for section in detail._response_sections)
     detail._update_response_chrome()
-    detail._on_response_item_changed(None)
+    composer = detail._response_composer
+    sid = composer.section_order()[0]
+    composer._on_card_toggled(sid, False)
+    assert detail._response_sections[0]["included"] is False
+    composer._on_card_toggled(sid, True)
+    assert detail._response_sections[0]["included"] is True
 
 
 def test_checks_finished_builds_report_rows(detail: Any) -> None:
@@ -263,11 +268,13 @@ def test_cached_report_roundtrip(detail: Any) -> None:
 def test_response_draft_working_copy(detail: Any) -> None:
     detail._completeness_full = []
     detail._refresh_response(force=True)
-    detail._response_edit.setPlainText("Dear depositor, please revise.")
-    detail._on_response_text_edited()
+    composer = detail._response_composer
+    composer._header_edit.setPlainText("Dear depositor, please revise.")
+    detail._on_response_edited()
     detail._save_working_draft()
+    composer._header_edit.setPlainText("")
     assert detail._load_working_draft() is True
-    assert "Dear depositor" in detail._response_edit.toPlainText()
+    assert "Dear depositor" in composer.text()
     detail.refresh_rules()
 
 

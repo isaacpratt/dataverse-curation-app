@@ -84,6 +84,7 @@ def collect_metadata_sections(
             }
             rule_id = str(r.get("rule_id") or label)
             requirement = str(r.get("requirement") or "")
+            default_message = _fmt(template, ctx)
             fkey = _finding_key(rule_id, "", requirement or label)
             token = ""
             try:
@@ -95,10 +96,12 @@ def collect_metadata_sections(
                     "id": rule_id,
                     "kind": "metadata",
                     "label": label,
+                    "field": label,
                     "level": str(r.get("level") or "required"),
                     "requirement": requirement,
-                    "message": _fmt(template, ctx),
+                    "message": default_message,
                     "template": template,
+                    "default_message": default_message,
                     "finding_key": fkey,
                     "disposition": token,
                     "included": token != "wontfix",
@@ -169,10 +172,12 @@ def collect_filecheck_sections(  # noqa: C901 - grandfathered; complexity burns 
                 "id": f"filecheck:{check_id}:{path}",
                 "kind": "filecheck",
                 "label": f"{check_id} — {path or 'dataset'}",
+                "field": path or "dataset",
                 "level": "error" if level == "error" else "warning",
                 "requirement": f"Automated check {check_id} ({level})",
                 "message": rendered,
                 "template": template,
+                "default_message": rendered,
                 "finding_key": fkey,
                 "disposition": token,
                 "included": token != "wontfix",
@@ -222,29 +227,73 @@ def _severity_tag(level: str) -> str:
     return ""
 
 
+def order_sections(sections: list[dict[str, Any]], order: list[str]) -> list[dict[str, Any]]:
+    """Reorder sections by a list of ids; unknown ids keep their original order.
+
+    A missing/empty ``order`` is a no-op, so a dataset saved before the
+    composer existed keeps the order the rules produced.
+    """
+    if not order:
+        return list(sections)
+    index: dict[str, int] = {}
+    for i, section in enumerate(sections):
+        index.setdefault(str(section.get("id")), i)
+    ordered: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for sid in order:
+        key = str(sid)
+        if key in index and key not in used:
+            ordered.append(sections[index[key]])
+            used.add(key)
+    for section in sections:
+        key = str(section.get("id"))
+        if key not in used:
+            ordered.append(section)
+            used.add(key)
+    return ordered
+
+
+def render_parts(
+    ruleset: dict[str, Any], dataset_title: str = "", persistent_id: str = ""
+) -> tuple[str, str]:
+    """Return the letter's opening and closing text, placeholders resolved.
+
+    The composer edits the header and footer as their own fields, so the
+    caller needs the two parts separately from the rendered markdown.
+    """
+    try:
+        ctx = {"dataset_title": dataset_title, "persistent_id": persistent_id}
+        header = _fmt(str((ruleset or {}).get("response_header") or ""), ctx)
+        footer = _fmt(str((ruleset or {}).get("response_footer") or ""), ctx)
+        return header, footer
+    except Exception:
+        return "", ""
+
+
 def render_response(
     ruleset: dict[str, Any],
     sections: list[dict[str, Any]],
     dataset_title: str = "",
     persistent_id: str = "",
+    *,
+    header: str | None = None,
+    footer: str | None = None,
 ) -> str:
     """Markdown draft from header + included sections + footer.
 
     Every included item carries its severity up front (e.g. **Warning:**)
-    so warnings/errors read at a glance — file-check severities come from
+    so warnings/errors read at a glance - file-check severities come from
     the run, metadata severities from the active ruleset.
+
+    ``header`` / ``footer`` override the ruleset templates: the composer
+    keeps the curator's edited opening and closing text, and the export
+    must follow it. ``None`` means "use the template".
     """
-    try:
-        header = _fmt(
-            str((ruleset or {}).get("response_header") or ""),
-            {"dataset_title": dataset_title, "persistent_id": persistent_id},
-        )
-        footer = _fmt(
-            str((ruleset or {}).get("response_footer") or ""),
-            {"dataset_title": dataset_title, "persistent_id": persistent_id},
-        )
-    except Exception:
-        header, footer = "", ""
+    default_header, default_footer = render_parts(ruleset, dataset_title, persistent_id)
+    if header is None:
+        header = default_header
+    if footer is None:
+        footer = default_footer
     lines: list[str] = []
     if header.strip():
         lines += [header.strip(), ""]
