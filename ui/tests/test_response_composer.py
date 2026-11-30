@@ -193,9 +193,7 @@ def test_connector_overlay_never_takes_the_mouse(composer: Any) -> None:
     assert composer._arrows.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
 
-def test_collapse_hides_the_sidebar_and_offers_the_way_back(
-    composer: Any, qapp: Any
-) -> None:
+def test_collapse_hides_the_sidebar_and_offers_the_way_back(composer: Any, qapp: Any) -> None:
     composer.set_collapsed(True)
     for _ in range(2):
         qapp.processEvents()

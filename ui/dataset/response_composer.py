@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -115,6 +115,13 @@ class ArrowOverlay(QWidget):
                 self._draw_one(painter, card, row, category)
         finally:
             painter.end()
+
+    def event(self, event: QEvent) -> bool:
+        # The line colour is read from the role table at paint time, so a
+        # live theme switch (a new palette) must repaint it.
+        if event.type() == QEvent.Type.PaletteChange:
+            self.update()
+        return super().event(event)
 
     def _draw_one(self, painter: QPainter, card: QWidget, row: QWidget, category: str) -> None:
         parent = self.parentWidget()

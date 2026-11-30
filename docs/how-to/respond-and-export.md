@@ -21,7 +21,8 @@ Use these steps after you have [run the checks](run-checks.md) on a dataset.
    - **Regenerate** rebuilds the letter from the findings still switched on and discards your edits.
    - **Copy** copies the letter as Markdown.
    - **Export** saves the letter as Markdown.
-   - **Reset templates** puts every paragraph back to its standard text.
+
+   **Reset templates**, above the recommendations, puts every paragraph back to its standard text.
 
 5. Complete the **Sensitivity & ethics review** on the Response page. Answer the five judgment calls: human subjects, consent/IRB documentation, small-cell risk, Indigenous data (CARE), and restricted files under terms of access. The two machine-derivable answers are prefilled with a **Suggested:** value from the scans. Answers persist per dataset. If the active ruleset has `requires_sensitivity` set to `true`, selecting **Approve & Publish** stays blocked until every answer is filled in. When the instance supplies curation labels, those labels replace the generic decision options and this particular gate does not apply.
 

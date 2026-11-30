@@ -104,7 +104,7 @@ class ResponseSection(DetailState):
             return
         if self._metadata is None:
             return
-        if self._response_dirty and not force:
+        if self._response_dirty and self._response_sections and not force:
             # Findings may have changed; keep the composer with the
             # curator's edits - Regenerate is the explicit way to rebuild.
             return
@@ -157,11 +157,19 @@ class ResponseSection(DetailState):
             finally:
                 self._response_loading = False
             self._response_dirty = False
+            if not force and getattr(self, "_response_pending", False):
+                # The working copy was parsed before the findings existed
+                # (the page restores it at build time, which can be before
+                # metadata arrives). Apply it over the fresh sections, so a
+                # reopen never lands on an empty letter.
+                self._response_pending = False
+                self._load_working_draft()
             self._update_response_chrome()
             if force:
-                # Explicit Regenerate discards manual edits — persist the new
-                # draft so a reopen shows it. Automatic refreshes never
-                # clobber a previously saved working draft on load.
+                # An explicit regenerate is the new baseline: a copy that
+                # was still waiting (or a keystroke debounce) must not
+                # resurrect the discarded text later.
+                self._response_pending = False
                 self._save_working_draft()
         except Exception:
             pass
@@ -238,6 +246,14 @@ class ResponseSection(DetailState):
                 saved = json.loads(state_path.read_text(encoding="utf-8"))
             except Exception:
                 return False
+            if not isinstance(saved, dict):
+                return False
+            if not composer.sections():
+                # Nothing to apply to yet: keep the copy for the first
+                # build (``_refresh_response`` drains it), and never let it
+                # mark the draft dirty - that flag would block that build.
+                self._response_pending = True
+                return False
             self._response_loading = True
             try:
                 applied = composer.apply_saved_state(saved)
@@ -245,6 +261,7 @@ class ResponseSection(DetailState):
                 self._response_loading = False
             if not applied:
                 return False
+            self._response_pending = False
             self._response_sections = list(composer.sections())
             self._response_dirty = True
             self._update_response_chrome()

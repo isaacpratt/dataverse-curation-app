@@ -115,9 +115,9 @@ class DetailState(QWidget):
     # -- response state -----------------------------------------------------
     _completeness_full: list[Any]
     _response_sections: list[Any]
-    _response_order: list[str]
     _response_dirty: bool
     _response_loading: bool
+    _response_pending: bool
     _response_save_timer: QTimer | None
     _response_page: QWidget
     _response_composer: ResponseComposer

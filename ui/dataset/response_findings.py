@@ -259,6 +259,12 @@ class ResponseRow(QFrame):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         super().mousePressEvent(event)
+        # A click on the row's padding (not on the editor itself) puts the
+        # caret in the paragraph: the row reads as one editable field.
+        try:
+            self.editor.setFocus(Qt.FocusReason.MouseFocusReason)
+        except Exception:
+            pass
         self.focused.emit(self._sid)
 
 

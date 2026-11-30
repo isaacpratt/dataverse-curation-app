@@ -13,10 +13,53 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 import _common
+from PySide6.QtCore import QPoint
 
 FAILURES = 0
+
+
+def _connector_gaps(composer: Any) -> list[int]:
+    """Horizontal room for each connector, in composer coordinates."""
+    gaps = []
+    for card, row, _category in composer._arrows._links:
+        x1 = card.mapTo(composer, QPoint(0, card.height() // 2)).x()
+        x2 = row.mapTo(composer, QPoint(row.width(), row.height() // 2)).x()
+        gaps.append(x1 - x2)
+    return gaps
+
+
+def _settle(app: Any, rounds: int = 3) -> None:
+    for _ in range(rounds):
+        app.processEvents()
+
+
+def _check_narrow_layout(view: Any, composer: Any, report: Any, app: Any) -> None:
+    """Both columns stay usable when the window is 960 px wide."""
+    view.resize(960, 900)
+    _settle(app)
+    composer._sync_arrows()
+    report.check(
+        composer._letter_card.width() >= 420,
+        "the letter keeps a readable width at 960",
+        f"{composer._letter_card.width()} px",
+    )
+    report.check(
+        composer._sidebar_card.geometry().right() <= composer.width(),
+        "the sidebar fits inside the composer at 960",
+        f"{composer._sidebar_card.geometry().right()} <= {composer.width()}",
+    )
+    gaps = _connector_gaps(composer)
+    report.check(
+        bool(gaps) and min(gaps) > 30,
+        "connectors still have room at 960",
+        str(gaps),
+    )
+    view.resize(1440, 980)
+    _settle(app)
+    composer._sync_arrows()
 
 
 def main() -> int:
@@ -88,6 +131,15 @@ def main() -> int:
         f"{len(composer._arrows._links)}",
     )
     report.check(composer._arrows.isVisibleTo(composer), "connector overlay is shown")
+    gaps = _connector_gaps(composer)
+    report.check(
+        bool(gaps) and min(gaps) > 30,
+        "every connector has room to draw",
+        str(gaps),
+    )
+
+    # A narrower window keeps both columns usable and the arrows drawable.
+    _check_narrow_layout(view, composer, report, app)
 
     # Switching a finding off drops its paragraph and the count.
     first = str(sections[0].get("id") or "")
