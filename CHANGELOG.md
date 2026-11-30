@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Sensitivity & ethics as dataset checks (dv-6z9t)** — the five Response-page judgment calls are now scored dataset-scoped checks in the Auto-Checks card. Each row shows a 0–100 score and band (Likely no / Maybe – review / Likely yes), an expandable evidence list, and a disposition sign-off (Checked and no / Checked and yes / Acknowledged / Information requested). Q4/Q5 appear only when Q1 scores ≥ 40; the generic Approve gate requires a human disposition, and machine bands never change the verdict. REB terminology throughout; headless and the curation record carry the same results.
+
 ### Changed (docs)
 
 - **SECURITY.md reconciled with the code** — signing is now described as a decided but unwired policy (`dv-4t6.6` remains open) rather than an implemented step, and the in-app update check/feeds replace the old "no update mechanism" and "no automatic update check" claims. Artefact names, the checksum example and the published installation-guide link are current; ADR 0005 carries the same signing qualification.

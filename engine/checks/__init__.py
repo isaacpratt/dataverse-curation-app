@@ -25,6 +25,7 @@ from engine.checks import (
     sas7bdat_check,
     sav_check,
     secret_check,
+    sensitivity_check,
     sqlite_check,
     text_check,
     tiff_check,
@@ -59,6 +60,7 @@ _MODULES = (
     fastq_check,
     varmeta_check,
     readme_check,
+    sensitivity_check,
 )
 
 registry: dict[str, Any] = {}

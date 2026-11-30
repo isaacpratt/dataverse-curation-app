@@ -63,7 +63,12 @@ audience: all                # curator | developer | contributor | all
 | `CheckResult` | `level` | string | `info`, `warning` or `error` |
 | `CheckResult` | `passed` | boolean | Whether the policy held |
 | `CheckResult` | `message` | string | Human-readable finding text |
-| `CheckResult` | `details` | object | Structured payload; optional keys include `skipped`, `count`, sampled values |
+| `CheckResult` | `details` | object | Structured payload; optional keys include `skipped`, `count`, sampled values, and `evidence` (assessment indicators) |
+| `CheckResult` | `rationale` | string | Optional; omitted when empty. Bespoke "why this matters" text; falls back to the guidance registry |
+| `CheckResult` | `remediation` | string | Optional; omitted when empty. Bespoke "how to fix" text |
+| `CheckResult` | `score` | integer | Optional; omitted when `null`. Assessment score 0–100 (sensitivity questions) |
+| `CheckResult` | `band` | string | Optional; omitted when `null`. `likely-no` (0–39), `maybe` (40–74), `likely-yes` (75–100), or `not-scanned` |
+| `CheckResult` | `basis` | integer | Optional; omitted when `null`. Reliability of the score, 0–100 (coverage × source authority) |
 
 Load validation raises `ValueError` on a non-object payload, a missing required field, or a non-dict/non-list container. Scalar fields are coerced (`str()`, `int()`, `bool()`), so a value of the wrong scalar type is converted rather than rejected.
 
@@ -91,6 +96,7 @@ Always-emit: when a module runs, it emits exactly one `CheckResult` per owned ch
 | `inventory.*` | `inventory.extensions`, `inventory.zero_byte`, `inventory.executables`, `inventory.system_junk`, `inventory.restricted_files`, `inventory.embargoed_files`, `inventory.unchecked_types` | dataset-level |
 | `format.<format>.*` | `format.csv.structure`, `format.gpkg.layers`, `format.pdf.text`, `format.secrets` | per-file |
 | `metadata.*` | `metadata.var_coverage`, `metadata.readme_sections` | dataset-level |
+| `sensitivity.*` | `sensitivity.human-participants`, `sensitivity.indigenous-data`, `sensitivity.restricted-terms`, `sensitivity.consent-reb`, `sensitivity.identifier-risk` | dataset-level |
 
 Registered checks live in `engine/checks/__init__.py:registry` (24 modules, one family ID each). `engine/runner.py:list_planned_checks` enumerates IDs before execution — shown in the **Automated checks** card as planned badges, then as results. The literal registry index, with module and scope for each family ID, is in [Checks reference](checks.md#check-id-index).
 

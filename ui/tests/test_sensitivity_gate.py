@@ -29,6 +29,9 @@ def view(qapp, tmp_path):
 
     v._log_action = _log  # type: ignore[method-assign]
     v._refresh_dataset_log = lambda: None  # type: ignore[method-assign]
+    v._refresh_finding_summary = lambda: None  # type: ignore[method-assign]
+    v._dispositions_map = lambda: {}  # type: ignore[method-assign]
+    v._on_disposition_changed = lambda *a, **k: None  # type: ignore[method-assign]
     return v
 
 
@@ -97,15 +100,53 @@ class TestApproveGate:
         assert blocked is False
 
     def test_gate_blocks_incomplete(self, view):
+        from engine.checks.base import CheckResult
+        from engine.report import DatasetReport
+
         view._ruleset = {"requires_sensitivity": True}
+        view._report = DatasetReport(
+            persistent_id="p",
+            label="l",
+            engine_version="t",
+            dataset_checks=[
+                CheckResult(
+                    check_id="sensitivity.human-participants",
+                    level="warning",
+                    passed=False,
+                    message="m",
+                    score=82,
+                    band="likely-yes",
+                    basis=100,
+                )
+            ],
+        )
         blocked, msg = view._sensitivity_blocks()
         assert blocked is True
-        assert "0 of 5" in msg
+        assert "0 of 1" in msg
 
     def test_gate_passes_complete(self, view):
-        from curation.sensitivity import QUESTION_IDS
+        from curation.storage import finding_key
+        from engine.checks.base import CheckResult
+        from engine.report import DatasetReport
 
         view._ruleset = {"requires_sensitivity": True}
-        view._sensitivity_answers = dict.fromkeys(QUESTION_IDS, "no")
+        view._report = DatasetReport(
+            persistent_id="p",
+            label="l",
+            engine_version="t",
+            dataset_checks=[
+                CheckResult(
+                    check_id="sensitivity.human-participants",
+                    level="warning",
+                    passed=False,
+                    message="m",
+                    score=82,
+                    band="likely-yes",
+                    basis=100,
+                )
+            ],
+        )
+        key = finding_key("sensitivity.human-participants", "", "m")
+        view._dispositions_map = lambda: {key: {"disposition": "checked-yes"}}
         blocked, _msg = view._sensitivity_blocks()
         assert blocked is False

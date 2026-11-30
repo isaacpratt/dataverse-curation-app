@@ -70,6 +70,7 @@ The registry family IDs, each with its owning module and declared scope. This ta
 | `inventory.extensions` | `extensions_check` | `dataset` |
 | `metadata.readme_sections` | `readme_check` | `dataset` |
 | `metadata.var_coverage` | `varmeta_check` | `dataset` |
+| `sensitivity.questions` | `sensitivity_check` | `dataset` |
 <!-- END GENERATED CHECK ID INDEX -->
 
 ## Per-module checks

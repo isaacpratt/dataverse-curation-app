@@ -1,6 +1,7 @@
 """The Assessment action: the decision state, the commit, the download and the export."""
 
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -13,6 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from curation.download_manager import DownloadManager
+from curation.storage import finding_key
+from engine.checks.sensitivity_check import result_message
 from curation.sensitivity import (
     QUESTIONS,
     answered_count,
@@ -790,19 +793,72 @@ class ActionsSection(DetailState):
         )
 
     def _sensitivity_blocks(self) -> tuple[bool, str]:
-        """(blocked, message) for an Approve decision under this ruleset."""
+        """(blocked, message) for a generic Approve under this ruleset.
+
+        The gate is satisfied when every shown sensitivity question carries a
+        human disposition (Checked and no / Checked and yes / Acknowledged /
+        Information requested). It never blocks a curation-label commit
+        (dv-6z9t.7: generic Approve only).
+        """
         try:
             if not ruleset_requires(self._ruleset):
                 return False, ""
-            if is_complete(self._sensitivity_answers):
+            shown = self._shown_sensitivity_ids()
+            if not shown:
+                return False, ""
+            dispositions = self._dispositions_map()
+            by_id = {c.check_id: c for c in self._report.dataset_checks}
+            answered = sum(
+                1
+                for qid in shown
+                if dispositions.get(
+                    finding_key(qid, "", result_message(by_id[qid])), {}
+                ).get("disposition")
+            )
+            if answered >= len(shown):
                 return False, ""
             return True, t(
                 "detail.sensitivity.gate_body",
-                answered=answered_count(self._sensitivity_answers),
-                total=len(QUESTIONS),
+                answered=answered,
+                total=len(shown),
             )
         except Exception:
             return False, ""
+
+    def _shown_sensitivity_ids(self) -> list[str]:
+        """The sensitivity question ids that are shown (raised) in the report."""
+        if self._report is None:
+            return []
+        order = [
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+            "sensitivity.consent-reb",
+            "sensitivity.identifier-risk",
+        ]
+        by_id = {c.check_id: c for c in self._report.dataset_checks}
+        return [cid for cid in order if cid in by_id and getattr(by_id[cid], "band", None) is not None]
+
+    def _sensitivity_verdict_state(self) -> dict[str, Any] | None:
+        """The verdict's sensitivity input: complete only when every shown
+        question carries a human disposition. Machine bands are advisory and
+        never complete the review (dv-6z9t.3).
+        """
+        if self._report is None:
+            return None
+        shown = self._shown_sensitivity_ids()
+        if not shown:
+            return None
+        dispositions = self._dispositions_map()
+        by_id = {c.check_id: c for c in self._report.dataset_checks}
+        answered = sum(
+            1
+            for qid in shown
+            if dispositions.get(finding_key(qid, "", result_message(by_id[qid])), {}).get(
+                "disposition"
+            )
+        )
+        return {"complete": answered >= len(shown)}
 
     def _sensitivity_suggestions(self) -> dict[str, str | None]:
         """Machine-suggested answers from the report + inventory."""

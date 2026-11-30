@@ -1,0 +1,120 @@
+"""Dataset-level sensitivity & ethics assessments (dv-6z9t).
+
+One dataset-scoped check owns five question IDs and always emits one result
+per ID. A shared evidence scan (dv-6z9t.4) feeds five pure evaluators
+(dv-6z9t.2); each result carries a 0-100 score, a fixed band, a 0-100 basis,
+a rationale and an evidence list. Follow-ups (Q4/Q5) are raised only when Q1
+scores 40 or more; when they are not raised they are emitted as internal skips
+with ``band=None`` and the UI hides them.
+
+Bands are fixed (plan §4): ``likely-no`` 0-39, ``maybe`` 40-74,
+``likely-yes`` 75-100, plus ``not-scanned`` when no source could be read.
+"""
+
+from pathlib import Path
+from typing import Any, ClassVar
+
+from engine.assessment.evidence import scan
+from engine.assessment.questions import evaluate_all
+from engine.checks.base import Check, CheckResult
+
+# Question ids in evaluation order. Q1 is scored first; Q4/Q5 are conditional.
+HUMAN_PARTICIPANTS = "sensitivity.human-participants"
+INDIGENOUS_DATA = "sensitivity.indigenous-data"
+RESTRICTED_TERMS = "sensitivity.restricted-terms"
+CONSENT_REB = "sensitivity.consent-reb"
+IDENTIFIER_RISK = "sensitivity.identifier-risk"
+
+QUESTION_IDS: tuple[str, ...] = (
+    HUMAN_PARTICIPANTS,
+    INDIGENOUS_DATA,
+    RESTRICTED_TERMS,
+    CONSENT_REB,
+    IDENTIFIER_RISK,
+)
+
+# Follow-ups raised only when Q1 appears to be yes (score >= 40).
+CONDITIONAL_IDS: frozenset[str] = frozenset({CONSENT_REB, IDENTIFIER_RISK})
+
+# Q1 score at or above which the follow-ups are raised (plan §4).
+RAISE_THRESHOLD = 40
+
+# Fixed bands (plan §4). ``not-scanned`` is not a score band.
+BAND_LIKELY_NO = "likely-no"
+BAND_MAYBE = "maybe"
+BAND_LIKELY_YES = "likely-yes"
+BAND_NOT_SCANNED = "not-scanned"
+
+
+def _skipped_follow_up(check_id: str) -> CheckResult:
+    """An internal skip for a follow-up that is not raised (hidden in the UI)."""
+    return CheckResult(
+        check_id=check_id,
+        level="warning",
+        passed=True,
+        message="Not raised — Q1 did not appear to involve human participants",
+        details={"skipped": True, "reason": f"Q1 below {RAISE_THRESHOLD}"},
+    )
+
+
+def _result(check_id: str, assessment: Any, message: str) -> CheckResult:
+    """Build a scored CheckResult from an Assessment."""
+    return CheckResult(
+        check_id=check_id,
+        level="warning" if assessment.band != BAND_LIKELY_NO else "info",
+        passed=assessment.band == BAND_LIKELY_NO,
+        message=message,
+        details={"evidence": assessment.evidence},
+        rationale=assessment.rationale,
+        score=assessment.score,
+        band=assessment.band,
+        basis=assessment.basis,
+    )
+
+
+def result_message(result: CheckResult) -> str:
+    """The stable message a result is keyed by (matches the row's key).
+
+    The disposition key is ``finding_key(check_id, "", message)``; using the
+    same helper in the UI and the gate keeps the key stable across re-runs.
+    """
+    return str(getattr(result, "message", "") or "")
+
+
+class SensitivityCheck(Check):
+    """Sensitivity & ethics assessments — five questions (dataset-level)."""
+
+    check_id = "sensitivity.questions"
+    scope: ClassVar[str] = "dataset"
+    extensions: ClassVar[set[str]] = set()
+
+    def run(self, files: list[Path]) -> list[CheckResult]:
+        return self.run_dataset(files, None)
+
+    def run_dataset(
+        self, files: list[Path], context: dict[str, Any] | None = None
+    ) -> list[CheckResult]:
+        evidence = scan(list(files))
+        outcomes = evaluate_all(evidence, context or {})
+
+        results: list[CheckResult] = []
+        for qid in QUESTION_IDS:
+            entry = outcomes[qid]
+            if not entry["raised"]:
+                results.append(_skipped_follow_up(qid))
+                continue
+            assessment = entry["assessment"]
+            if assessment.band == BAND_NOT_SCANNED:
+                results.append(
+                    CheckResult(
+                        check_id=qid,
+                        level="warning",
+                        passed=False,
+                        message=assessment.rationale,
+                        details={"skipped": True, "reason": assessment.rationale},
+                        band=BAND_NOT_SCANNED,
+                    )
+                )
+                continue
+            results.append(_result(qid, assessment, assessment.rationale))
+        return results

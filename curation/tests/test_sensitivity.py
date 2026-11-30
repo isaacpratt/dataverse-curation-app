@@ -25,7 +25,7 @@ class TestSchema:
             assert q["type"] == "yes-no"
         assert QUESTION_IDS == (
             "human-subjects",
-            "consent-irb",
+            "consent-reb",
             "identifiers",
             "indigenous-care",
             "restricted-terms",
@@ -135,4 +135,26 @@ class TestStorage:
         got = st.get_sensitivity_review("pid")
         assert got is not None
         assert got["answers"] == {"identifiers": "no"}
+        st.close()
+
+    def test_legacy_consent_irb_key_loads_as_consent_reb(self, tmp_path):
+        """dv-6z9t.1: a stored consent-irb answer reads as consent-reb."""
+        from curation.sensitivity import normalize_answers
+
+        assert normalize_answers({"consent-irb": "yes"}) == {"consent-reb": "yes"}
+        assert normalize_answers({"consent-reb": "no"}) == {"consent-reb": "no"}
+        # The current id wins when both are present.
+        assert normalize_answers({"consent-irb": "yes", "consent-reb": "no"}) == {
+            "consent-reb": "no"
+        }
+        # Unknown keys are dropped.
+        assert normalize_answers({"legacy-key": "yes"}) == {}
+
+        st = AppState(tmp_path / "state.db")
+        st.set_sensitivity_review("pid", {"consent-irb": "yes"})
+        got = st.get_sensitivity_review("pid")
+        assert got is not None
+        assert got["answers"] == {"consent-reb": "yes"}
+        # A save writes only the current key.
+        st.set_sensitivity_review("pid", {"consent-irb": "no"})
         st.close()

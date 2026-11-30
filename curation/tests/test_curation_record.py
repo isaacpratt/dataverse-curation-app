@@ -82,7 +82,45 @@ class TestExportRecord:
         disp = json.loads((record / "dispositions.json").read_text(encoding="utf-8"))
         assert disp[key]["note"] == "contact person"
         sens = json.loads((record / "sensitivity.json").read_text(encoding="utf-8"))
-        assert sens["answers"]["human-subjects"] == "yes"
+        assert sens["human"]["answers"]["human-subjects"] == "yes"
+        assert sens["automated"] == []
+        st.close()
+
+    def test_sensitivity_automated_and_human_are_distinct(self, tmp_path):
+        from engine.checks.base import CheckResult
+        from engine.report import DatasetReport
+
+        report = DatasetReport(
+            persistent_id="p",
+            label="l",
+            engine_version="t",
+            dataset_checks=[
+                CheckResult(
+                    check_id="sensitivity.human-participants",
+                    level="warning",
+                    passed=False,
+                    message="m",
+                    details={"evidence": []},
+                    rationale="82% Likely yes",
+                    score=82,
+                    band="likely-yes",
+                    basis=100,
+                )
+            ],
+        )
+        st = AppState(tmp_path / "state.db")
+        st.set_sensitivity_review("pid", {"human-subjects": "yes"})
+        record = export_record(
+            tmp_path / "dataset",
+            report=report,
+            sensitivity=st.get_sensitivity_review("pid"),
+        )
+        sens = json.loads((record / "sensitivity.json").read_text(encoding="utf-8"))
+        assert sens["automated"][0]["check_id"] == "sensitivity.human-participants"
+        assert sens["automated"][0]["score"] == 82
+        assert sens["human"]["answers"]["human-subjects"] == "yes"
+        index = json.loads((record / "index.json").read_text(encoding="utf-8"))
+        assert index["sensitivity_scored"] == 1
         st.close()
 
     def test_partial_review_still_exports(self, tmp_path):

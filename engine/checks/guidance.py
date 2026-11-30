@@ -102,6 +102,11 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Access restrictions and embargoes from the inventory are surfaced for the review.",
         "Address the access findings below.",
     ),
+    # -- sensitivity & ethics (dv-6z9t) -----------------------------------
+    "sensitivity.questions": (
+        "Sensitivity and ethics questions flag what the automated PII and access scans cannot judge on their own.",
+        "Review the indicators, then record a disposition for each shown question.",
+    ),
     # -- code --------------------------------------------------------------
     "format.code.readable": (
         "Unreadable or mis-encoded scripts cannot be rerun by reviewers — the most common reason code deposits fail reuse.",
@@ -475,6 +480,7 @@ TITLES: dict[str, str] = {
     # -- dataset-level metadata -------------------------------------------
     "metadata.var_coverage": "Variable Documentation",
     "metadata.readme_sections": "README Sections",
+    "sensitivity.questions": "Sensitivity & Ethics",
 }
 
 

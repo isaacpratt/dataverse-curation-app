@@ -82,6 +82,13 @@ def _expected_ids() -> dict[str, set[str]]:
             "format.netcdf.spatial",
             "format.netcdf.data_health",
         },
+        "sensitivity.questions": {
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+            "sensitivity.consent-reb",
+            "sensitivity.identifier-risk",
+        },
     }
 
 
@@ -113,6 +120,12 @@ def test_clean_files_emit_full_id_sets(tmp_path: Path) -> None:
             results = cls().run(paths)
             assert {r.check_id for r in results} == expected[parent]
             assert all(r.passed for r in results)
+            continue
+        if parent == "sensitivity.questions":
+            # Dataset-scoped skeleton: no files needed; Q4/Q5 are internal
+            # skips (passed) and Q1-Q3 are not-scanned placeholders.
+            results = cls().run([])
+            assert {r.check_id for r in results} == expected[parent]
             continue
         if parent not in samples:
             continue

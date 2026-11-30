@@ -936,6 +936,9 @@
       "fix_requested": "Fix requested",
       "wontfix": "Won't fix",
       "blocked": "Blocked",
+      "checked_no": "Checked and no",
+      "checked_yes": "Checked and yes",
+      "information_requested": "Information requested",
       "clear": "Clear disposition",
       "cleared": "Disposition cleared",
       "note_action": "Note…",
@@ -966,7 +969,15 @@
       "status_caption": "{answered} of {total} questions answered",
       "log_note": "{answered} of {total} answered",
       "gate_title": "Sensitivity review incomplete",
-      "gate_body": "This collection's ruleset requires the sensitivity & ethics review before approval. {answered} of {total} questions answered — complete the review above, then commit again."
+      "gate_body": "This collection's ruleset requires the sensitivity & ethics review before approval. {answered} of {total} questions answered — complete the review above, then commit again.",
+      "chip": "Evaluated as {score}% {band}",
+      "band_likely_no": "Likely no",
+      "band_maybe": "Maybe – review",
+      "band_likely_yes": "Likely yes",
+      "band_not_scanned": "Not scanned",
+      "basis": "Basis {basis}%",
+      "evidence_toggle": "Evidence",
+      "disposition_tip": "Record your sign-off for this question; the choice survives re-runs."
     },
     "follow_up": {
       "awaiting": "Revisions requested — awaiting the depositor since {date}.",

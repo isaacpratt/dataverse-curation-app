@@ -122,12 +122,33 @@ def export_record(  # noqa: C901 - grandfathered; complexity burns down as dv-hc
     index["disposition_count"] = len(disp)
 
     sens = dict(sensitivity or {})
-    _write_text(record_dir / "sensitivity.json", json.dumps(sens, indent=2, ensure_ascii=False))
+    # Split machine assessment from human sign-off (dv-6z9t.3): the
+    # automated block is the scored report rows; the human block is the
+    # stored questionnaire/dispositions.
+    automated = [
+        {
+            "check_id": str(getattr(c, "check_id", "") or ""),
+            "score": getattr(c, "score", None),
+            "band": getattr(c, "band", None),
+            "basis": getattr(c, "basis", None),
+            "rationale": str(getattr(c, "rationale", "") or ""),
+        }
+        for c in (getattr(report, "dataset_checks", None) or [])
+        if str(getattr(c, "check_id", "") or "").startswith("sensitivity.")
+    ]
+    human = {
+        "answers": sens.get("answers", {}),
+        "note": sens.get("note", ""),
+        "updated_at": sens.get("updated_at", ""),
+    }
+    sens_out = {"automated": automated, "human": human}
+    _write_text(record_dir / "sensitivity.json", json.dumps(sens_out, indent=2, ensure_ascii=False))
     index["artifacts"]["sensitivity.json"] = True
-    if isinstance(sens.get("answers"), dict):
+    if isinstance(human["answers"], dict):
         index["sensitivity_answered"] = sum(
-            1 for v in sens["answers"].values() if str(v or "") in ("yes", "no")
+            1 for v in human["answers"].values() if str(v or "") in ("yes", "no")
         )
+    index["sensitivity_scored"] = len(automated)
 
     if decision or curation_label:
         _write_text(
