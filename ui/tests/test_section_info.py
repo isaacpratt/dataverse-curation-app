@@ -53,6 +53,6 @@ def test_dataset_sections_get_info_tips_and_no_legend(qapp):
             assert len(_tips(card)) == 1
         assert len(_tips(view._auto_card)) in (0, 1)
         assert not hasattr(view, "_auto_legend"), "the inline legend moved to the tooltip"
-        assert len(_tips(view._response_page)) == 4
+        assert len(_tips(view._response_page)) == 3
     finally:
         view.deleteLater()

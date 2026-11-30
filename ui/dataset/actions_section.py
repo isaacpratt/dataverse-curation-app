@@ -1,25 +1,19 @@
 """The Assessment action: the decision state, the commit, the download and the export."""
 
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QWidget,
 )
 
 from curation.download_manager import DownloadManager
-from curation.sensitivity import (
-    QUESTIONS,
-    answered_count,
-    is_complete,
-    ruleset_requires,
-    suggested_answers,
-)
+from curation.sensitivity import ruleset_requires
+from curation.storage import finding_key
+from engine.checks.sensitivity_check import result_message
 from ui import dialogs
 from ui.dataset.state import DetailState
 from ui.download_dialog import DownloadApprovalDialog
@@ -28,7 +22,6 @@ from ui.theme import (
     FONT_SMALL,
     TEXT_AMBER,
     TEXT_MUTED,
-    TEXT_SUCCESS,
 )
 from ui.widgets import (
     add_info_tip,
@@ -38,7 +31,6 @@ from ui.widgets import (
     make_combo,
     make_field_label,
     make_multiline_input,
-    make_small_body_label,
     set_sheet,
 )
 from ui.workers import DownloadWorker
@@ -673,150 +665,89 @@ class ActionsSection(DetailState):
             pass
         self._refresh_follow_up()
 
-    def _build_sensitivity_card(self) -> QFrame:
-        """Questionnaire card on the Response page, above the decision."""
-        card, body, _title, header = make_card(t("detail.sensitivity.title"))
-        add_info_tip(
-            header,
-            t("detail.sensitivity.tip"),
-            name=t("detail.sensitivity.title"),
-            group="General",
-        )
-        body.setContentsMargins(16, 12, 16, 12)
-        body.setSpacing(8)
-        self._load_sensitivity_review()
-        self._sensitivity_status = QLabel("")
-        self._sensitivity_status.setObjectName("StateMD")
-        self._sensitivity_status.setTextFormat(Qt.TextFormat.RichText)
-        body.addWidget(self._sensitivity_status)
-        self._sensitivity_combos: dict[str, QComboBox] = {}
-        suggestions = self._sensitivity_suggestions()
-        for q in QUESTIONS:
-            qid = str(q.get("id") or "")
-            prompt = make_small_body_label(str(q.get("prompt") or ""), wrap=True)
-            prompt.setToolTip(str(q.get("help") or ""))
-            body.addWidget(prompt)
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            combo = make_combo(
-                [
-                    (t("detail.sensitivity.answer_unset"), ""),
-                    (t("detail.sensitivity.answer_yes"), "yes"),
-                    (t("detail.sensitivity.answer_no"), "no"),
-                ],
-                height=28,
-                min_width=120,
-                tip=str(q.get("help") or ""),
-            )
-            stored = str((self._sensitivity_answers or {}).get(qid) or "")
-            combo.setCurrentIndex({"": 0, "yes": 1, "no": 2}.get(stored, 0))
-            combo.currentIndexChanged.connect(lambda _i, qid=qid: self._on_sensitivity_answer(qid))
-            self._sensitivity_combos[qid] = combo
-            row.addWidget(combo)
-            caption = make_caption_label("")
-            if stored and stored == suggestions.get(qid):
-                word = (
-                    t("detail.sensitivity.answer_yes")
-                    if stored == "yes"
-                    else t("detail.sensitivity.answer_no")
-                )
-                caption.setText(t("detail.sensitivity.suggested", value=word))
-            row.addWidget(caption, 1)
-            wrap = QWidget()
-            wrap.setLayout(row)
-            body.addWidget(wrap)
-        self._refresh_sensitivity_status()
-        return card
-
-    def _refresh_sensitivity_card(self) -> None:
-        """Re-pull stored answers + suggestions after metadata/checks load."""
-        combos = getattr(self, "_sensitivity_combos", {})
-        if not combos:
-            return
-        self._load_sensitivity_review()
-        for qid, combo in combos.items():
-            stored = str((self._sensitivity_answers or {}).get(qid) or "")
-            combo.blockSignals(True)
-            combo.setCurrentIndex({"": 0, "yes": 1, "no": 2}.get(stored, 0))
-            combo.blockSignals(False)
-        self._refresh_sensitivity_status()
-
-    def _refresh_sensitivity_status(self) -> None:
-        try:
-            answered = answered_count(self._sensitivity_answers)
-            total = len(QUESTIONS)
-            color = TEXT_SUCCESS if is_complete(self._sensitivity_answers) else TEXT_AMBER
-            self._sensitivity_status.setText(
-                f"<span style='color: {color};'>"
-                + t("detail.sensitivity.status_caption", answered=answered, total=total)
-                + "</span>"
-            )
-        except Exception:
-            pass
-
-    def _on_sensitivity_answer(self, qid: str) -> None:
-        """One answer changed: persist, refresh the caption, log."""
-        combo = getattr(self, "_sensitivity_combos", {}).get(qid)
-        if combo is None:
-            return
-        token = str(combo.currentData() or "")
-        answers = dict(getattr(self, "_sensitivity_answers", {}) or {})
-        if token in ("yes", "no"):
-            answers[qid] = token
-        else:
-            answers.pop(qid, None)
-        self._sensitivity_answers = answers
-        try:
-            st = self._state()
-            if st is not None:
-                st.set_sensitivity_review(self._pid, answers)
-        except Exception:
-            return
-        self._refresh_sensitivity_status()
-        self._log_action(
-            "sensitivity_reviewed",
-            t(
-                "detail.sensitivity.log_note",
-                answered=answered_count(answers),
-                total=len(QUESTIONS),
-            ),
-            {"answered": answered_count(answers)},
-        )
-
     def _sensitivity_blocks(self) -> tuple[bool, str]:
-        """(blocked, message) for an Approve decision under this ruleset."""
+        """(blocked, message) for a generic Approve under this ruleset.
+
+        The gate is satisfied when every shown sensitivity question carries a
+        human disposition (Checked and no / Checked and yes / Acknowledged /
+        Information requested). It never blocks a curation-label commit
+        (dv-6z9t.7: generic Approve only).
+        """
         try:
             if not ruleset_requires(self._ruleset):
                 return False, ""
-            if is_complete(self._sensitivity_answers):
+            if self._report is None:
+                return False, ""
+            shown = self._shown_sensitivity_ids()
+            if not shown:
+                return False, ""
+            dispositions = self._dispositions_map()
+            by_id = {c.check_id: c for c in self._report.dataset_checks}
+            answered = sum(
+                1
+                for qid in shown
+                if dispositions.get(finding_key(qid, "", result_message(by_id[qid])), {}).get(
+                    "disposition"
+                )
+            )
+            if answered >= len(shown):
                 return False, ""
             return True, t(
                 "detail.sensitivity.gate_body",
-                answered=answered_count(self._sensitivity_answers),
-                total=len(QUESTIONS),
+                answered=answered,
+                total=len(shown),
             )
         except Exception:
             return False, ""
 
-    def _sensitivity_suggestions(self) -> dict[str, str | None]:
-        """Machine-suggested answers from the report + inventory."""
-        try:
-            return suggested_answers(self._report, self._inventory)
-        except Exception:
-            return {}
+    def _shown_sensitivity_ids(self) -> list[str]:
+        """Return the sensitivity question ids that are shown (raised) in the report."""
+        if self._report is None:
+            return []
+        order = [
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+            "sensitivity.consent-reb",
+            "sensitivity.identifier-risk",
+        ]
+        by_id = {c.check_id: c for c in self._report.dataset_checks}
+        return [
+            cid for cid in order if cid in by_id and getattr(by_id[cid], "band", None) is not None
+        ]
 
-    def _load_sensitivity_review(self) -> None:
-        """Restore stored answers, plus machine suggestions where nothing is stored."""
-        try:
-            st = self._state()
-            data = st.get_sensitivity_review(self._pid) if st is not None else None
-        except Exception:
-            data = None
-        answers = dict((data or {}).get("answers") or {})
-        for qid, suggestion in self._sensitivity_suggestions().items():
-            if qid not in answers and suggestion in ("yes", "no"):
-                answers[qid] = suggestion
-        self._sensitivity_answers = answers
+    def _sensitivity_verdict_state(self) -> dict[str, Any] | None:
+        """Complete only when every shown question has a human disposition."""
+        if self._report is None:
+            return None
+        shown = self._shown_sensitivity_ids()
+        if not shown:
+            return None
+        dispositions = self._dispositions_map()
+        by_id = {c.check_id: c for c in self._report.dataset_checks}
+        answered = sum(
+            1
+            for qid in shown
+            if dispositions.get(finding_key(qid, "", result_message(by_id[qid])), {}).get(
+                "disposition"
+            )
+        )
+        return {"complete": answered >= len(shown)}
+
+    def _sensitivity_export_data(self, dispositions: dict[str, Any]) -> dict[str, Any]:
+        """Return the human sensitivity block for the curation record.
+
+        The recorded dispositions for the shown questions (dv-lrus).
+        """
+        answers: dict[str, str] = {}
+        if self._report is not None:
+            by_id = {c.check_id: c for c in self._report.dataset_checks}
+            for qid in self._shown_sensitivity_ids():
+                key = finding_key(qid, "", result_message(by_id[qid]))
+                token = str((dispositions.get(key) or {}).get("disposition") or "")
+                if token:
+                    answers[qid] = token
+        return {"answers": answers, "note": ""}
 
     def _on_export_record(self) -> None:
         """One click: the dated curation-record folder (dv-vwt)."""
@@ -828,7 +759,7 @@ class ActionsSection(DetailState):
             decision_row = st.last_action(self._pid, "decision") if st is not None else None
             decision = str((decision_row or {}).get("notes") or "")
             dispositions = st.list_finding_dispositions(self._pid) if st is not None else {}
-            sensitivity_data = st.get_sensitivity_review(self._pid) if st is not None else None
+            sensitivity_data = self._sensitivity_export_data(dispositions)
             try:
                 response_text = self._response_edit.toPlainText()
             except Exception:

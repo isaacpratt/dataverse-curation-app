@@ -40,7 +40,6 @@ DOCUMENTED_LABELS: dict[str, str] = {
     "File checks": "detail.sections.file_manifest",
     "Response": "detail.header.response_tab",
     "Export record": "detail.header.export_record",
-    "Sensitivity & ethics review": "detail.sensitivity.title",
     "The Dataverse URL or collection looks wrong (404). "
     "Check the Base URL and collection alias in Settings (Ctrl+,).": "dialogs.network.not_found",
 }

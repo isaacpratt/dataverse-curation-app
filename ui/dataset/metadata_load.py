@@ -113,7 +113,6 @@ class MetadataLoadSection(DetailState):
         self._refresh_header_actions()
         self._populate_version_diff()
         self._refresh_decision_options()
-        self._refresh_sensitivity_card()
         self._raw_view.setPlainText(_format_metadata(metadata))
         self._populate_completeness(metadata)
         self._note_follow_up_update()

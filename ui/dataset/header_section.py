@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from curation.storage import finding_key
+from engine.checks.sensitivity_check import result_message
 from ui.check_titles import (
     check_summary,
     check_title,
@@ -35,6 +36,9 @@ from ui.theme import (
 )
 from ui.widgets import (
     make_action_button,
+    make_badge,
+    make_disposition_combo,
+    make_icon_button,
     make_small_body_label,
     set_badge_label,
     set_sheet,
@@ -352,6 +356,7 @@ class HeaderSection(DetailState):
                     except Exception:
                         pass
                     self._auto_body.addWidget(row)
+                self._add_sensitivity_rows()
                 self._finding_keys = finding_keys
                 self._refresh_finding_summary()
                 if not self._report.dataset_checks:
@@ -431,6 +436,122 @@ class HeaderSection(DetailState):
             selectable_labels(self._auto_card)
         except Exception:
             pass
+
+    def _sensitivity_rows(self) -> list[Any]:
+        """Return the sensitivity results in the current report, in question order."""
+        if self._report is None:
+            return []
+        order = [
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+            "sensitivity.consent-reb",
+            "sensitivity.identifier-risk",
+        ]
+        by_id = {c.check_id: c for c in self._report.dataset_checks}
+        return [by_id[cid] for cid in order if cid in by_id]
+
+    def _add_sensitivity_rows(self) -> None:
+        """Append the five sensitivity assessment rows to the Auto-Checks card.
+
+        Each row is a normal ``QFrame#AutoCheckRow`` with a combined score
+        chip, a kit icon-button expander, and an inline disposition combo.
+        Hidden follow-ups (band is None) are not displayed (dv-6z9t.7).
+        """
+        for c in self._sensitivity_rows():
+            if getattr(c, "band", None) is None:
+                continue  # not raised: hidden, never shown
+            self._auto_body.addWidget(self._sensitivity_row(c))
+
+    def _sensitivity_row(self, result: Any) -> QFrame:
+        """Build one sensitivity assessment row (kit row + chip + expander)."""
+        from engine.status import classify
+
+        band = str(getattr(result, "band", "") or "")
+        score = getattr(result, "score", None)
+        basis = getattr(result, "basis", None)
+        band_label = {
+            "likely-no": t("detail.sensitivity.band_likely_no"),
+            "maybe": t("detail.sensitivity.band_maybe"),
+            "likely-yes": t("detail.sensitivity.band_likely_yes"),
+            "not-scanned": t("detail.sensitivity.band_not_scanned"),
+        }.get(band, band)
+        chip = (
+            t("detail.sensitivity.chip", score=score, band=band_label)
+            if score is not None
+            else band_label
+        )
+
+        # Reuse the standard row, then add the chip + expander + disposition.
+        row = self._auto_row(
+            check_title(result.check_id),
+            check_summary(result),
+            result.passed,
+            result.level,
+            detail_lines=self._sensitivity_detail_lines(result),
+        )
+        row.setProperty("auto_class", classify(result))
+        lay = row.layout()
+        assert lay is not None  # _auto_row always sets a QHBoxLayout
+        # Append the chip, expander and disposition combo after the text.
+        basis_label = t("detail.sensitivity.basis", basis=basis) if basis is not None else ""
+        chip_lbl = make_badge(
+            chip,
+            chip=False,
+            background=None,
+            foreground=None,
+            border=BORDER_SUBTLE,
+        )
+        chip_lbl.setFixedHeight(20)
+        chip_lbl.setToolTip(basis_label)
+        lay.addWidget(chip_lbl)
+
+        toggle = make_icon_button(
+            "chevron-down",
+            tip=t("detail.sensitivity.evidence_toggle"),
+            accessible_name=t("detail.sensitivity.evidence_toggle"),
+            kind="ghost",
+            size="sm",
+        )
+        toggle.setCheckable(True)
+        toggle.setObjectName("SensitivityEvidenceToggle")
+        lay.addWidget(toggle)
+
+        key = finding_key(result.check_id, "", result_message(result))
+
+        def _on_combo(tok: Any, k: str = key) -> None:
+            self._on_disposition_changed(k, tok)
+
+        combo = make_disposition_combo(
+            self._dispositions_map().get(key, {}).get("disposition", ""),
+            on_change=_on_combo,
+        )
+        combo.setToolTip(t("detail.sensitivity.disposition_tip"))
+        lay.addWidget(combo)
+
+        def _on_toggle(on: bool, r: Any = result, c: Any = chip_lbl, b: str = basis_label) -> None:
+            c.setToolTip((r.rationale + (" · " + b if b else "")) if on else b)
+
+        toggle.toggled.connect(_on_toggle)
+        return row
+
+    @staticmethod
+    def _sensitivity_detail_lines(result: Any) -> list[tuple[str, bool]]:
+        """Evidence lines for the row: one per indicator (found=True)."""
+        evidence = (getattr(result, "details", None) or {}).get("evidence")
+        if not isinstance(evidence, list):
+            return []
+        lines: list[tuple[str, bool]] = []
+        for e in evidence:
+            if not isinstance(e, dict):
+                continue
+            lines.append(
+                (
+                    f"{e.get('indicator', '')} · {e.get('source', '')} · {e.get('weight', '')}",
+                    True,
+                )
+            )
+        return lines
 
     def _set_status(self, msg: str, tone: str = "info") -> None:
         """Route status messages to the compact StatusWidget (dv-3d0.4).
@@ -576,6 +697,7 @@ class HeaderSection(DetailState):
                 self._report,
                 self._completeness_full,
                 self._dispositions_map(),
+                self._sensitivity_verdict_state(),
             )
             faces = {
                 "ready": (SURFACE_TINT, STATE_SUCCESS_GRAPHIC, TEXT_SUCCESS, "check"),

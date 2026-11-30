@@ -3014,7 +3014,16 @@ def make_value_list(
 # duplicated (not imported) so the kit stays free of the storage layer,
 # and a test asserts the two stay identical.
 
-DISPOSITION_TOKENS = ("", "acknowledged", "fix-requested", "wontfix", "blocked")
+DISPOSITION_TOKENS = (
+    "",
+    "acknowledged",
+    "fix-requested",
+    "wontfix",
+    "blocked",
+    "checked-no",
+    "checked-yes",
+    "information-requested",
+)
 
 _DISPOSITION_LABEL_KEYS = {
     "": "detail.disposition.unset",
@@ -3022,6 +3031,9 @@ _DISPOSITION_LABEL_KEYS = {
     "fix-requested": "detail.disposition.fix_requested",
     "wontfix": "detail.disposition.wontfix",
     "blocked": "detail.disposition.blocked",
+    "checked-no": "detail.disposition.checked_no",
+    "checked-yes": "detail.disposition.checked_yes",
+    "information-requested": "detail.disposition.information_requested",
 }
 
 

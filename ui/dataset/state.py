@@ -253,10 +253,6 @@ class DetailState(QWidget):
     _follow_up_label: QLabel
     _follow_up_checks_btn: AppButton
     _follow_up_changes_btn: AppButton
-    #: The sensitivity (ethics) review card and its parts.
-    _sensitivity_card: QFrame
-    _sensitivity_status: QLabel
-    _sensitivity_combos: dict[str, QComboBox]
 
     # ------------------------------------------------------------------
     # The cross-section API: each method is implemented by the section
@@ -397,16 +393,16 @@ class DetailState(QWidget):
         """Persist the observed draft lastUpdateTime for an open follow-up."""
         raise NotImplementedError
 
-    def _refresh_sensitivity_card(self) -> None:
-        """Repaint the sensitivity (ethics) review card."""
-        raise NotImplementedError
-
-    def _build_sensitivity_card(self) -> QFrame:
-        """Build the sensitivity (ethics) review card."""
-        raise NotImplementedError
-
     def _dispositions_map(self) -> dict[str, Any]:
         """Return the finding dispositions already recorded for the pid."""
+        raise NotImplementedError
+
+    def _sensitivity_verdict_state(self) -> dict[str, Any] | None:
+        """Return the verdict's sensitivity input.
+
+        Complete only when every shown question has a human disposition.
+        Implemented by ActionsSection.
+        """
         raise NotImplementedError
 
     def _set_auto_summary(self, text: str) -> None:

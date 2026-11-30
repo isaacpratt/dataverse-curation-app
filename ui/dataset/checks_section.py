@@ -457,8 +457,6 @@ class ChecksSection(DetailState):
         # Update dataset-checks card + manifest tree
         self._refresh_curation_preview()
         self._apply_file_filter_internal()
-        # Sensitivity suggestions can now use real PII/access findings.
-        self._refresh_sensitivity_card()
         all_results = list(report.dataset_checks) + [c for f in report.files for c in f.checks]
         summary = summarize(all_results)
         findings = summary["failed"]

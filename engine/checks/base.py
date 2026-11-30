@@ -23,6 +23,12 @@ class CheckResult:
     # in engine.checks.guidance supplies it at render time.
     rationale: str = ""
     remediation: str = ""
+    # Assessment fields (dv-6z9t.6): optional, omitted from JSON when None so
+    # old reports keep parsing. ``score``/``basis`` are 0-100 integers;
+    # ``band`` is one of likely-no | maybe | likely-yes | not-scanned.
+    score: int | None = None
+    band: str | None = None
+    basis: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -36,6 +42,12 @@ class CheckResult:
             out["rationale"] = self.rationale
         if self.remediation:
             out["remediation"] = self.remediation
+        if self.score is not None:
+            out["score"] = self.score
+        if self.band is not None:
+            out["band"] = self.band
+        if self.basis is not None:
+            out["basis"] = self.basis
         return out
 
     @classmethod
@@ -53,6 +65,9 @@ class CheckResult:
         details = data.get("details", {})
         if not isinstance(details, dict):
             raise ValueError("CheckResult.details must be an object")
+        score = data.get("score")
+        basis = data.get("basis")
+        band = data.get("band")
         return cls(
             check_id=check_id,
             level=level,
@@ -61,6 +76,9 @@ class CheckResult:
             details=details,
             rationale=str(data.get("rationale", "") or ""),
             remediation=str(data.get("remediation", "") or ""),
+            score=int(score) if score is not None else None,
+            band=str(band) if band is not None else None,
+            basis=int(basis) if basis is not None else None,
         )
 
 

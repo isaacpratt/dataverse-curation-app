@@ -61,6 +61,42 @@ def _log_markdown(actions: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _human_sensitivity_block(
+    report: Any, dispositions: dict[str, Any], sens: dict[str, Any]
+) -> dict[str, Any]:
+    """Human sign-off from dispositions, falling back to the stored review.
+
+    The disposition key is ``finding_key(check_id, "", result_message)``; the
+    message is the result's own message (dv-lrus).
+    """
+    from curation.storage import finding_key
+    from engine.checks.sensitivity_check import result_message
+
+    answers: dict[str, str] = {}
+    for c in getattr(report, "dataset_checks", None) or []:
+        qid = str(getattr(c, "check_id", "") or "")
+        if not qid.startswith("sensitivity."):
+            continue
+        key = finding_key(qid, "", result_message(c))
+        token = str((dispositions.get(key) or {}).get("disposition") or "")
+        if token:
+            answers[qid] = token
+    if (
+        not answers
+        and isinstance(sens.get("answers"), dict)
+        and not any(
+            str(getattr(c, "check_id", "") or "").startswith("sensitivity.")
+            for c in (getattr(report, "dataset_checks", None) or [])
+        )
+    ):
+        answers = dict(sens["answers"])
+    return {
+        "answers": answers,
+        "note": str(sens.get("note", "") or ""),
+        "updated_at": str(sens.get("updated_at", "") or ""),
+    }
+
+
 def export_record(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
     dataset_dir: Path,
     report: Any = None,
@@ -122,12 +158,29 @@ def export_record(  # noqa: C901 - grandfathered; complexity burns down as dv-hc
     index["disposition_count"] = len(disp)
 
     sens = dict(sensitivity or {})
-    _write_text(record_dir / "sensitivity.json", json.dumps(sens, indent=2, ensure_ascii=False))
+    # Split machine assessment from human sign-off (dv-6z9t.3, dv-lrus): the
+    # automated block is the scored report rows; the human block is the
+    # recorded dispositions for the shown sensitivity questions.
+    automated = [
+        {
+            "check_id": str(getattr(c, "check_id", "") or ""),
+            "score": getattr(c, "score", None),
+            "band": getattr(c, "band", None),
+            "basis": getattr(c, "basis", None),
+            "rationale": str(getattr(c, "rationale", "") or ""),
+        }
+        for c in (getattr(report, "dataset_checks", None) or [])
+        if str(getattr(c, "check_id", "") or "").startswith("sensitivity.")
+    ]
+    human = _human_sensitivity_block(report, disp, sens)
+    sens_out = {"automated": automated, "human": human}
+    _write_text(record_dir / "sensitivity.json", json.dumps(sens_out, indent=2, ensure_ascii=False))
     index["artifacts"]["sensitivity.json"] = True
-    if isinstance(sens.get("answers"), dict):
+    if isinstance(human["answers"], dict):
         index["sensitivity_answered"] = sum(
-            1 for v in sens["answers"].values() if str(v or "") in ("yes", "no")
+            1 for v in human["answers"].values() if str(v or "") in ("yes", "no")
         )
+    index["sensitivity_scored"] = len(automated)
 
     if decision or curation_label:
         _write_text(
