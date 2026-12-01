@@ -464,11 +464,9 @@ class DatasetDetailView(
         self._load_meta_btn.setToolTip(t("detail.header.load_metadata_tip"))
         self._load_meta_btn.clicked.connect(self._on_load_metadata)
         self._meta_card = self._build_metadata_card()
-        _meta_tools = getattr(self, "_meta_tools", None)
-        if _meta_tools is not None:
-            # The tools wrap onto a second line at a narrow column, so the
-            # card header never forces the page sideways (dv-6itf).
-            _meta_tools.add(self._load_meta_btn)
+        # The tools wrap onto a second line at a narrow column, so the card
+        # header never forces the page sideways (dv-6itf).
+        self._meta_tools.add(self._load_meta_btn)
         main_wrap.addWidget(self._meta_card)
 
         self._auto_card = self._build_auto_checks_card()

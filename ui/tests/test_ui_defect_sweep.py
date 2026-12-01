@@ -129,6 +129,38 @@ def test_status_widget_stacks_text_bar_then_findings(qapp):
         widget.deleteLater()
 
 
+def test_status_widget_replaces_its_chips_without_ghosts(qapp):
+    """New findings replace the old ones instead of painting over them.
+
+    ``deleteLater`` runs only when the event loop returns, so the previous
+    chips used to hang at the top of their row while the replacements were
+    laid out - two overlapping rows in the check-sections screenshot.
+    """
+    from PySide6.QtWidgets import QPushButton
+
+    from ui.widgets import StatusWidget
+
+    widget = StatusWidget()
+    widget.set_chips([QPushButton("first"), QPushButton("second")])
+    widget.show()
+    try:
+        for _ in range(4):
+            qapp.processEvents()
+        old = widget._chips.items()
+        assert len(old) == 2
+        widget.set_chips([QPushButton("replacement")])
+        for _ in range(4):
+            qapp.processEvents()
+        assert len(widget._chips.items()) == 1
+        assert all(not chip.isVisible() for chip in old)
+        assert widget._chips.findChildren(QPushButton) == widget._chips.items()
+        # The row reserves the chip's real height, not its smaller size
+        # hint: a 29px row clipped the 32px chip's bottom border.
+        assert widget._chips.height() >= widget._chips.items()[0].height()
+    finally:
+        widget.deleteLater()
+
+
 def test_status_widget_owns_a_full_width_row(qapp, tmp_path):
     from PySide6.QtWidgets import QLayout
 
@@ -142,6 +174,52 @@ def test_status_widget_owns_a_full_width_row(qapp, tmp_path):
             if (item := canvas_lay.itemAt(i)) is not None
         ]
         assert view._status_widget in direct, "status must not share the title row"
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_page_header_row_is_laid_out_not_collapsed(qapp, tmp_path):
+    """The wrapping header keeps its height inside the scrolling canvas.
+
+    A QBoxLayout omits height-for-width items from its own size hint, so
+    the canvas sized itself without this row and it collapsed to zero:
+    the DOI chip, the status pill and every header action disappeared.
+    """
+    view = _view(qapp, tmp_path)
+    try:
+        header = view._id_badge.parentWidget().parentWidget()
+        assert header is not None
+        assert header.height() > 0
+        assert header.height() >= view._check_btn.height()
+        assert view._check_btn.isVisible()
+        centre = view._check_btn.mapTo(header, view._check_btn.rect().center())
+        assert header.rect().contains(centre), (header.rect(), centre)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_page_swap_paints_in_one_frame(qapp, tmp_path, monkeypatch):
+    """The stack is suspended while its page changes, so no half-painted frame shows (dv-34xr).
+
+    ``_show_response_page`` and ``_show_review_page`` used to call
+    ``setCurrentIndex`` with updates live, so the new page's first,
+    unpainted layout frame could be on screen for a moment.
+    """
+    view = _view(qapp, tmp_path)
+    try:
+        seen: list[tuple[int, bool]] = []
+        original = view._pages.setCurrentIndex
+
+        def record(index: int) -> None:
+            seen.append((index, view._pages.updatesEnabled()))
+            original(index)
+
+        monkeypatch.setattr(view._pages, "setCurrentIndex", record)
+        view._show_response_page()
+        view._show_review_page()
+        assert seen == [(1, False), (0, False)], seen
     finally:
         view.close()
         view.deleteLater()

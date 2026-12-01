@@ -1163,6 +1163,11 @@ class SettingsPane(QWidget):
         """
         lbl = QLabel(t("settings.user.not_checked"))
         lbl.setWordWrap(True)
+        # Expanding, so the form's field column gives the value its full
+        # width: a Preferred label stayed at the width of "Checking…" and a
+        # long affiliation wrapped inside it and clipped (the one-line row
+        # height does not follow heightForWidth).
+        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lbl.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard

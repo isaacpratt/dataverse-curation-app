@@ -37,10 +37,10 @@ from ui.widgets import (
     make_badge,
     make_caption_label,
     make_disposition_combo,
+    make_drawer_toggle,
     make_elided_label,
     make_field_label,
     make_small_body_label,
-    set_icon,
     set_sheet,
 )
 from ui.workers import CheckWorker
@@ -359,27 +359,7 @@ class ChecksSection(DetailState):
         for line in lines:
             drawer_lay.addWidget(make_caption_label(line))
         drawer.setVisible(False)
-        expander = QToolButton(row)
-        expander.setAutoRaise(True)
-        expander.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        set_icon(expander, "chevron-right", color="TEXT_MUTED", size=14)
-        expander.setFixedSize(28, 28)
-        expander.setCursor(Qt.CursorShape.PointingHandCursor)
-        expander.setToolTip(t("detail.sensitivity.evidence_toggle"))
-
-        def _toggle(
-            _checked: bool = False, _drawer: QFrame = drawer, _btn: QToolButton = expander
-        ) -> None:
-            opening = _drawer.isHidden()
-            _drawer.setVisible(opening)
-            set_icon(
-                _btn,
-                "chevron-down" if opening else "chevron-right",
-                color="TEXT_MUTED",
-                size=14,
-            )
-
-        expander.clicked.connect(_toggle)
+        expander = make_drawer_toggle(row, drawer, tip=t("detail.sensitivity.evidence_toggle"))
         return drawer, expander
 
     def _cached_report_path(self) -> Path:

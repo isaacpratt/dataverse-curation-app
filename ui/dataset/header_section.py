@@ -508,24 +508,6 @@ class HeaderSection(DetailState):
             row.setToolTip(t("detail.sensitivity.basis", basis=basis))
         return row
 
-    @staticmethod
-    def _sensitivity_detail_lines(result: Any) -> list[tuple[str, bool]]:
-        """Evidence lines for the row: one per indicator (found=True)."""
-        evidence = (getattr(result, "details", None) or {}).get("evidence")
-        if not isinstance(evidence, list):
-            return []
-        lines: list[tuple[str, bool]] = []
-        for e in evidence:
-            if not isinstance(e, dict):
-                continue
-            lines.append(
-                (
-                    f"{e.get('indicator', '')} · {e.get('source', '')} · {e.get('weight', '')}",
-                    True,
-                )
-            )
-        return lines
-
     def _set_status(self, msg: str, tone: str = "info") -> None:
         """Route status messages to the compact StatusWidget (dv-3d0.4).
 

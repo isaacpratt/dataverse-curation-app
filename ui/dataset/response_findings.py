@@ -206,6 +206,10 @@ class AutoText(QTextEdit):
         else:
             cursor.insertText(text)
         self.moveCursor(QTextCursor.MoveOperation.Start)
+        # textChanged fires mid-rebuild, when the document is still half
+        # written; refit once the whole paragraph is in place (a reset calls
+        # this directly, with no later resize to correct the height).
+        self._fit_height()
 
     def message(self) -> str:
         """Return the paragraph without the lead line."""
@@ -221,6 +225,12 @@ class AutoText(QTextEdit):
         """Rebuild the inline chip colours for the active theme."""
         if not self._lead_spec:
             return
+        first = self.toPlainText().partition("\n")[0]
+        if first.strip() != self._lead_plain:
+            # The curator edited (or removed) the lead line. Prepending the
+            # chips again would duplicate their words, so leave the document
+            # exactly as they typed it.
+            return
         self.blockSignals(True)
         try:
             self.set_message(self.message())
@@ -231,6 +241,13 @@ class AutoText(QTextEdit):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._fit_height()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # The sheet's font-size arrives with the style polish, after the
+        # first height fit; refit once it lands or the last line clips.
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            QTimer.singleShot(0, self._fit_height)
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)

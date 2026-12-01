@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -380,7 +381,10 @@ def _response_text_qss(font_size: int, mono: bool) -> str:
     theme = _active_theme()
     family = f"font-family: {MONO_FAMILY}; " if mono else ""
     return (
-        "QPlainTextEdit { background: transparent; border: none; padding: 0; "
+        # The letter rows are QTextEdit now (inline chips, dv-u24z), so the
+        # rule must name that class or the global input box paints over the
+        # row's tint.
+        "QTextEdit { background: transparent; border: none; padding: 0; "
         f"{family}font-size: {font_size}px; "
         f"color: {role('TEXT_PRIMARY', theme)}; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
@@ -2550,6 +2554,41 @@ def add_info_tip(
     return btn
 
 
+def make_drawer_toggle(
+    row: QWidget, drawer: QWidget, *, tip: str, track_open: bool = False
+) -> QToolButton:
+    """Build the chevron that opens an Auto-Checks row's inline drawer.
+
+    One control for both row families - a metadata field and a check result
+    use the same size, glyph, tooltip wiring and open/closed icon, so the two
+    cannot drift apart (dv-gckw). ``track_open`` mirrors the state onto
+    ``drawer.property("drawer_open")``: the metadata card's collapse/expand
+    restores each drawer's own state instead of forcing it open.
+    """
+    btn = QToolButton(row)
+    btn.setAutoRaise(True)
+    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    set_icon(btn, "chevron-right", color="TEXT_MUTED", size=14)
+    btn.setFixedSize(28, 28)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setToolTip(tip)
+
+    def _toggle(_checked: bool = False) -> None:
+        opening = drawer.isHidden()
+        drawer.setVisible(opening)
+        if track_open:
+            drawer.setProperty("drawer_open", opening)
+        set_icon(
+            btn,
+            "chevron-down" if opening else "chevron-right",
+            color="TEXT_MUTED",
+            size=14,
+        )
+
+    btn.clicked.connect(_toggle)
+    return btn
+
+
 def make_search_field(
     placeholder: str, parent: QWidget | None = None, *, height: int = 36, min_width: int = 220
 ) -> QLineEdit:
@@ -2899,9 +2938,14 @@ class WrapRow(QWidget):
         self._items: list[QWidget] = []
         self._spacing = spacing
         self._signature: tuple[int, ...] | None = None
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(0, 0, 0, 0)
-        self._lay.setSpacing(spacing)
+        # A grid, not a stack of one-line layouts: replacing a nested
+        # QLayout by ``takeAt`` leaves it owned by the host widget, so old
+        # empty lines kept reserving height and pushed later rows down. Grid
+        # items are plain widget items, and re-adding a widget moves it.
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(spacing)
+        self._grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
 
     def add(self, widget: QWidget) -> None:
@@ -2918,28 +2962,53 @@ class WrapRow(QWidget):
         """Drop one control (and its layout slot)."""
         if widget in self._items:
             self._items.remove(widget)
+        # Hide and unparent now: ``deleteLater`` only runs when the event
+        # loop returns, so a chip replaced inside one handler would keep
+        # painting over its replacement for a frame (the status line swaps
+        # its findings chips in place).
+        widget.hide()
+        widget.setParent(None)
         widget.deleteLater()
         self._signature = None
         self._reflow(self.width())
-
-    def hasHeightForWidth(self) -> bool:
-        return True
 
     def heightForWidth(self, width: int) -> int:
         rows = self._group(width)
         if not rows:
             return 0
-        height = sum(max(w.sizeHint().height() for w in row) for row in rows)
+        # A stylesheet can raise a control's real floor above its size hint
+        # (the status chips are 32px tall but hint 29), so reserve the largest
+        # of the three or the bottom border is clipped.
+        height = sum(
+            max(
+                max(
+                    w.sizeHint().height(),
+                    w.minimumSizeHint().height(),
+                    w.minimumSize().height(),
+                )
+                for w in row
+            )
+            for row in rows
+        )
         return height + self._spacing * (len(rows) - 1)
 
     def sizeHint(self) -> QSize:
-        widest = max((w.sizeHint().width() for w in self._items), default=0)
-        return QSize(widest, self.heightForWidth(max(widest, self.width())))
+        # The natural width is the one-line width: a layout that has room
+        # gives the row that much and the controls stay on one line. The
+        # height is measured at the width the row actually has, so a row
+        # that already wrapped reports both lines (a plain QBoxLayout drops
+        # height-for-width items from its own size hint, which collapsed the
+        # page header to zero height).
+        natural = sum(w.sizeHint().width() for w in self._items) + self._spacing * max(
+            0, len(self._items) - 1
+        )
+        width = self.width() if self.width() > 0 else natural
+        return QSize(natural, self.heightForWidth(width))
 
     def minimumSizeHint(self) -> QSize:
         widest = max((w.minimumSizeHint().width() for w in self._items), default=0)
-        tallest = max((w.sizeHint().height() for w in self._items), default=0)
-        return QSize(widest, tallest)
+        width = max(widest, self.width())
+        return QSize(widest, self.heightForWidth(width))
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -2971,16 +3040,23 @@ class WrapRow(QWidget):
         if signature == self._signature:
             return
         self._signature = signature
-        while self._lay.count():
-            self._lay.takeAt(0)
-        for row in rows:
-            line = QHBoxLayout()
-            line.setContentsMargins(0, 0, 0, 0)
-            line.setSpacing(self._spacing)
-            for widget in row:
-                line.addWidget(widget)
-            line.addStretch(1)
-            self._lay.addLayout(line)
+        while self._grid.count():
+            self._grid.takeAt(0)
+        for row_index, row in enumerate(rows):
+            for column_index, widget in enumerate(row):
+                # A control that does not ask to expand keeps its natural
+                # width even when it lands in a column another line made
+                # wider (a wrapped button used to stretch to its column).
+                expanding = widget.sizePolicy().horizontalPolicy() in (
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.MinimumExpanding,
+                )
+                if expanding:
+                    self._grid.addWidget(widget, row_index, column_index)
+                else:
+                    self._grid.addWidget(
+                        widget, row_index, column_index, Qt.AlignmentFlag.AlignLeft
+                    )
         self.updateGeometry()
 
 
@@ -3645,12 +3721,16 @@ class StatusWidget(QFrame):
         self.clear_chips()
         for chip in chips:
             self._chips.add(chip)
+        # An empty row would still cost the stack's spacing; only the row
+        # that carries chips is visible.
+        self._chips.setVisible(bool(chips))
         self.show()
 
     def clear_chips(self) -> None:
         """Drop the action chips from the status line."""
         for chip in self._chips.items():
             self._chips.remove(chip)
+        self._chips.setVisible(False)
 
     def text(self) -> str:
         """Return the current status title text (for tests)."""

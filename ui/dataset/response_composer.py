@@ -324,7 +324,6 @@ class ResponseComposer(QWidget):
             tip=t("detail.response.filter_tip"),
             accessible_name=t("detail.response.filter_label"),
         )
-        self._filter_combo.setToolTip(t("detail.response.filter_tip"))
         self._filter_combo.currentIndexChanged.connect(self._on_filter_changed)
         filter_row = QHBoxLayout()
         filter_row.setSpacing(6)

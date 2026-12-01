@@ -4,10 +4,14 @@ Offscreen: the five rows render, the expander is a kit icon button, hidden
 follow-ups produce no row, and a generic Approve is gated on dispositions.
 """
 
+from typing import Any
+
 import pytest
 
 from engine.checks.base import CheckResult
 from engine.report import DatasetReport
+
+PID = "doi:10.5072/FK2/ROWS"
 
 
 def _report(rows: list[CheckResult]) -> DatasetReport:
@@ -112,3 +116,104 @@ def test_gate_not_applied_without_ruleset_flag(view):
     )
     blocked, _msg = view._sensitivity_blocks()
     assert blocked is False
+
+
+def _build_page(qapp: Any, tmp_path: Any) -> Any:
+    from curation.config import Config
+    from ui.dataset import DatasetDetailView
+
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    page = DatasetDetailView(
+        cfg, PID, "Sensitivity rows", cached_metadata={"id": 1}, cached_inventory=[]
+    )
+    page.resize(1200, 800)
+    page.show()
+    for _ in range(8):
+        qapp.processEvents()
+    return page
+
+
+def _row_title(row: Any) -> str:
+    from PySide6.QtWidgets import QLabel
+
+    for label in row.findChildren(QLabel):
+        if label.objectName() == "LabelStrongSM":
+            return str(label.text())
+    return ""
+
+
+def test_sensitivity_questions_appear_once_with_human_titles(qapp, tmp_path):
+    """No generic duplicate row and no raw check id in the Auto-Checks card.
+
+    The card used to render ``Unrecognised check`` twice per question: once
+    from the generic ``dataset_checks`` loop and once from the sensitivity
+    block (dv-gckw). The question now has one row, named from the engine's
+    title map.
+    """
+    page = _build_page(qapp, tmp_path)
+    try:
+        files = page._dl_mgr.files_dir(PID)
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "data.csv").write_text("a,b\n1,2\n")
+        page._report = _report(
+            [
+                CheckResult(
+                    check_id="inventory.zero_byte",
+                    level="info",
+                    passed=True,
+                    message="no zero-byte files",
+                    details={},
+                ),
+                _row("sensitivity.human-participants", "likely-yes", 82, False, "warning"),
+                # A duplicate of the same question must not add a second row.
+                _row("sensitivity.human-participants", "likely-yes", 82, False, "warning"),
+                _row("sensitivity.identifier-risk", "maybe", 45, False, "warning"),
+            ]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        titles = [_row_title(row) for row in page._auto_rows()]
+        assert titles.count("Human Participants") == 1, titles
+        assert titles.count("Identifier Risk") == 1, titles
+        assert "Unrecognised check" not in " ".join(titles), titles
+    finally:
+        page.close()
+        page.deleteLater()
+
+
+def _sensitivity_row_at(page: Any, title: str) -> Any:
+    for row in page._auto_rows():
+        if _row_title(row) == title:
+            return row
+    raise AssertionError(f"no {title!r} row")
+
+
+def test_sensitivity_row_puts_disposition_before_the_verdict(qapp, tmp_path):
+    """The question row follows the metadata row order (dv-gckw)."""
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QToolButton
+
+    page = _build_page(qapp, tmp_path)
+    try:
+        files = page._dl_mgr.files_dir(PID)
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "data.csv").write_text("a,b\n1,2\n")
+        page._report = _report(
+            [_row("sensitivity.human-participants", "likely-yes", 82, False, "warning")]
+        )
+        page._refresh_curation_preview()
+        row = _sensitivity_row_at(page, "Human Participants")
+        line = row.layout().itemAt(0).layout()
+        assert line is not None
+        combo = row.findChild(QComboBox)
+        note = next(b for b in row.findChildren(QAbstractButton) if b.text() == "Note")
+        badge = next(label for label in row.findChildren(QLabel) if "82" in label.text())
+        expander = next(iter(row.findChildren(QToolButton)))
+        assert combo is not None
+        assert badge is not None
+        assert line.indexOf(combo) < line.indexOf(note) < line.indexOf(expander)
+        assert line.indexOf(expander) < line.indexOf(badge)
+    finally:
+        page.close()
+        page.deleteLater()

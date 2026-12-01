@@ -219,6 +219,10 @@ def main() -> int:
             "reset restores the template paragraph",
             str(target.get("message"))[:40],
         )
+        # The reset refits the row; let the layout settle before the
+        # screenshot, so the artifact shows the state a curator sees.
+        for _ in range(3):
+            app.processEvents()
 
     path = _common.save_artifact(view, "response_composer.png")
     print(f"  artifact: {path}")
