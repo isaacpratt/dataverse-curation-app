@@ -3,7 +3,7 @@
 from typing import Any
 
 import curation.review_rules as rr
-from curation.response_draft import build_response, render_response
+from curation.response_draft import build_response, order_sections, render_response
 from engine.checks.base import CheckResult
 from engine.report import DatasetReport, FileEntry
 
@@ -252,3 +252,36 @@ def test_filecheck_level_flows_to_section() -> None:
     (section,) = sections
     assert section["kind"] == "filecheck"
     assert section["level"] == "error"
+    assert section["field"] == "a.pdf"
+
+
+def test_sections_carry_field_names() -> None:
+    """Metadata sections expose a human field name for the composer."""
+    completeness = [
+        {
+            "rule_id": "field:citation.title",
+            "kind": "field",
+            "field": "Title",
+            "requirement": "R",
+            "value": "?",
+            "status": "incomplete",
+            "level": "required",
+            "pending": False,
+            "response_template": "Missing {field}.",
+        },
+    ]
+    _md, sections = build_response(_ruleset(), completeness, None, "T", "doi:1")
+    assert sections[0]["field"] == "Title"
+
+
+def test_order_sections_reorders_and_keeps_unknown_ids() -> None:
+    """The composer's persisted order reorders sections; gaps keep source order."""
+    sections: list[dict[str, Any]] = [
+        {"id": "a", "field": "A"},
+        {"id": "b", "field": "B"},
+        {"id": "c", "field": "C"},
+    ]
+    assert order_sections(sections, []) == sections
+    assert [s["id"] for s in order_sections(sections, ["c", "a", "b"])] == ["c", "a", "b"]
+    # An id that no longer exists is ignored; the rest keep their source order.
+    assert [s["id"] for s in order_sections(sections, ["b", "missing"])] == ["b", "a", "c"]

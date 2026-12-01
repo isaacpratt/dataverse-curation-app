@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QShortcut
 
     from engine.report import DatasetReport
+    from ui.dataset.response_composer import ResponseComposer
     from ui.preview import PreviewCard
 
 
@@ -119,13 +120,10 @@ class DetailState(QWidget):
     _response_sections: list[dict[str, Any]]
     _response_dirty: bool
     _response_loading: bool
+    _response_pending: bool
     _response_save_timer: QTimer | None
     _response_page: QWidget
-    _response_list: QListWidget
-    _response_edit: QTextEdit | QPlainTextEdit
-    _response_hint: QLabel
-    _response_summary: QLabel
-    _response_dirty_lbl: QLabel
+    _response_composer: ResponseComposer
     _assessment_card: QFrame
     _notes_edit: QTextEdit | QPlainTextEdit
 

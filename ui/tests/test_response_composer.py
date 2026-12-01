@@ -1,0 +1,282 @@
+"""The Response composer: cards, filters, switches, order, reset, arrows.
+
+The composer is the Response page's working area — a letter on the left and
+the findings sidebar on the right. These tests drive it directly, without a
+dataset, a worker or a server: the sections are plain dicts in the shape
+``curation.response_draft`` builds.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+
+def _section(
+    sid: str,
+    *,
+    level: str = "required",
+    kind: str = "metadata",
+    field: str = "Title",
+    message: str = "Please address the title.",
+    included: bool = True,
+) -> dict[str, Any]:
+    return {
+        "id": sid,
+        "kind": kind,
+        "label": field,
+        "field": field,
+        "level": level,
+        "requirement": f"{field} is {level}",
+        "message": message,
+        "template": message,
+        "default_message": message,
+        "finding_key": sid,
+        "disposition": "",
+        "included": included,
+    }
+
+
+@pytest.fixture
+def composer(qapp: Any) -> Any:
+    from ui.dataset.response_composer import ResponseComposer
+
+    widget = ResponseComposer()
+    widget.set_data(
+        [
+            _section("title", level="required", message="A title is required."),
+            _section(
+                "description",
+                level="recommended",
+                field="Description",
+                message="A description is recommended.",
+            ),
+            _section(
+                "format",
+                level="error",
+                kind="filecheck",
+                field="a.csv",
+                message="a.csv is not a CSV table.",
+            ),
+            _section(
+                "naming",
+                level="warning",
+                kind="filecheck",
+                field="b.csv",
+                message="b.csv has no README entry.",
+            ),
+        ],
+        ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+        title="A dataset",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    widget.resize(1100, 700)
+    widget.show()
+    for _ in range(3):
+        qapp.processEvents()
+    yield widget
+    widget.close()
+    widget.deleteLater()
+    qapp.processEvents()
+
+
+def test_one_card_and_one_row_per_section(composer: Any) -> None:
+    sections = composer.sections()
+    assert len(composer._cards) == len(sections) == 4
+    assert len(composer._rows) == len(sections)
+    assert all(card is not None for card in composer._cards.values())
+
+
+def test_count_badge_reads_the_included_total(composer: Any) -> None:
+    assert composer._count_badge.text() == "4 / 4 active"
+    composer._on_card_toggled("title", False)
+    assert composer._count_badge.text() == "3 / 4 active"
+
+
+def test_card_carries_both_pills_and_the_field(composer: Any) -> None:
+    card = composer._cards["format"]
+    texts = [label.text() for label in card.findChildren(type(composer._count_badge))]
+    assert "Error" in texts, texts
+    assert "file check" in texts, texts
+
+
+def test_switch_off_drops_the_paragraph_from_the_letter(composer: Any) -> None:
+    composer._on_card_toggled("title", False)
+    assert composer.sections()[0]["included"] is False
+    assert not composer._rows["title"].isVisible()
+    assert "A title is required." not in composer.text()
+    composer._on_card_toggled("title", True)
+    assert "A title is required." in composer.text()
+
+
+def test_filters_hide_the_other_severities(composer: Any) -> None:
+    composer.set_filter("error")
+    visible = [sid for sid, card in composer._cards.items() if card.isVisible()]
+    assert visible == ["format"]
+    composer.set_filter("recommended")
+    assert [sid for sid, card in composer._cards.items() if card.isVisible()] == ["description"]
+    composer.set_filter("all")
+    assert all(card.isVisible() for card in composer._cards.values())
+
+
+def test_up_and_down_move_a_section(composer: Any) -> None:
+    order = composer.section_order()
+    composer.move_section(order[0], 1)
+    assert composer.section_order()[:2] == [order[1], order[0]]
+    # The first card can no longer go up, the last one can no longer go down.
+    first = composer._cards[composer.section_order()[0]]
+    up = next(
+        button
+        for button in first.findChildren(type(first._reset))
+        if button.accessibleName() == "Move up"
+    )
+    assert not up.isEnabled()
+
+
+def test_reset_restores_one_paragraph_and_reports_edits(composer: Any) -> None:
+    row = composer._rows["description"]
+    row.editor.setPlainText("A paragraph the curator rewrote.")
+    assert composer.sections()[1]["message"].startswith("A paragraph")
+    assert composer._cards["description"]._reset.isVisible()
+    composer.reset_section("description")
+    assert composer.sections()[1]["message"] == composer.sections()[1]["default_message"]
+    assert not composer._cards["description"]._reset.isVisible()
+
+
+def test_reset_templates_restores_every_paragraph(composer: Any) -> None:
+    for section in composer.sections():
+        section["message"] = "Rewritten."
+    composer.reset_templates()
+    assert all(s["message"] == s["default_message"] for s in composer.sections())
+
+
+def test_letter_is_header_paragraphs_footer(composer: Any) -> None:
+    text = composer.text()
+    assert text.startswith("Hello,")
+    assert text.rstrip().endswith("Thank you.")
+
+
+def test_saved_state_round_trips_through_a_rebuild(composer: Any) -> None:
+    composer._on_card_toggled("naming", False)
+    composer._rows["title"].editor.setPlainText("An edited opening paragraph.")
+    state = composer.saved_state()
+    assert state["sections"]["title"]["message"] == "An edited opening paragraph."
+    assert state["sections"]["naming"]["included"] is False
+
+    composer.set_data(
+        [_section("title"), _section("naming", level="warning", kind="filecheck")],
+        ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+        title="A dataset",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    assert composer.apply_saved_state(state) is True
+    assert composer.sections()[0]["message"] == "An edited opening paragraph."
+    assert composer.sections()[1]["included"] is False
+
+
+def test_apply_saved_state_ignores_junk(composer: Any) -> None:
+    assert composer.apply_saved_state("not a dict") is False
+    assert composer.apply_saved_state({"sections": "nope"}) is False
+
+
+def test_one_connector_per_included_finding(composer: Any) -> None:
+    assert len(composer._arrows._links) == 4
+    composer._on_card_toggled("title", False)
+    composer._update_arrow_links()
+    assert len(composer._arrows._links) == 3
+
+
+def test_connector_overlay_never_takes_the_mouse(composer: Any) -> None:
+    from PySide6.QtCore import Qt
+
+    assert composer._arrows.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def test_collapse_hides_the_sidebar_and_offers_the_way_back(composer: Any, qapp: Any) -> None:
+    composer.set_collapsed(True)
+    for _ in range(2):
+        qapp.processEvents()
+    assert not composer._sidebar_card.isVisible()
+    assert composer._collapse_show.isVisible()
+    assert composer._arrows._links == []
+    composer.set_collapsed(False)
+    for _ in range(2):
+        qapp.processEvents()
+    assert composer._sidebar_card.isVisible()
+    assert len(composer._arrows._links) == 4
+
+
+def test_link_highlights_switches_the_arrows_off(composer: Any, qapp: Any) -> None:
+    composer.set_highlights(False)
+    for _ in range(2):
+        qapp.processEvents()
+    assert not composer._arrows.isVisible(), "the connectors hide with the toggle"
+    composer.set_highlights(True)
+    for _ in range(2):
+        qapp.processEvents()
+    assert composer._arrows.isVisibleTo(composer)
+    assert len(composer._arrows._links) == 4
+
+
+def test_activating_a_card_links_card_and_row(composer: Any) -> None:
+    composer._on_card_activated("title")
+    assert composer._cards["title"]._linked is True
+    assert composer._rows["title"]._linked is True
+    assert composer._arrows._active == "title"
+    composer._on_row_focused("description")
+    assert composer._cards["description"]._linked is True
+    assert composer._cards["title"]._linked is False
+
+
+def test_empty_letter_explains_itself(qapp: Any) -> None:
+    """Three empty letters, three captions - never a blank card."""
+    from ui.dataset.response_composer import ResponseComposer
+
+    widget = ResponseComposer()
+    widget.set_waiting(True)
+    assert widget._empty.isVisibleTo(widget)
+    assert "metadata" in widget._empty.text()
+
+    widget.set_data([], ruleset={})
+    assert widget._empty.isVisibleTo(widget)
+    assert "nothing to ask" in widget._empty.text()
+
+    widget.set_data([_section("title")], ruleset={})
+    assert not widget._empty.isVisibleTo(widget)
+
+    widget._on_card_toggled("title", False)
+    assert widget._empty.isVisibleTo(widget)
+    assert "Switch one on" in widget._empty.text()
+    widget.deleteLater()
+    qapp.processEvents()
+
+
+def test_dirty_marker_follows_the_page(composer: Any) -> None:
+    composer.set_dirty(True)
+    assert composer._dirty_lbl.text() == "Edited"
+    composer.set_dirty(False)
+    assert composer._dirty_lbl.text() == ""
+
+
+def test_auto_text_grows_with_its_paragraph(qapp: Any) -> None:
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from ui.dataset.response_findings import AutoText
+
+    host = QWidget()
+    host.resize(400, 200)
+    lay = QVBoxLayout(host)
+    field = AutoText("One short line.")
+    lay.addWidget(field)
+    host.show()
+    for _ in range(3):
+        qapp.processEvents()
+    short = field.height()
+    field.setPlainText("A much longer paragraph, wrapped over several lines. " * 6)
+    for _ in range(3):
+        qapp.processEvents()
+    assert field.height() > short, "the editor must fit its wrapped text"
+    host.close()
+    host.deleteLater()
+    qapp.processEvents()

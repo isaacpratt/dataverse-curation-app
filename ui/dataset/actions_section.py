@@ -761,7 +761,7 @@ class ActionsSection(DetailState):
             dispositions = st.list_finding_dispositions(self._pid) if st is not None else {}
             sensitivity_data = self._sensitivity_export_data(dispositions)
             try:
-                response_text = self._response_edit.toPlainText()
+                response_text = self._response_composer.text()
             except Exception:
                 response_text = ""
             try:
