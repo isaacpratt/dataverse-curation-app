@@ -28,6 +28,38 @@ def test_initial_rows_are_named(win):
     assert all(t and t != DASH for t in rows), rows
 
 
+def test_identity_value_takes_the_form_field_width(qapp, tmp_path, monkeypatch):
+    """A long affiliation must not wrap inside the "Checking…" width.
+
+    Identity values are Preferred labels in a QFormLayout whose
+    ExpandingFieldsGrow policy leaves non-expanding fields at their size
+    hint: once the user check resolved, "McMaster University" wrapped in a
+    71px column while the row kept its one-line height and clipped the
+    second line. The value now expands to the field column (probe_text_fit).
+    """
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        pane.resize(960, 800)
+        pane.show()
+        for _ in range(6):
+            qapp.processEvents()
+        label = pane._user_affil
+        label.setText("McMaster University")
+        for _ in range(6):
+            qapp.processEvents()
+        assert label.width() >= 200, label.geometry()
+        assert label.height() >= label.heightForWidth(label.width())
+    finally:
+        pane.close()
+        pane.deleteLater()
+
+
 def test_theme_controls_live_on_the_general_tab(win):
     """One light/dark switch on General, no dropdown or auto checkbox."""
     from PySide6.QtWidgets import QTabWidget

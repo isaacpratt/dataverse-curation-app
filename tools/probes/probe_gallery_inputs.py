@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QPushButton, QScrollArea
 def _chips_whole(flow) -> list:
     """Every chip whole inside the flow, one Lucide x each, no overlap."""
     problems = []
-    chips = flow.chips()
+    chips = flow.items()
     for chip in chips:
         if not flow.rect().contains(chip.geometry()):
             problems.append((chip.value, "outside the flow"))

@@ -58,6 +58,29 @@ class TestRailNavigation:
             else:
                 assert view._jumps == [expected], f"{key}: {view._jumps}"
 
+    def test_file_checks_keeps_the_rail_highlight(self, view):
+        """A review-page reset must not steal the step just navigated to (dv-lzxm)."""
+        active: list[str] = []
+
+        class _Rail:
+            def set_active_step(self, key: str) -> None:
+                active.append(key)
+
+        view._rail = _Rail()
+
+        def _show_review_page() -> None:
+            # The real page shades Dataset checks whenever it shows, which is
+            # exactly what used to overwrite File checks.
+            active.append("dataset_checks")
+
+        view._show_review_page = _show_review_page
+        view._on_workflow_step("file_checks")
+        assert active[-1] == "file_checks", active
+        view._jumps.clear()
+        view._responses.clear()
+        view._on_workflow_step("response")
+        assert active[-1] == "response", active
+
     def test_nav_jump_is_logged_with_the_step(self, view):
         view._on_workflow_step("dataset_checks")
         assert view._logged[-1][0] == "nav_jump"

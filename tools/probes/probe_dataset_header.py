@@ -88,6 +88,19 @@ def main() -> int:
             f"the primary action clears the hit-target floor at {width}",
             f"height={view._check_btn.height()}",
         )
+        # The header row is a wrapping host inside the canvas' QBoxLayout;
+        # a height-for-width item there is dropped from the layout's own size
+        # hint, which once collapsed the whole row to zero height and made the
+        # DOI chip, the status pill and every action invisible.
+        header = view._id_badge.parentWidget().parentWidget()
+        inside = header is not None and header.rect().contains(
+            view._check_btn.mapTo(header, view._check_btn.rect().center())
+        )
+        report.check(
+            inside and header.height() >= view._check_btn.height(),
+            f"the wrapping page header carries its chips and actions at {width}",
+            f"height={0 if header is None else header.height()} inside={inside}",
+        )
         report.check(rail.width() > 0, f"the rail is laid out at {width}")
         path = save_artifact(view, f"header_baseline_{width}.png")
         print(f"  [note] screenshot: {path.name}")

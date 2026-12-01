@@ -369,6 +369,7 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "muted text on a card": "the contrast contract names the pair it checks",
         "muted text on the page": "the contrast contract names the pair it checks",
         "muted text on a tinted panel": "the contrast contract names the pair it checks",
+        "selected text on the selection tint": "the contrast contract names the pair it checks",
         "subtle hint text on a card": "the contrast contract names the pair it checks",
         "text on the brand fill": "the contrast contract names the pair it checks",
         "text on a tint": "the contrast contract names the pair it checks",

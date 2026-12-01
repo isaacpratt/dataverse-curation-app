@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QInputDialog,
-    QLabel,
     QMenu,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +37,8 @@ from ui.widgets import (
     make_badge,
     make_caption_label,
     make_disposition_combo,
+    make_drawer_toggle,
+    make_elided_label,
     make_field_label,
     make_small_body_label,
     set_sheet,
@@ -169,6 +171,7 @@ class ChecksSection(DetailState):
         badge: str | None = None,
         disposition_key: str = "",
         detail_lines: list[tuple[str, bool]] | None = None,
+        drawer_lines: list[str] | None = None,
     ) -> QFrame:
         frame = QFrame()
         # Scope the row face to the row itself. A bare `QFrame` selector
@@ -261,14 +264,19 @@ class ChecksSection(DetailState):
             badge_text = badge or t("common.em_dash")
             badge_bg = "SURFACE_ALT"
             badge_fg = "TEXT_MUTED"
-        lay = QHBoxLayout(frame)
+        outer = QVBoxLayout(frame)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        lay = QHBoxLayout()
+        outer.addLayout(lay)
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(8)
         lay.addWidget(_icon_label(icon_name, size=16, color=icon_color))
         txt = QVBoxLayout()
         txt.setSpacing(1)
-        cid = QLabel(title)
-        cid.setObjectName("LabelStrongSM")
+        # Elided: a long check name must never widen the card past the
+        # window (dv-6itf); the tooltip still carries the whole name.
+        cid = make_elided_label(title, object_name="LabelStrongSM")
         txt.addWidget(cid)
         d = make_caption_label(desc)
         txt.addWidget(d)
@@ -309,6 +317,12 @@ class ChecksSection(DetailState):
 
             note_btn.clicked.connect(_on_note_clicked)
             lay.addWidget(note_btn)
+        drawer = None
+        if drawer_lines:
+            # The same expander a metadata row uses: a chevron button before
+            # the verdict, opening an inset drawer of detail lines (dv-gckw).
+            drawer, expander = self._evidence_drawer(frame, drawer_lines)
+            lay.addWidget(expander)
         badge_lbl = make_badge(
             badge_text,
             background=badge_bg,
@@ -320,7 +334,33 @@ class ChecksSection(DetailState):
         badge_lbl.setFixedHeight(20)
         badge_lbl.setMinimumWidth(56)
         lay.addWidget(badge_lbl)
+        if drawer is not None:
+            outer.addWidget(drawer)
         return frame
+
+    def _evidence_drawer(self, row: QFrame, lines: list[str]) -> tuple[QFrame, QToolButton]:
+        """Build a row's hidden detail drawer and its chevron expander.
+
+        The same control and the same inset drawer a metadata row opens, so
+        the two row families cannot drift apart (dv-gckw).
+        """
+        drawer = QFrame()
+        drawer.setObjectName("AutoCheckRow")
+        set_sheet(
+            drawer,
+            "surface_frame",
+            "SURFACE_SUBTLE",
+            "BORDER_SUBTLE",
+            selector="QFrame#AutoCheckRow",
+        )
+        drawer_lay = QVBoxLayout(drawer)
+        drawer_lay.setContentsMargins(38, 4, 12, 8)
+        drawer_lay.setSpacing(4)
+        for line in lines:
+            drawer_lay.addWidget(make_caption_label(line))
+        drawer.setVisible(False)
+        expander = make_drawer_toggle(row, drawer, tip=t("detail.sensitivity.evidence_toggle"))
+        return drawer, expander
 
     def _cached_report_path(self) -> Path:
         """Return the fixed cache path inside the dataset's curation workspace folder."""

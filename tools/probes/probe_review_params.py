@@ -86,7 +86,7 @@ def main() -> int:
 
     for name, field in (("blocked", page._p_blocklist), ("allowed", page._p_vocab)):
         report.check(isinstance(field, AppValueList), f"{name} phrases use the chip field")
-        tops = {chip.geometry().top() for chip in field._flow.chips()}
+        tops = {chip.geometry().top() for chip in field._flow.items()}
         report.check(
             len(tops) <= 2,
             f"{name} chips are aligned (no stray row)",

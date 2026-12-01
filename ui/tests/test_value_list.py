@@ -55,7 +55,7 @@ def test_deleting_a_chip_removes_only_that_entry(qapp):
     field = make_value_list(["CC0 1.0", "CC BY 4.0", "MIT"])
     seen: list[Any] = []
     field.changed.connect(seen.append)
-    chips = cast(list[Any], field._flow.chips())
+    chips = cast(list[Any], field._flow.items())
     assert [c.value for c in chips] == ["CC0 1.0", "CC BY 4.0", "MIT"]
     # Each chip's only button is its Lucide x delete.
     middle = chips[1]
@@ -107,7 +107,7 @@ def test_chips_wrap_onto_rows_when_narrow(qapp):
     for _ in range(4):
         qapp.processEvents()
     rows: dict[Any, Any] = {}
-    for chip in field._flow.chips():
+    for chip in field._flow.items():
         rows.setdefault(round(chip.geometry().top()), []).append(chip)
     assert len(rows) >= 2, "a narrow list wraps its chips onto more than one row"
     for row in rows.values():

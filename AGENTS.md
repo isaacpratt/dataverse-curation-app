@@ -139,7 +139,7 @@ blocking step below is enforced there, so a step skipped locally fails in CI:
 - `uv run --group dev python -m ruff check .` (or `uv run poe lint`) — lint
 - `uv run --group dev actionlint` — GitHub workflow lint
 - `uv run --group dev python tools/audit/audit_deps.py` — dependency vulnerability scan (OSV over `uv.lock`)
-- `uv run pytest -q` — must exit 0. The default run is the repository's own suite: the parity tests that read the sibling `CUR_Res_CurationTools` clone carry the `samples` marker and are deselected, so the same tests run on every machine
+- `uv run pytest -q` — must exit 0. The default run is the repository's own suite: the parity tests that read the sibling `CUR_Res_CurationTools` clone carry the `samples` marker and are deselected, so the same tests run on every machine. `addopts` already contains `-q`, so this prints no `N passed` summary line: judge the run by its exit code and the dot output, and add `-v` (or `--tb=short`) when you need the tail
 - Live-theme coverage is split: `ui/tests/test_dark_mode.py` makes one light→dark→light switch over a small harness holding one of each scoped sheet kind, while `python tools/probes/probe_theme_switch.py` is the real-window check (page backgrounds, cards, bands, badges, item glyphs, ring). Both are gates — pytest alone does not exercise every view's scoped sheet. Keep the harness in step when a view gains a new sheet kind
 - `uv run poe samples` — the opt-in parity run against that sample data (skipped when the clone is absent). Not part of the gate: CI has no such clone, and a gate whose result depends on a developer's disk is not a gate
 - `uv run poe cover` — engine coverage, compared against the floor in `[tool.coverage.report]` (65). The measure omits `*/tests/*`: test modules used to sit inside the measured packages and counted as covered source, which is how `83%` was reported while the production number was ~65%
@@ -151,6 +151,7 @@ blocking step below is enforced there, so a step skipped locally fails in CI:
 - `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 22); mandatory for UI/theme changes, and cheap enough to always run
 - headless box? set `QT_QPA_PLATFORM=offscreen` first, or the probes fail for the wrong reason
 - probes run against a throwaway temp workspace (see `tools/probes/README.md`) — never against the configured instance or the real `workspace/table_layout.json`
+- probe screenshots land in `reports/probes/` (ad-hoc shots can go to `%TEMP%\opencode`). A text-only agent cannot read an image: assert the geometry in the probe itself (see the header assertion in `tools/probes/probe_dataset_header.py`) and ask the user for the visual pass, rather than treating a saved PNG as verification
 - `uv run poe complexity` is advisory in CI (uploaded as an artefact, non-blocking); run it when touching hot paths
 - docs-only changes need neither
 
@@ -177,6 +178,11 @@ cp -rf source dest          # NOT: cp -r source dest
 - `ssh` - use `-o BatchMode=yes` to fail instead of prompting
 - `apt-get` - use `-y` flag
 - `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
+
+**PowerShell 5.1 (the Windows shell here):**
+- no `&&` — chain with `;` and check `$LASTEXITCODE` (a non-zero exit from `uv`/`poe` is normal noise on an otherwise green run)
+- `bd create --description` with backticks in the markdown fails with `unknown shorthand flag`; pass multi-line descriptions with `--body-file <file>` (or `-` for stdin)
+- the read tool caches images by path: copy a screenshot to a new filename before reading it again, or you get the stale picture
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:full hash:bacef91e -->
 ## Issue Tracking with bd (beads)
@@ -320,7 +326,7 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 
 Use `.beads/templates/bead-creation.md` for every new bead. Before creating: `bd list` + `bd search` for dedup, confirm the item is still open (closed items are in beads, not `docs/internal/explanation/design-records/index.md` — never re-create them), set type/priority, and order children with `bd dep add` so `bv` shows the work order. Descriptions are self-contained markdown: Outcome → Context (with file/section anchors) → Hooks → Tests (unit + e2e/probe, with what passing looks like). One bead, one outcome — split sequencing into separate beads. After creating, `bd show <id>` and fix anything that needs context you had to remember.
 
-For agent-written beads, identity goes in the Dolt audit trail: pass `--actor <session id>` (the `ses_…` id of the session doing the work) when creating or claiming a bead, e.g. `bd create … --actor ses_… --json` and `bd update <id> --claim --actor ses_… --json`. Without it the actor defaults to the git user name, which cannot tell which session claimed the work.
+For agent-written beads, identity goes in the Dolt audit trail: pass `--actor <session id>` (the `ses_…` id of the session doing the work) when creating or claiming a bead, e.g. `bd create … --actor ses_… --json` and `bd update <id> --claim --actor ses_… --json`. Without it the actor defaults to the git user name, which cannot tell which session claimed the work. A description with backticks or newlines goes in a file passed with `--body-file`, not in `--description` (PowerShell mangles it).
 
 When closing a bead, name the worktree the work happened in at the start of `--reason`: `bd close <id> --reason "Done in fix/ui-build-polish: <what landed>" --actor ses_…`. Use `Done in …:` rather than a bare `Done:` so a future reader can find the branch/worktree that carried the change, even after it is pruned. For work done in the main checkout, name it explicitly (`Done in master: …`) rather than leaving the worktree out.
 

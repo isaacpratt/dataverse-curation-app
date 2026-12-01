@@ -36,9 +36,6 @@ from ui.theme import (
 )
 from ui.widgets import (
     make_action_button,
-    make_badge,
-    make_disposition_combo,
-    make_icon_button,
     make_small_body_label,
     set_badge_label,
     set_sheet,
@@ -320,6 +317,11 @@ class HeaderSection(DetailState):
                 # rows get an inline disposition combo; passes/skips don't.
                 finding_keys: list[str] = []
                 for c in self._report.dataset_checks:
+                    if c.check_id.startswith("sensitivity."):
+                        # The sensitivity questions get their own row below
+                        # (score chip + evidence drawer). A generic row here
+                        # listed every question twice (dv-gckw).
+                        continue
                     kind = classify(c)
                     key = (
                         finding_key(c.check_id, "", c.message)
@@ -464,7 +466,13 @@ class HeaderSection(DetailState):
             self._auto_body.addWidget(self._sensitivity_row(c))
 
     def _sensitivity_row(self, result: Any) -> QFrame:
-        """Build one sensitivity assessment row (kit row + chip + expander)."""
+        """One sensitivity assessment row, in the shared check-row format.
+
+        Built by the same ``_auto_row`` as every other check: icon, title and
+        summary, then the disposition (and its Note), the evidence expander
+        and the verdict chip - the same order and controls a metadata row
+        uses (dv-gckw).
+        """
         from engine.status import classify
 
         band = str(getattr(result, "band", "") or "")
@@ -481,77 +489,24 @@ class HeaderSection(DetailState):
             if score is not None
             else band_label
         )
-
-        # Reuse the standard row, then add the chip + expander + disposition.
+        key = finding_key(result.check_id, "", result_message(result))
         row = self._auto_row(
             check_title(result.check_id),
             check_summary(result),
             result.passed,
             result.level,
-            detail_lines=self._sensitivity_detail_lines(result),
+            badge=chip,
+            disposition_key=key,
+            drawer_lines=[
+                f"{e.get('indicator', '')} · {e.get('source', '')} · {e.get('weight', '')}"
+                for e in ((getattr(result, "details", None) or {}).get("evidence") or [])
+                if isinstance(e, dict)
+            ],
         )
         row.setProperty("auto_class", classify(result))
-        lay = row.layout()
-        assert lay is not None  # _auto_row always sets a QHBoxLayout
-        # Append the chip, expander and disposition combo after the text.
-        basis_label = t("detail.sensitivity.basis", basis=basis) if basis is not None else ""
-        chip_lbl = make_badge(
-            chip,
-            chip=False,
-            background=None,
-            foreground=None,
-            border=BORDER_SUBTLE,
-        )
-        chip_lbl.setFixedHeight(20)
-        chip_lbl.setToolTip(basis_label)
-        lay.addWidget(chip_lbl)
-
-        toggle = make_icon_button(
-            "chevron-down",
-            tip=t("detail.sensitivity.evidence_toggle"),
-            accessible_name=t("detail.sensitivity.evidence_toggle"),
-            kind="ghost",
-            size="sm",
-        )
-        toggle.setCheckable(True)
-        toggle.setObjectName("SensitivityEvidenceToggle")
-        lay.addWidget(toggle)
-
-        key = finding_key(result.check_id, "", result_message(result))
-
-        def _on_combo(tok: Any, k: str = key) -> None:
-            self._on_disposition_changed(k, tok)
-
-        combo = make_disposition_combo(
-            self._dispositions_map().get(key, {}).get("disposition", ""),
-            on_change=_on_combo,
-        )
-        combo.setToolTip(t("detail.sensitivity.disposition_tip"))
-        lay.addWidget(combo)
-
-        def _on_toggle(on: bool, r: Any = result, c: Any = chip_lbl, b: str = basis_label) -> None:
-            c.setToolTip((r.rationale + (" · " + b if b else "")) if on else b)
-
-        toggle.toggled.connect(_on_toggle)
+        if basis is not None:
+            row.setToolTip(t("detail.sensitivity.basis", basis=basis))
         return row
-
-    @staticmethod
-    def _sensitivity_detail_lines(result: Any) -> list[tuple[str, bool]]:
-        """Evidence lines for the row: one per indicator (found=True)."""
-        evidence = (getattr(result, "details", None) or {}).get("evidence")
-        if not isinstance(evidence, list):
-            return []
-        lines: list[tuple[str, bool]] = []
-        for e in evidence:
-            if not isinstance(e, dict):
-                continue
-            lines.append(
-                (
-                    f"{e.get('indicator', '')} · {e.get('source', '')} · {e.get('weight', '')}",
-                    True,
-                )
-            )
-        return lines
 
     def _set_status(self, msg: str, tone: str = "info") -> None:
         """Route status messages to the compact StatusWidget (dv-3d0.4).

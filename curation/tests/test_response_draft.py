@@ -156,6 +156,25 @@ def test_render_respects_inclusion_flags() -> None:
     assert "Second item" not in md
 
 
+def test_render_carries_kind_and_field_chips() -> None:
+    """The chips the letter shows travel with the copied text (dv-u24z)."""
+    sections = [
+        {
+            "id": "a",
+            "kind": "filecheck",
+            "label": "format.csv.openable — a.csv",
+            "field": "a.csv",
+            "level": "warning",
+            "requirement": "",
+            "message": "a.csv: blank header",
+            "template": "",
+            "included": True,
+        }
+    ]
+    md = render_response({}, sections, "T", "doi:1")
+    assert "**Warning:** file check · a.csv — a.csv: blank header" in md
+
+
 def test_items_raise_severity_tags() -> None:
     """Warnings/errors/required items are tagged up front in the draft."""
     md, _sections = build_response(_ruleset(), [], None, "T", "doi:1")

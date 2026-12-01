@@ -270,6 +270,11 @@ def render_parts(
         return "", ""
 
 
+def _kind_label(kind: str) -> str:
+    """Human kind word for a section header (the chip's text in the letter)."""
+    return "file check" if str(kind) == "filecheck" else "metadata"
+
+
 def render_response(
     ruleset: dict[str, Any],
     sections: list[dict[str, Any]],
@@ -281,9 +286,11 @@ def render_response(
 ) -> str:
     """Markdown draft from header + included sections + footer.
 
-    Every included item carries its severity up front (e.g. **Warning:**)
-    so warnings/errors read at a glance - file-check severities come from
-    the run, metadata severities from the active ruleset.
+    Every included item opens with its severity, its kind and its field
+    (e.g. ``**Warning:** File check · a.csv``) so the chips the letter shows
+    travel with the copied text - they are part of the response, not
+    decoration (dv-u24z). File-check severities come from the run, metadata
+    severities from the active ruleset.
 
     ``header`` / ``footer`` override the ruleset templates: the composer
     keeps the curator's edited opening and closing text, and the export
@@ -305,7 +312,17 @@ def render_response(
             try:
                 msg = str(s.get("message") or "").strip()
                 tag = _severity_tag(str(s.get("level") or ""))
-                lines.append(f"{i}. **{tag}:** {msg}" if tag else f"{i}. {msg}")
+                kind = _kind_label(str(s.get("kind") or ""))
+                field = str(s.get("field") or s.get("label") or "").strip()
+                chip_line = " · ".join(part for part in (kind, field) if part)
+                if tag and chip_line:
+                    lines.append(f"{i}. **{tag}:** {chip_line} — {msg}")
+                elif tag:
+                    lines.append(f"{i}. **{tag}:** {msg}")
+                elif chip_line:
+                    lines.append(f"{i}. {chip_line} — {msg}")
+                else:
+                    lines.append(f"{i}. {msg}")
             except Exception:
                 continue
         lines.append("")

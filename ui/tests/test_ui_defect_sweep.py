@@ -115,20 +115,48 @@ def test_status_widget_stacks_text_bar_then_findings(qapp):
         # line (words), bar, chips — in that order.
         assert items[0].layout() is not None
         assert items[1].widget() is widget._bar
-        assert items[2].layout() is widget._chips
+        assert items[2].widget() is widget._chips
         line = items[0].layout()
         assert line is not None
-        nested = []
-        for i in range(line.count()):
-            child = line.itemAt(i)
-            assert child is not None
-            nested.append(child.layout())
-        assert widget._chips not in nested
+        # The chips own their row below the words, not a slot inside it.
+        assert len(widget._chips.items()) == 0
         assert StatusWidget._clean_detail("*/*") == ""
         assert StatusWidget._clean_detail("* / *") == ""
         # A bare count is not a status message (dv-4dg5).
         assert StatusWidget._clean_detail("7/21") == ""
         assert StatusWidget._clean_detail("12 passed · 2 warnings") == "12 passed · 2 warnings"
+    finally:
+        widget.deleteLater()
+
+
+def test_status_widget_replaces_its_chips_without_ghosts(qapp):
+    """New findings replace the old ones instead of painting over them.
+
+    ``deleteLater`` runs only when the event loop returns, so the previous
+    chips used to hang at the top of their row while the replacements were
+    laid out - two overlapping rows in the check-sections screenshot.
+    """
+    from PySide6.QtWidgets import QPushButton
+
+    from ui.widgets import StatusWidget
+
+    widget = StatusWidget()
+    widget.set_chips([QPushButton("first"), QPushButton("second")])
+    widget.show()
+    try:
+        for _ in range(4):
+            qapp.processEvents()
+        old = widget._chips.items()
+        assert len(old) == 2
+        widget.set_chips([QPushButton("replacement")])
+        for _ in range(4):
+            qapp.processEvents()
+        assert len(widget._chips.items()) == 1
+        assert all(not chip.isVisible() for chip in old)
+        assert widget._chips.findChildren(QPushButton) == widget._chips.items()
+        # The row reserves the chip's real height, not its smaller size
+        # hint: a 29px row clipped the 32px chip's bottom border.
+        assert widget._chips.height() >= widget._chips.items()[0].height()
     finally:
         widget.deleteLater()
 
@@ -146,6 +174,52 @@ def test_status_widget_owns_a_full_width_row(qapp, tmp_path):
             if (item := canvas_lay.itemAt(i)) is not None
         ]
         assert view._status_widget in direct, "status must not share the title row"
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_page_header_row_is_laid_out_not_collapsed(qapp, tmp_path):
+    """The wrapping header keeps its height inside the scrolling canvas.
+
+    A QBoxLayout omits height-for-width items from its own size hint, so
+    the canvas sized itself without this row and it collapsed to zero:
+    the DOI chip, the status pill and every header action disappeared.
+    """
+    view = _view(qapp, tmp_path)
+    try:
+        header = view._id_badge.parentWidget().parentWidget()
+        assert header is not None
+        assert header.height() > 0
+        assert header.height() >= view._check_btn.height()
+        assert view._check_btn.isVisible()
+        centre = view._check_btn.mapTo(header, view._check_btn.rect().center())
+        assert header.rect().contains(centre), (header.rect(), centre)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_page_swap_paints_in_one_frame(qapp, tmp_path, monkeypatch):
+    """The stack is suspended while its page changes, so no half-painted frame shows (dv-34xr).
+
+    ``_show_response_page`` and ``_show_review_page`` used to call
+    ``setCurrentIndex`` with updates live, so the new page's first,
+    unpainted layout frame could be on screen for a moment.
+    """
+    view = _view(qapp, tmp_path)
+    try:
+        seen: list[tuple[int, bool]] = []
+        original = view._pages.setCurrentIndex
+
+        def record(index: int) -> None:
+            seen.append((index, view._pages.updatesEnabled()))
+            original(index)
+
+        monkeypatch.setattr(view._pages, "setCurrentIndex", record)
+        view._show_response_page()
+        view._show_review_page()
+        assert seen == [(1, False), (0, False)], seen
     finally:
         view.close()
         view.deleteLater()
@@ -187,6 +261,54 @@ def test_sidebar_never_draws_over_the_main_column(qapp, tmp_path, width):
         main_rect = main.rect().translated(main.mapTo(view, main.rect().topLeft()))
         side_rect = side.rect().translated(side.mapTo(view, side.rect().topLeft()))
         assert not main_rect.intersects(side_rect), (main_rect, side_rect)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_checks_content_fits_beside_an_open_sidebar(qapp, tmp_path):
+    """No sideways scroll on the main column at 1200px with the sidebar open (dv-6itf)."""
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view.resize(1200, 800)
+        for _ in range(8):
+            qapp.processEvents()
+        assert not view._side_host.isHidden()
+        assert view._canvas.minimumSizeHint().width() <= view._scroll.viewport().width()
+        assert not view._scroll.horizontalScrollBar().isVisible()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_rail_band_above_the_tab_rail_is_card_coloured(qapp, tmp_path):
+    """The strip around the rail wears the rail's surface, not the page (dv-4dhk)."""
+    from ui.theme import role
+
+    view = _view(qapp, tmp_path)
+    try:
+        top = view._rail.parentWidget()
+        assert top is not None
+        assert role("SURFACE_CARD") in top.styleSheet()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_card_corners_are_not_painted_over(qapp, tmp_path):
+    """The tab widget is inset, and the end tabs round their outer corners (dv-f9ii)."""
+    from ui.theme import RADIUS_LG, global_qss
+
+    view = _view(qapp, tmp_path)
+    try:
+        margins = view._side_card.layout().contentsMargins()
+        assert margins.left() > 0
+        assert margins.right() > 0
+        assert margins.bottom() > 0
+        sheet = global_qss("light")
+        assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
+        assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
     finally:
         view.close()
         view.deleteLater()

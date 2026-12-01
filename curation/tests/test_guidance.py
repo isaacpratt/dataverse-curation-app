@@ -12,7 +12,7 @@ from engine.report_md import render_markdown
 _ROOT = Path(__file__).resolve().parents[2]
 CHECK_DIR = _ROOT / "engine" / "checks"
 _RUNNER = _ROOT / "engine" / "runner.py"
-_ID_RE = re.compile(r'"((?:format|inventory|dataset|metadata|advice|sensitivity)\.[a-z0-9_.]+)"')
+_ID_RE = re.compile(r'"((?:format|inventory|dataset|metadata|advice|sensitivity)\.[a-z0-9_.-]+)"')
 _SKIP_FILES = {"base.py", "_util.py", "guidance.py", "__init__.py"}
 
 

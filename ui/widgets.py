@@ -201,7 +201,8 @@ def _search_field_qss() -> str:
         f"QLineEdit#SearchField {{ background: {role('SURFACE_CARD', theme)}; "
         f"border: 1px solid {role('BORDER_CONTROL', theme)}; border-radius: 8px; "
         f"padding-left: 12px; font-size: {FONT_BODY}px; "
-        f"selection-background-color: {role('ACCENT_TINT', theme)}; }} "
+        f"selection-background-color: {role('ACCENT_TINT', theme)}; "
+        f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
         f"QLineEdit#SearchField:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
         f"QLineEdit#SearchField::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }}"
     )
@@ -351,6 +352,9 @@ _REBUILDERS: dict[str, Any] = {
     "response_text": lambda w, font_size, mono: w.setStyleSheet(
         _response_text_qss(font_size, mono)
     ),
+    # Rebuilds the inline chip formats inside a letter row's document; it
+    # paints no sheet of its own, so the widget keeps its response_text face.
+    "response_lead": lambda w: w._apply_lead_formats(),
     "response_card": lambda w, background, border, border_style: w.setStyleSheet(
         surface_frame_qss(
             background,
@@ -360,8 +364,14 @@ _REBUILDERS: dict[str, Any] = {
             theme=_active_theme(),
         )
     ),
-    "response_tint": lambda w, background, selector: w.setStyleSheet(
-        surface_frame_qss(background, background, selector=selector, theme=_active_theme())
+    "response_tint": lambda w, background, selector, alpha: w.setStyleSheet(
+        surface_frame_qss(
+            background,
+            background,
+            selector=selector,
+            alpha=alpha,
+            theme=_active_theme(),
+        )
     ),
 }
 
@@ -371,10 +381,14 @@ def _response_text_qss(font_size: int, mono: bool) -> str:
     theme = _active_theme()
     family = f"font-family: {MONO_FAMILY}; " if mono else ""
     return (
-        "QPlainTextEdit { background: transparent; border: none; padding: 0; "
+        # The letter rows are QTextEdit now (inline chips, dv-u24z), so the
+        # rule must name that class or the global input box paints over the
+        # row's tint.
+        "QTextEdit { background: transparent; border: none; padding: 0; "
         f"{family}font-size: {font_size}px; "
         f"color: {role('TEXT_PRIMARY', theme)}; "
-        f"selection-background-color: {role('ACCENT_TINT', theme)}; }}"
+        f"selection-background-color: {role('ACCENT_TINT', theme)}; "
+        f"selection-color: {role('TEXT_PRIMARY', theme)}; }}"
     )
 
 
@@ -2285,7 +2299,12 @@ class ElidedLabel(QLabel):
         self._apply_elide()
 
     def _apply_elide(self) -> None:
-        shown = self.fontMetrics().elidedText(self._full_text, self._mode, max(0, self.width()))
+        if self.width() <= 0:
+            # Not laid out yet: show the whole text rather than an empty
+            # string that would read as a missing label.
+            shown = self._full_text
+        else:
+            shown = self.fontMetrics().elidedText(self._full_text, self._mode, max(0, self.width()))
         if shown == self._shown:
             return
         self._shown = shown
@@ -2532,6 +2551,41 @@ def add_info_tip(
     # or a card built empty) has no index 1 to insert at, and Qt warns about
     # it, so clamp to the end.
     header_layout.insertWidget(min(1, header_layout.count()), btn)
+    return btn
+
+
+def make_drawer_toggle(
+    row: QWidget, drawer: QWidget, *, tip: str, track_open: bool = False
+) -> QToolButton:
+    """Build the chevron that opens an Auto-Checks row's inline drawer.
+
+    One control for both row families - a metadata field and a check result
+    use the same size, glyph, tooltip wiring and open/closed icon, so the two
+    cannot drift apart (dv-gckw). ``track_open`` mirrors the state onto
+    ``drawer.property("drawer_open")``: the metadata card's collapse/expand
+    restores each drawer's own state instead of forcing it open.
+    """
+    btn = QToolButton(row)
+    btn.setAutoRaise(True)
+    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    set_icon(btn, "chevron-right", color="TEXT_MUTED", size=14)
+    btn.setFixedSize(28, 28)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setToolTip(tip)
+
+    def _toggle(_checked: bool = False) -> None:
+        opening = drawer.isHidden()
+        drawer.setVisible(opening)
+        if track_open:
+            drawer.setProperty("drawer_open", opening)
+        set_icon(
+            btn,
+            "chevron-down" if opening else "chevron-right",
+            color="TEXT_MUTED",
+            size=14,
+        )
+
+    btn.clicked.connect(_toggle)
     return btn
 
 
@@ -2867,68 +2921,143 @@ class _ValueChip(QFrame):
         )
 
 
-class _ChipFlow(QWidget):
-    """Chips laid out left-to-right, wrapping onto rows as the width allows."""
+class WrapRow(QWidget):
+    """A row of controls that wraps onto another line when it runs out of room.
 
-    _GAP = 6
+    ``QHBoxLayout`` cannot wrap: a tools row with six buttons has a minimum
+    width equal to all of them side by side, which forced the whole page
+    wider than the window and pushed the main column into a horizontal
+    scroll once the sidebar was open (dv-6itf). This host lays its children
+    left to right and starts a new line before a child that would not fit,
+    so its minimum width is the widest single child and the row grows
+    downwards instead of sideways.
+    """
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, spacing: int = 6) -> None:
         super().__init__(parent)
+        self._items: list[QWidget] = []
+        self._spacing = spacing
+        self._signature: tuple[int, ...] | None = None
+        # A grid, not a stack of one-line layouts: replacing a nested
+        # QLayout by ``takeAt`` leaves it owned by the host widget, so old
+        # empty lines kept reserving height and pushed later rows down. Grid
+        # items are plain widget items, and re-adding a widget moves it.
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
-        self._grid.setSpacing(self._GAP)
+        self._grid.setSpacing(spacing)
         self._grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self._chips: list[QWidget] = []
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
 
-    def chips(self) -> list[QWidget]:
-        return list(self._chips)
+    def add(self, widget: QWidget) -> None:
+        """Append one control and reflow the row."""
+        self._items.append(widget)
+        widget.setParent(self)
+        self._signature = None
+        self._reflow(self.width())
 
-    def add_chip(self, chip: QWidget, index: int | None = None) -> None:
-        self._chips.insert(len(self._chips) if index is None else index, chip)
-        self._relayout()
+    def items(self) -> list[QWidget]:
+        return list(self._items)
 
-    def remove_chip(self, chip: QWidget) -> None:
-        if chip in self._chips:
-            self._chips.remove(chip)
-        chip.deleteLater()
-        self._relayout()
+    def remove(self, widget: QWidget) -> None:
+        """Drop one control (and its layout slot)."""
+        if widget in self._items:
+            self._items.remove(widget)
+        # Hide and unparent now: ``deleteLater`` only runs when the event
+        # loop returns, so a chip replaced inside one handler would keep
+        # painting over its replacement for a frame (the status line swaps
+        # its findings chips in place).
+        widget.hide()
+        widget.setParent(None)
+        widget.deleteLater()
+        self._signature = None
+        self._reflow(self.width())
+
+    def heightForWidth(self, width: int) -> int:
+        rows = self._group(width)
+        if not rows:
+            return 0
+        # A stylesheet can raise a control's real floor above its size hint
+        # (the status chips are 32px tall but hint 29), so reserve the largest
+        # of the three or the bottom border is clipped.
+        height = sum(
+            max(
+                max(
+                    w.sizeHint().height(),
+                    w.minimumSizeHint().height(),
+                    w.minimumSize().height(),
+                )
+                for w in row
+            )
+            for row in rows
+        )
+        return height + self._spacing * (len(rows) - 1)
+
+    def sizeHint(self) -> QSize:
+        # The natural width is the one-line width: a layout that has room
+        # gives the row that much and the controls stay on one line. The
+        # height is measured at the width the row actually has, so a row
+        # that already wrapped reports both lines (a plain QBoxLayout drops
+        # height-for-width items from its own size hint, which collapsed the
+        # page header to zero height).
+        natural = sum(w.sizeHint().width() for w in self._items) + self._spacing * max(
+            0, len(self._items) - 1
+        )
+        width = self.width() if self.width() > 0 else natural
+        return QSize(natural, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        widest = max((w.minimumSizeHint().width() for w in self._items), default=0)
+        width = max(widest, self.width())
+        return QSize(widest, self.heightForWidth(width))
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self._relayout()
+        self._reflow(event.size().width())
 
-    def _relayout(self) -> None:
-        """Place every chip on a row, wrapping when the width runs out.
-
-        The estimate walks the chips' own size hints with the same gap the
-        grid paints, so a chip is never split across rows and none is ever
-        pushed past the right edge.
-        """
-        while self._grid.count():
-            item = self._grid.takeAt(0)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                widget.setParent(None)
+    def _group(self, width: int) -> list[list[QWidget]]:
+        """Split the items into lines that fit ``width`` (0 means no limit)."""
+        available = (
+            width if width > 0 else sum(w.sizeHint().width() + self._spacing for w in self._items)
+        )
         rows: list[list[QWidget]] = []
         current: list[QWidget] = []
         used = 0
-        available = self.width()
-        for chip in self._chips:
-            need = chip.sizeHint().width()
-            if current and available > 0 and used + self._GAP + need > available:
+        for widget in self._items:
+            need = widget.sizeHint().width()
+            if current and used + self._spacing + need > available:
                 rows.append(current)
                 current = []
                 used = 0
-            current.append(chip)
-            used += (self._GAP if used else 0) + need
+            used = need if not current else used + self._spacing + need
+            current.append(widget)
         if current:
             rows.append(current)
+        return rows
+
+    def _reflow(self, width: int) -> None:
+        rows = self._group(width)
+        signature = tuple(len(row) for row in rows)
+        if signature == self._signature:
+            return
+        self._signature = signature
+        while self._grid.count():
+            self._grid.takeAt(0)
         for row_index, row in enumerate(rows):
-            for col_index, chip in enumerate(row):
-                self._grid.addWidget(chip, row_index, col_index)
-        for chip in self._chips:
-            chip.show()
+            for column_index, widget in enumerate(row):
+                # A control that does not ask to expand keeps its natural
+                # width even when it lands in a column another line made
+                # wider (a wrapped button used to stretch to its column).
+                expanding = widget.sizePolicy().horizontalPolicy() in (
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.MinimumExpanding,
+                )
+                if expanding:
+                    self._grid.addWidget(widget, row_index, column_index)
+                else:
+                    self._grid.addWidget(
+                        widget, row_index, column_index, Qt.AlignmentFlag.AlignLeft
+                    )
+        self.updateGeometry()
 
 
 class AppValueList(QWidget):
@@ -2958,7 +3087,7 @@ class AppValueList(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(6)
-        self._flow = _ChipFlow(self)
+        self._flow = WrapRow(self)
         outer.addWidget(self._flow)
         self._empty: QLabel | None = None
         if empty_text:
@@ -2987,8 +3116,8 @@ class AppValueList(QWidget):
 
     def setValues(self, values: Iterable[Any]) -> None:
         """Replace the whole list: one ``changed``, never one per item."""
-        for chip in self._flow.chips():
-            self._flow.remove_chip(chip)
+        for chip in self._flow.items():
+            self._flow.remove(chip)
         self._values = []
         for value in values:
             self._add(str(value))
@@ -3008,14 +3137,14 @@ class AppValueList(QWidget):
         if any(value.lower() == existing.lower() for existing in self._values):
             return False
         self._values.append(value)
-        self._flow.add_chip(_ValueChip(value, on_remove=lambda: self._remove(value)))
+        self._flow.add(_ValueChip(value, on_remove=lambda: self._remove(value)))
         return True
 
     def _remove(self, value: str) -> None:
         self._values = [v for v in self._values if v != value]
-        for chip in list(self._flow.chips()):
+        for chip in list(self._flow.items()):
             if getattr(chip, "value", None) == value:
-                self._flow.remove_chip(chip)
+                self._flow.remove(chip)
                 break
         self._refresh()
         self.changed.emit(list(self._values))
@@ -3453,11 +3582,12 @@ class StatusWidget(QFrame):
         self._icon = QLabel()
         self._icon.setFixedSize(18, 18)
         self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._title = make_small_body_label("")
+        self._title = make_elided_label("", object_name="BodySM")
         # The status line is full width (dv-4dg5): the words own all the
         # horizontal space and never wrap into a narrow left-hand column.
-        self._title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._title.setWordWrap(False)
+        # Elided rather than fixed-width, so a long message cannot force the
+        # page wider than the window (dv-6itf); the tooltip keeps it whole.
+        self._title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._detail = QLabel("")
         self._detail.setObjectName("CaptionSM")
         # Detail text is optional prose, never a competing column. It only
@@ -3484,10 +3614,8 @@ class StatusWidget(QFrame):
         self._rows.addWidget(self._bar)
         self._bar.hide()
         # Findings buttons get their own full-width line below the bar.
-        self._chips = QHBoxLayout()
-        self._chips.setContentsMargins(0, 0, 0, 0)
-        self._chips.setSpacing(6)
-        self._rows.addLayout(self._chips)
+        self._chips = WrapRow(self)
+        self._rows.addWidget(self._chips)
         outer.addLayout(self._rows, 1)
         self._apply_sheet()
         _register(self, "status_widget")
@@ -3592,21 +3720,22 @@ class StatusWidget(QFrame):
         """Show the given action chips on the status line (verdict actions)."""
         self.clear_chips()
         for chip in chips:
-            self._chips.addWidget(chip)
+            self._chips.add(chip)
+        # An empty row would still cost the stack's spacing; only the row
+        # that carries chips is visible.
+        self._chips.setVisible(bool(chips))
         self.show()
 
     def clear_chips(self) -> None:
         """Drop the action chips from the status line."""
-        while self._chips.count():
-            item = self._chips.takeAt(0)
-            w = item.widget() if item is not None else None
-            if w is not None:
-                w.setParent(None)
-                w.deleteLater()
+        for chip in self._chips.items():
+            self._chips.remove(chip)
+        self._chips.setVisible(False)
 
     def text(self) -> str:
         """Return the current status title text (for tests)."""
-        return self._title.text()
+        full = getattr(self._title, "fullText", None)
+        return str(full()) if callable(full) else self._title.text()
 
 
 def fit_tree_height(tree: QTreeView, row_height: int = 40, floor: int = 80) -> None:

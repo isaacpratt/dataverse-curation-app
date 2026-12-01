@@ -893,6 +893,7 @@ CONTRAST_PAIRS: tuple[tuple[str, str, str, str, float], ...] = (
     ("subtle hint text on a card", TEXT_SUBTLE, SURFACE_CARD, "text", 4.5),
     ("text on the brand fill", TEXT_ON_ACCENT, ACCENT_PRIMARY, "text", 4.5),
     ("text on a tint", TEXT_ON_TINT, SURFACE_TINT, "text", 4.5),
+    ("selected text on the selection tint", TEXT_PRIMARY, ACCENT_TINT, "text", 4.5),
     ("error text on a card", TEXT_DANGER, SURFACE_CARD, "text", 4.5),
     ("warning ink on warning fill", STATE_WARNING_INK, STATE_WARNING_SURFACE, "text", 4.5),
     ("warning mark on warning fill", STATE_WARNING_GRAPHIC, STATE_WARNING_SURFACE, "graphic", 3.0),
@@ -944,6 +945,7 @@ CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str, str, float], ...] = (
     ("subtle hint text on a card", "TEXT_SUBTLE", "SURFACE_CARD", "text", 4.5),
     ("text on the brand fill", "TEXT_ON_ACCENT", "ACCENT_PRIMARY", "text", 4.5),
     ("text on a tint", "TEXT_ON_TINT", "SURFACE_TINT", "text", 4.5),
+    ("selected text on the selection tint", "TEXT_PRIMARY", "ACCENT_TINT", "text", 4.5),
     ("error text on a card", "TEXT_DANGER", "SURFACE_CARD", "text", 4.5),
     ("error text on the error surface", "STATE_ERROR_TEXT", "STATE_ERROR_SURFACE", "text", 4.5),
     ("warning ink on warning fill", "STATE_WARNING_INK", "STATE_WARNING_SURFACE", "text", 4.5),
@@ -1424,6 +1426,7 @@ def surface_frame_qss(
     radius: str = RADIUS_LG,
     selector: str = "QFrame",
     border_style: str = "solid",
+    alpha: float = 1.0,
     theme: str | None = None,
 ) -> str:
     """Build a plain surface frame (a card face, a check row).
@@ -1433,6 +1436,11 @@ def surface_frame_qss(
     the empty-state card, whose dashed edge is the cue that there is
     nothing here yet.
 
+    ``alpha`` below 1.0 paints the fill and its edge as ``rgba()``, so a
+    section tint reads as a wash over the surface behind it instead of a
+    filled block. The role name is still stored by ``set_sheet``, so a
+    theme switch re-resolves both the colour and the opacity.
+
     The fill and edge arrive as arguments, so the caller decides which
     role they came from; ``theme`` is accepted so a call site can name
     the theme it resolved them against and keep one call shape app-wide.
@@ -1441,10 +1449,32 @@ def surface_frame_qss(
     """
     background = colour(background, theme)
     border = colour(border, theme)
+    if alpha < 1.0:
+        background = _rgba(background, alpha)
+        border = _rgba(border, alpha)
     return (
         f"{selector} {{ background: {background}; "
         f"border: 1px {border_style} {border}; border-radius: {radius}; }}"
     )
+
+
+def _rgba(value: str, alpha: float) -> str:
+    """Return a ``#rrggbb`` colour as an ``rgba()`` string at ``alpha``.
+
+    Anything that is not a six-digit hex colour (an already-composed
+    ``rgba()``, a named colour) is returned untouched, so a caller can
+    always pass the result of :func:`colour` without checking first.
+    """
+    text = str(value or "").strip()
+    if len(text) == 7 and text.startswith("#"):
+        try:
+            r = int(text[1:3], 16)
+            g = int(text[3:5], 16)
+            b = int(text[5:7], 16)
+            return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, float(alpha))):.2f})"
+        except ValueError:
+            return text
+    return text
 
 
 def band_qss(
@@ -1657,7 +1687,8 @@ def input_qss(
         f"{selector} {{ background: {role('SURFACE_CARD', theme)}; "
         f"border: 1px solid {role('BORDER_CONTROL', theme)}; border-radius: {RADIUS_LG}; "
         f"padding: 7px 10px; font-size: {font_size}px; {stack}"
-        f"selection-background-color: {role('ACCENT_TINT', theme)}; }} "
+        f"selection-background-color: {role('ACCENT_TINT', theme)}; "
+        f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
         f"{selector}:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
         # The placeholder is text: it carries its own colour instead of
         # inheriting the platform's (a pale grey that fails 4.5:1).
@@ -1800,6 +1831,11 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
     border-radius: {RADIUS_LG};
     padding: 7px 10px;
     selection-background-color: {role("ACCENT_TINT", theme)};
+    /* Both halves of a selection come from the role table: without the
+       text colour Qt falls back to the OS highlight ink, which turned
+       selected letter text white in light mode and dark in dark mode
+       (dv-y72w). */
+    selection-color: {role("TEXT_PRIMARY", theme)};
 }}
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
     border: 1px solid {role("ACCENT_FOCUS_RING", theme)};
@@ -2176,6 +2212,11 @@ QTabBar::tab:selected {{
     background: {role("SURFACE_CARD", theme)};
 }}
 QTabBar::tab:hover {{ color: {role("TEXT_PRIMARY", theme)}; }}
+/* The first and last tab end the bar: their outer corners follow the
+   sidebar card's radius, so a selected tab never squares a card corner
+   (dv-f9ii). */
+QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}
+QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}
 
 /* ===== Progress ===== */
 QProgressBar {{
@@ -2693,7 +2734,9 @@ def selectable_label_palette(label: "QLabel") -> None:
     pal.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.transparent)
     pal.setColor(QPalette.ColorRole.Window, Qt.GlobalColor.transparent)
     pal.setColor(QPalette.ColorRole.Highlight, QColor(role("ACCENT_TINT")))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(role("TEXT_ON_ACCENT")))
+    # The selected ink is body ink on a pale tint, in both themes: the
+    # brand fill's white text is unreadable on the tint (dv-y72w).
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(role("TEXT_PRIMARY")))
     label.setPalette(pal)
 
 

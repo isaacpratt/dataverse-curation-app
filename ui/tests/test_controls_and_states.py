@@ -194,7 +194,7 @@ def test_progress_and_verdict_share_one_element(det):
     widget = det._status_widget
     det._show_status_running("Checking…", "7/21", 7 / 21)
     assert widget._bar.isVisible(), "a measured run shows the bar"
-    assert widget._chips.count() == 0, "no verdict chips while running"
+    assert len(widget._chips.items()) == 0, "no verdict chips while running"
 
     det._completeness_full = [
         {

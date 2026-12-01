@@ -71,7 +71,12 @@ class ResponseSection(DetailState):
 
     def _show_review_page(self) -> None:
         try:
-            self._pages.setCurrentIndex(0)
+            self._pages.setUpdatesEnabled(False)
+            try:
+                self._pages.setCurrentIndex(0)
+            finally:
+                self._pages.setUpdatesEnabled(True)
+                self._pages.update()
             self._in_response = False
             self._rail.set_active_step("dataset_checks")
         except Exception:
@@ -79,8 +84,15 @@ class ResponseSection(DetailState):
         self._refresh_workflow()
 
     def _show_response_page(self) -> None:
+        # The swap is one painted frame: without the suspend the stack shows
+        # the new page's unpainted first frame for a moment (dv-34xr).
         try:
-            self._pages.setCurrentIndex(1)
+            self._pages.setUpdatesEnabled(False)
+            try:
+                self._pages.setCurrentIndex(1)
+            finally:
+                self._pages.setUpdatesEnabled(True)
+                self._pages.update()
             self._in_response = True
             self._refresh_response()
         except Exception:

@@ -4,10 +4,11 @@ from typing import Any, ClassVar
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QToolButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +31,7 @@ from ui.theme import (
     TEXT_SUCCESS,
 )
 from ui.widgets import (
+    WrapRow,
     add_info_tip,
     make_action_button,
     make_badge,
@@ -37,6 +39,8 @@ from ui.widgets import (
     make_card,
     make_combo,
     make_disposition_combo,
+    make_drawer_toggle,
+    make_elided_label,
     make_small_body_label,
     set_icon,
     set_sheet,
@@ -81,12 +85,16 @@ class MetadataSection(DetailState):
         self._meta_summary.setObjectName("StateMD")
         self._meta_summary.setTextFormat(Qt.TextFormat.RichText)
         self._meta_summary.setToolTip(t("detail.metadata_check.not_loaded_tip"))
+        # Preferred, not Ignored: the count is a short line, and the tools
+        # row shrinks and wraps when the header is narrow. Squeezing this
+        # label only clipped the count (dv-6itf).
+        self._meta_summary.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self._meta_summary.setMinimumWidth(0)
         header_lay.insertWidget(2, self._meta_summary)
         # The two menus live on the card header row, next to the title and
         # Reload metadata (2026-11-24): one header line per card.
-        meta_tools_lay = QHBoxLayout()
-        meta_tools_lay.setContentsMargins(0, 0, 0, 0)
-        meta_tools_lay.setSpacing(8)
+        meta_tools_lay = WrapRow()
+        self._meta_tools = meta_tools_lay
         # One filter for the whole card (dv-3d0.3): the metadata rows and
         # the automated results below share this set of status names, so
         # the card can never show two contradictory filter vocabularies.
@@ -102,8 +110,17 @@ class MetadataSection(DetailState):
             min_width=110,
             tip=t("detail.checks.filter_tip"),
         )
+        # A combo sized to its longest option (a long status name) would
+        # reserve more width than the card header has at 960px (dv-6itf):
+        # the field floor comes from a content length, not from the items.
+        for _combo in (self._check_filter,):
+            _combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            _combo.setMinimumContentsLength(8)
+        self._check_filter.setMaximumWidth(240)
         self._check_filter.currentIndexChanged.connect(self._on_check_filter_changed)
-        meta_tools_lay.addWidget(self._check_filter)
+        meta_tools_lay.add(self._check_filter)
         # Historical handle: tests and older callers reach for _meta_filter.
         self._meta_filter = self._check_filter
         # Standard 36px field like every other combo (a shorter button here
@@ -112,13 +129,18 @@ class MetadataSection(DetailState):
             [(info["label"], key) for key, info in PROFILES.items()],
             min_width=120,
         )
+        self._profile_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._profile_combo.setMinimumContentsLength(8)
+        self._profile_combo.setMaximumWidth(240)
         idx = list(PROFILES.keys()).index(DEFAULT_PROFILE) if DEFAULT_PROFILE in PROFILES else 0
         self._profile_combo.setCurrentIndex(idx)
         self._profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        meta_tools_lay.addWidget(self._profile_combo)
+        meta_tools_lay.add(self._profile_combo)
         # The tools ride on the card header row, after Reload metadata. The
         # widgets move into the header layout (a layout has one parent).
-        header_lay.addLayout(meta_tools_lay)
+        header_lay.addWidget(meta_tools_lay)
         # One card per check (dv-h70), the Auto-Checks idiom: icon + bold
         # title + one-line verdict sentence + right-aligned badge, with an
         # expandable drawer for compound entries and block section headers.
@@ -523,9 +545,7 @@ class MetadataSection(DetailState):
                 lay.addWidget(w)
         lay.addStretch(1)
 
-    def _meta_row(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        self, result: dict[str, Any], idx: int
-    ) -> tuple[QFrame, QFrame | None]:
+    def _meta_row(self, result: dict[str, Any], idx: int) -> tuple[QFrame, QFrame | None]:
         """One rule as an Auto-Checks row; returns (row, drawer_or_None)."""
         dash = t("common.em_dash")
         status = str(result.get("status") or "incomplete")
@@ -613,8 +633,7 @@ class MetadataSection(DetailState):
 
         txt = QVBoxLayout()
         txt.setSpacing(1)
-        title = QLabel(label or dash)
-        title.setObjectName("LabelStrongSM")
+        title = make_elided_label(label or dash, object_name="LabelStrongSM")
         txt.addWidget(title)
         txt.addWidget(make_caption_label(value_text))
         lay.addLayout(txt, 1)
@@ -658,30 +677,12 @@ class MetadataSection(DetailState):
             drawer = self._meta_drawer(entries)
             drawer.setProperty("drawer_open", False)
             drawer.hide()
-            btn = QToolButton(frame)
-            btn.setAutoRaise(True)
-            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-            set_icon(btn, "chevron-right", color="TEXT_MUTED", size=14)
-            btn.setFixedSize(28, 28)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(t("detail.metadata_check.drawer_tip"))
-
-            def _toggle_drawer(
-                _c: bool = False, _d: QFrame = drawer, _btn: QToolButton = btn
-            ) -> None:
-                opening = _d.isHidden()
-                _d.setVisible(opening)
-                # Section collapse/expand reads this to restore the drawer's
-                # own open state instead of forcing it open.
-                _d.setProperty("drawer_open", opening)
-                set_icon(
-                    _btn,
-                    "chevron-down" if opening else "chevron-right",
-                    color="TEXT_MUTED",
-                    size=14,
-                )
-
-            btn.clicked.connect(_toggle_drawer)
+            btn = make_drawer_toggle(
+                frame,
+                drawer,
+                tip=t("detail.metadata_check.drawer_tip"),
+                track_open=True,
+            )
             lay.addWidget(btn)
 
         badge = make_badge(

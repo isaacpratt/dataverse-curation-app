@@ -16,19 +16,19 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFocusEvent, QMouseEvent, QResizeEvent
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QFocusEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QPlainTextEdit,
     QSizePolicy,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.i18n import t
-from ui.theme import FONT_BODY, FONT_SMALL
+from ui.theme import FONT_BODY, FONT_SMALL, role
 from ui.widgets import (
     ToggleSwitch,
     make_action_button,
@@ -133,12 +133,17 @@ def origin_badge(section: dict[str, Any]) -> Any:
     )
 
 
-class AutoText(QPlainTextEdit):
+class AutoText(QTextEdit):
     """A frameless editor that grows to fit its text.
 
     The letter is prose, not a form field: each paragraph keeps the line
     height of body text and takes exactly the height its words need, so
     the rows below never leave a scrollbar inside a scrollbar.
+
+    A row can carry a *lead*: the kind and section chips as formatted runs
+    on the first line of the same document. They are part of the text, so a
+    selection that starts on a chip and runs into the paragraph takes both,
+    and Copy carries them (dv-u24z).
     """
 
     focused = Signal()
@@ -152,28 +157,97 @@ class AutoText(QPlainTextEdit):
         placeholder: str = "",
         mono: bool = False,
         min_height: int = 0,
+        lead: list[tuple[str, str, str]] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("ResponseText")
-        self.setPlainText(text)
         self.setPlaceholderText(placeholder)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setTabChangesFocus(True)
-        self.document().setDocumentMargin(0)
-        set_sheet(self, "response_text", font_size, mono)
+        self._lead_spec = list(lead or [])
+        self._lead_plain = " · ".join(spec[0] for spec in self._lead_spec)
         self._min_height = max(0, min_height)
         self._fitting = False
+        self.set_message(text)
+        self.document().setDocumentMargin(0)
+        set_sheet(self, "response_text", font_size, mono)
+        if self._lead_spec:
+            # The chips' inline formats are built from roles too, so a live
+            # theme switch has to rebuild them (the sheet alone cannot).
+            set_sheet(self, "response_lead")
         self.textChanged.connect(self._fit_height)
         QTimer.singleShot(0, self._fit_height)
+
+    def set_message(self, text: str) -> None:
+        """Replace the body, keeping the styled lead line (when there is one)."""
+        from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+
+        document = self.document()
+        document.clear()
+        cursor = QTextCursor(document)
+        if self._lead_spec:
+            for index, (label, background, foreground) in enumerate(self._lead_spec):
+                if index:
+                    cursor.insertText(" · ", QTextCharFormat())
+                chip = QTextCharFormat()
+                chip.setBackground(QColor(role(background)))
+                chip.setForeground(QColor(role(foreground)))
+                chip.setFontWeight(QFont.Weight.DemiBold)
+                cursor.insertText(label, chip)
+            cursor.insertBlock()
+            body = QTextCharFormat()
+            body.setForeground(QColor(role("TEXT_PRIMARY")))
+            cursor.insertText(text, body)
+        else:
+            cursor.insertText(text)
+        self.moveCursor(QTextCursor.MoveOperation.Start)
+        # textChanged fires mid-rebuild, when the document is still half
+        # written; refit once the whole paragraph is in place (a reset calls
+        # this directly, with no later resize to correct the height).
+        self._fit_height()
+
+    def message(self) -> str:
+        """Return the paragraph without the lead line."""
+        text = self.toPlainText()
+        if not self._lead_spec:
+            return text
+        first, _, rest = text.partition("\n")
+        if first.strip() == self._lead_plain:
+            return rest
+        return text
+
+    def _apply_lead_formats(self) -> None:
+        """Rebuild the inline chip colours for the active theme."""
+        if not self._lead_spec:
+            return
+        first = self.toPlainText().partition("\n")[0]
+        if first.strip() != self._lead_plain:
+            # The curator edited (or removed) the lead line. Prepending the
+            # chips again would duplicate their words, so leave the document
+            # exactly as they typed it.
+            return
+        self.blockSignals(True)
+        try:
+            self.set_message(self.message())
+        finally:
+            self.blockSignals(False)
+        self._fit_height()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._fit_height()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # The sheet's font-size arrives with the style polish, after the
+        # first height fit; refit once it lands or the last line clips.
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            QTimer.singleShot(0, self._fit_height)
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
@@ -189,13 +263,13 @@ class AutoText(QPlainTextEdit):
                 # Not laid out yet: a one-pixel wrap would report a huge
                 # height. The first real resize fits the row.
                 return
-            # ``document().size()`` counts *lines* for QPlainTextEdit, not
-            # pixels; each block's bounding rect is the real height (wrapped
-            # lines included), and there is no inner margin to add.
+            # The document layout's block rects are the real heights
+            # (wrapped lines included), and there is no inner margin to add.
+            layout = self.document().documentLayout()
             height = 0.0
-            block = self.document().firstBlock()
+            block = self.document().begin()
             while block.isValid():
-                height += self.blockBoundingRect(block).height()
+                height += layout.blockBoundingRect(block).height()
                 block = block.next()
             fitted = max(self._min_height, int(height) + 2)
             if fitted != self.height():
@@ -220,24 +294,41 @@ class ResponseRow(QFrame):
         self._sid = str(section.get("id") or "")
         self._category = section_category(section)
         self._linked = False
+        self._hovered = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 10, 6)
         lay.setSpacing(2)
 
-        head = QHBoxLayout()
-        head.setSpacing(6)
-        head.addWidget(category_badge(section))
-        head.addWidget(origin_badge(section))
-        field = make_elided_label(
-            str(section.get("field") or section.get("label") or ""),
-            object_name="CaptionSM",
-        )
-        head.addWidget(field, 1)
-        lay.addLayout(head)
+        # The chips and the section header are the first line of the row's
+        # own text, not widgets beside it: that is what makes them selectable
+        # with the paragraph and copied with it (dv-u24z).
+        category_bg, category_fg, _border = BADGE_ROLES[self._category]
+        lead: list[tuple[str, str, str]] = [
+            (t(_CATEGORY_LABEL_KEY[self._category]), category_bg, category_fg),
+            (
+                t("detail.response.kind_metadata")
+                if section.get("kind") == "metadata"
+                else t("detail.response.kind_file_check"),
+                "BADGE_NEUTRAL_BG",
+                "BADGE_NEUTRAL_TEXT",
+            ),
+            (
+                str(section.get("field") or section.get("label") or ""),
+                "SURFACE_SUBTLE",
+                "TEXT_MUTED",
+            ),
+        ]
 
-        self.editor = AutoText(section_text(section))
+        self.editor = AutoText(
+            section_text(section),
+            lead=[item for item in lead if item[0].strip()],
+        )
         self.editor.focused.connect(lambda: self.focused.emit(self._sid))
         self.editor.heightChanged.connect(self.heightChanged)
+        # The editor covers most of the row, so the row's own enter/leave
+        # events alone would flicker the hover every time the pointer crossed
+        # into the text (dv-sddk).
+        self.editor.installEventFilter(self)
         lay.addWidget(self.editor)
         # A row is as tall as its paragraph: the letter card's extra height
         # is blank space, never split between the rows.
@@ -254,8 +345,49 @@ class ResponseRow(QFrame):
         self._apply_tint()
 
     def _apply_tint(self) -> None:
-        background = _ROW_ACTIVE[self._category] if self._linked else _ROW_IDLE[self._category]
-        set_sheet(self, "response_tint", background, "QFrame#ResponseLetterRow")
+        # The tint is a wash, not a fill: a letter of solid severity colour
+        # competed with the prose (dv-sddk). Hovering raises the same tint the
+        # linked recommendation card produces, so the two columns answer the
+        # pointer the same way.
+        raised = self._linked or self._hovered
+        background = _ROW_ACTIVE[self._category] if raised else _ROW_IDLE[self._category]
+        set_sheet(
+            self,
+            "response_tint",
+            background,
+            "QFrame#ResponseLetterRow",
+            0.72 if raised else 0.32,
+        )
+
+    def _set_hovered(self, hovered: bool) -> None:
+        if hovered == self._hovered:
+            return
+        self._hovered = hovered
+        self._apply_tint()
+
+    def _update_hover(self) -> None:
+        """Keep the hover face while the pointer is anywhere in the row."""
+        try:
+            inside = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+        except Exception:
+            inside = False
+        self._set_hovered(inside)
+
+    def enterEvent(self, event: Any) -> None:
+        super().enterEvent(event)
+        self._set_hovered(True)
+
+    def leaveEvent(self, event: Any) -> None:
+        super().leaveEvent(event)
+        QTimer.singleShot(0, self._update_hover)
+
+    def eventFilter(self, watched: Any, event: Any) -> bool:
+        if watched is self.editor and event.type() in (
+            QEvent.Type.Enter,
+            QEvent.Type.Leave,
+        ):
+            QTimer.singleShot(0, self._update_hover)
+        return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         super().mousePressEvent(event)

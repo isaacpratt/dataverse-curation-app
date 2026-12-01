@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QScrollArea,
+    QSizePolicy,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -52,6 +53,7 @@ from ui.widgets import (
     AppButton,
     StatusWidget,
     WorkflowRail,
+    WrapRow,
     make_action_button,
     make_badge,
     make_body_label,
@@ -201,6 +203,10 @@ class DatasetDetailView(
         # column (2026-11-24), so only the rail stays pinned here.
         top = QWidget()
         top.setObjectName("DetailTopBar")
+        # The strip around the rail is the rail's own surface, not the page:
+        # an 8px page-coloured band above and below it read as a second,
+        # tinted bar under the app navbar (dv-4dhk).
+        set_sheet(top, "rule", "QWidget#DetailTopBar", "SURFACE_CARD")
         top_lay = QVBoxLayout(top)
         # Breathe around the rail: it is a white band on the page, not a
         # second nav bar glued to the window chrome (2026-11-25).
@@ -288,8 +294,7 @@ class DatasetDetailView(
         self._rail.stepClicked.connect(self._on_workflow_step)
         top_lay.addWidget(self._rail)
 
-        header_row = QHBoxLayout()
-        header_row.setSpacing(16)
+        header_row = WrapRow()
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
         badge_row.setContentsMargins(0, 0, 0, 0)
@@ -315,7 +320,10 @@ class DatasetDetailView(
         self._curation_pill.setToolTip(t("detail.header.curation_label_tooltip"))
         badge_row.addWidget(self._curation_pill)
         badge_row.addStretch()
-        header_row.addLayout(badge_row, 1)
+        badges_host = QWidget()
+        badges_host.setLayout(badge_row)
+        badges_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        header_row.add(badges_host)
 
         # Actions that stay in the fixed header: the in-flight cancels, the
         # curation record export and the primary button, with the sidebar
@@ -377,8 +385,10 @@ class DatasetDetailView(
         self._sidebar_toggle_btn.setAccessibleName(t("detail.sidebar.collapse_a11y"))
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
         actions_row.addWidget(self._sidebar_toggle_btn)
-        header_row.addLayout(actions_row, 0)
-        self._canvas_lay.addLayout(header_row)
+        actions_host = QWidget()
+        actions_host.setLayout(actions_row)
+        header_row.add(actions_host)
+        self._canvas_lay.addWidget(header_row)
 
         # Middle band: identity left, compact status widget right. The widget
         # is hidden while idle, so this band costs the same as the old title
@@ -454,12 +464,9 @@ class DatasetDetailView(
         self._load_meta_btn.setToolTip(t("detail.header.load_metadata_tip"))
         self._load_meta_btn.clicked.connect(self._on_load_metadata)
         self._meta_card = self._build_metadata_card()
-        _meta_lay = self._meta_card.layout()
-        _meta_bar = _meta_lay.itemAt(0) if _meta_lay is not None else None
-        _meta_bar_w = _meta_bar.widget() if _meta_bar is not None else None
-        _meta_header = _meta_bar_w.layout() if _meta_bar_w is not None else None
-        if isinstance(_meta_header, QHBoxLayout):
-            _meta_header.addWidget(self._load_meta_btn)
+        # The tools wrap onto a second line at a narrow column, so the card
+        # header never forces the page sideways (dv-6itf).
+        self._meta_tools.add(self._load_meta_btn)
         main_wrap.addWidget(self._meta_card)
 
         self._auto_card = self._build_auto_checks_card()
@@ -538,7 +545,11 @@ class DatasetDetailView(
         side_card = QFrame()
         side_card.setObjectName("Card")
         side_card_lay = QVBoxLayout(side_card)
-        side_card_lay.setContentsMargins(0, 0, 0, 0)
+        # A hairline of the card's own face stays visible around the tab
+        # widget: the tab bar (and its selected tab) is a rectangular child
+        # and would otherwise paint over the card's rounded corners on the
+        # left, leaving only the top-right arc intact (dv-f9ii).
+        side_card_lay.setContentsMargins(1, 1, 1, 1)
         side_card_lay.setSpacing(0)
         side_card_lay.addWidget(self._side_tabs)
         set_sheet(side_card, "card")

@@ -765,13 +765,14 @@ def test_every_surface_retints_on_a_live_switch(qapp):
         QFrame,
         QListWidget,
         QListWidgetItem,
-        QPlainTextEdit,
+        QTextEdit,
         QVBoxLayout,
         QWidget,
     )
 
     from ui import theme
     from ui import widgets as _widgets  # installs the retheme hook
+    from ui.dataset.response_findings import AutoText
     from ui.icons import set_item_icon
     from ui.ring import RingProgress
     from ui.widgets import (
@@ -820,16 +821,23 @@ def test_every_surface_retints_on_a_live_switch(qapp):
     band.setObjectName("HarnessBand")
     set_sheet(band, "band", "SURFACE_TINT", "BORDER_SUBTLE", selector="QFrame#HarnessBand")
     column.addWidget(band)
-    letter = QPlainTextEdit("Response letter")
+    letter = QTextEdit("Response letter")
     set_sheet(letter, "response_text", 13, False)
     column.addWidget(letter)
+    # The lead's inline chip formats are rebuilt by the response_lead sheet;
+    # the harness has to hold one or the switch never exercises it.
+    lead = AutoText(
+        "Response letter",
+        lead=[("Error", "BADGE_RED_SOFT_BG", "BADGE_RED_SOFT_TEXT")],
+    )
+    column.addWidget(lead)
     finding = QFrame()
     finding.setObjectName("ResponseFindingCard")
     set_sheet(finding, "response_card", "SURFACE_CARD", "BORDER_SUBTLE", "solid")
     column.addWidget(finding)
     row = QFrame()
     row.setObjectName("ResponseLetterRow")
-    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow")
+    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow", 0.32)
     column.addWidget(row)
     divider = QFrame()
     set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
@@ -867,10 +875,18 @@ def test_every_surface_retints_on_a_live_switch(qapp):
         ring.render(pixmap)
         return pixmap.toImage()
 
+    def lead_background() -> str:
+        fragment = lead.document().begin().begin()
+        if fragment.atEnd():
+            return ""
+        return fragment.fragment().charFormat().background().color().name()
+
     try:
         light_icon = button.icon().cacheKey()
         light_item = item.icon().cacheKey()
         light_ring = render_ring()
+        light_lead = lead_background()
+        assert light_lead, "the lead chip has a background"
 
         theme.set_active_theme("dark")
         theme.apply_theme(qapp, "dark", retheme=True)
@@ -879,6 +895,7 @@ def test_every_surface_retints_on_a_live_switch(qapp):
         assert button.icon().cacheKey() != light_icon, "the widget glyph kept its light tint"
         assert item.icon().cacheKey() != light_item, "the item glyph kept its light tint"
         assert render_ring() != light_ring, "the ring kept the light arc"
+        assert lead_background() != light_lead, "the letter lead kept its light chip"
 
         theme.set_active_theme("light")
         theme.apply_theme(qapp, "light", retheme=True)

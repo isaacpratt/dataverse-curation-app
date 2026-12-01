@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 from ui.status_text import status_text
 from ui.widgets import (
     AppTree,
+    WrapRow,
     add_info_tip,
     fit_tree_height,
     make_action_button,
@@ -78,17 +79,22 @@ class FilesSection(DetailState):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # The title bar carries the title + (i); every tool sits on this row.
-        # Compact widths keep the row inside the column at the 960px floor.
-        tools_lay = QHBoxLayout()
+        # The title bar carries the title + (i); every tool sits under it.
+        # The filters keep one line (the search field stretches); the action
+        # buttons ride in a WrapRow, so a narrow column starts a second line
+        # instead of forcing the page sideways (dv-6itf).
+        tools_lay = QVBoxLayout()
         tools_lay.setContentsMargins(0, 0, 0, 0)
         tools_lay.setSpacing(6)
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.setSpacing(6)
         self._file_filter = make_search_field(
             t("detail.files.filter_placeholder"), height=36, min_width=90
         )
         self._file_filter.setAccessibleName(t("detail.files.filter_placeholder"))
         self._file_filter.textChanged.connect(self._on_file_filter)
-        tools_lay.addWidget(self._file_filter, 1)
+        filter_row.addWidget(self._file_filter, 1)
         self._scan_filter = make_combo(
             [
                 (label, key)
@@ -106,13 +112,18 @@ class FilesSection(DetailState):
             min_width=110,
         )
         self._scan_filter.currentIndexChanged.connect(lambda _i: self._apply_file_filter_internal())
-        tools_lay.addWidget(self._scan_filter)
+        filter_row.addWidget(self._scan_filter)
+        tools_lay.addLayout(filter_row)
+        # The action buttons ride in a wrapping row: at a narrow column they
+        # start a second line instead of widening the page (dv-6itf).
+        self._tools_wrap = WrapRow()
+        tools_lay.addWidget(self._tools_wrap)
         # Verify files button (created by the page, passed in)
         if download_button is not None:
-            tools_lay.addWidget(download_button)
+            self._tools_wrap.add(download_button)
         # Open folder / Collapse all
-        tools_lay.addWidget(self._open_folder_btn)
-        tools_lay.addWidget(self._expand_btn)
+        self._tools_wrap.add(self._open_folder_btn)
+        self._tools_wrap.add(self._expand_btn)
         # Variable-dictionary draft (dv-tfy): one CSV per tabular file from
         # the variable metadata the coverage check fetched.
         self._dictionary_btn = make_action_button(
@@ -120,13 +131,13 @@ class FilesSection(DetailState):
         )
         self._dictionary_btn.setToolTip(t("detail.dictionary.tip"))
         self._dictionary_btn.clicked.connect(self._on_draft_dictionary)
-        tools_lay.addWidget(self._dictionary_btn)
+        self._tools_wrap.add(self._dictionary_btn)
         # Reset button - standard action button (dv-3d0.5), not a ghost icon.
         self._file_reset_btn = make_action_button(t("common.reset"), kind="secondary", size="md")
         self._file_reset_btn.setToolTip(t("detail.files.reset_columns_tip"))
         self._file_reset_btn.setAccessibleName(t("detail.files.reset_columns_a11y"))
         self._file_reset_btn.clicked.connect(self._on_reset_file_view)
-        tools_lay.addWidget(self._file_reset_btn)
+        self._tools_wrap.add(self._file_reset_btn)
         # The tools row rides on the card header; the trailing stretch is
         # the header's own, so no second stretch is added here.
         # The tools row IS the card header's trailing content: reparent the

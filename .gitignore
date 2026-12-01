@@ -63,6 +63,8 @@ Thumbs.db
 # Session scratch from design/critique tooling: untracked by design, the
 # durable decisions they carry live in docs/adr/ (see dv-hcg.32).
 .scratch/
+# Response page mockups: working material, not app source.
+design/response-redesign/
 .impeccable/
 .lavish/
 # Agent screenshots/scratch (browser captures, verification images).

@@ -107,6 +107,26 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Sensitivity and ethics questions flag what the automated PII and access scans cannot judge on their own.",
         "Review the indicators, then record a disposition for each shown question.",
     ),
+    "sensitivity.human-participants": (
+        "Data about people carries duties the file scans cannot see: consent, ethics review, and the risk of re-identification.",
+        "Confirm whether the dataset involves human participants and record why, citing the consent or protocol documents.",
+    ),
+    "sensitivity.indigenous-data": (
+        "Indigenous data is governed by the community it comes from; CARE principles set duties beyond open licensing.",
+        "Check with the depositor and any partner community, and record the governance or permission that applies.",
+    ),
+    "sensitivity.restricted-terms": (
+        "Files held under restricted terms cannot simply be published; the terms decide who may use them and how.",
+        "Read the terms of use, keep the restricted files restricted, and describe access in the dataset documentation.",
+    ),
+    "sensitivity.consent-reb": (
+        "Research-ethics approval and participant consent limit what may be shared and in which form.",
+        "Record the REB approval and consent wording, and de-identify or restrict anything they do not cover.",
+    ),
+    "sensitivity.identifier-risk": (
+        "Direct identifiers and small cells make a nominally de-identified dataset re-identifiable.",
+        "Remove or generalise direct identifiers, check small cells, and document any remaining disclosure risk.",
+    ),
     # -- code --------------------------------------------------------------
     "format.code.readable": (
         "Unreadable or mis-encoded scripts cannot be rerun by reviewers — the most common reason code deposits fail reuse.",
@@ -481,6 +501,11 @@ TITLES: dict[str, str] = {
     "metadata.var_coverage": "Variable Documentation",
     "metadata.readme_sections": "README Sections",
     "sensitivity.questions": "Sensitivity & Ethics",
+    "sensitivity.human-participants": "Human Participants",
+    "sensitivity.indigenous-data": "Indigenous Data",
+    "sensitivity.restricted-terms": "Restricted Terms",
+    "sensitivity.consent-reb": "Consent & REB",
+    "sensitivity.identifier-risk": "Identifier Risk",
 }
 
 
