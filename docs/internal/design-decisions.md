@@ -31,6 +31,7 @@ A condensed record of the decisions that shaped the current shape. The full hist
 | 2026-11-19 | Every check now declares its scope; the Python floor was made 3.11 everywhere; dependency floors were aligned with what ships. |
 | 2026-11-20 | All application code moved to full strict type checking with only tests relaxed; documentation moved from hand-authored HTML to a Markdown tree built by Zensical and configured for GitHub Pages. |
 | 2026-11-23 | The docs were rewritten into Diátaxis quadrants with TGDP templates, and the old HTML tree was retired. |
+| 2026-12-01 | Response letter chips and section headers are formatted runs in the row's own text document (not widgets beside it), so a selection and Copy carry them; one `WrapRow` host replaces every fixed row that forced a page sideways (`_ChipFlow` folded into it); the Response severity filter is one dropdown. |
 
 ## Rationale collected from public pages
 

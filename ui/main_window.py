@@ -1024,7 +1024,15 @@ class MainWindow(QMainWindow):
         self._detail.metadataLoaded.connect(self._cache_metadata)
         self._detail.titleChanged.connect(self._on_detail_title)
         self._stack.addWidget(self._detail)
-        self._stack.setCurrentWidget(self._detail)
+        # Swap pages with painting suspended: the new page's first frame would
+        # otherwise show the default palette for a moment (the "flash" when
+        # opening a dataset) (dv-34xr).
+        self._stack.setUpdatesEnabled(False)
+        try:
+            self._stack.setCurrentWidget(self._detail)
+        finally:
+            self._stack.setUpdatesEnabled(True)
+            self._stack.update()
         # Direct navigation abandons any pane return target.
         self._pane_return = None
         # Rebuild chips AFTER _detail is set so the active one highlights

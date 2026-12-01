@@ -115,15 +115,11 @@ def test_status_widget_stacks_text_bar_then_findings(qapp):
         # line (words), bar, chips — in that order.
         assert items[0].layout() is not None
         assert items[1].widget() is widget._bar
-        assert items[2].layout() is widget._chips
+        assert items[2].widget() is widget._chips
         line = items[0].layout()
         assert line is not None
-        nested = []
-        for i in range(line.count()):
-            child = line.itemAt(i)
-            assert child is not None
-            nested.append(child.layout())
-        assert widget._chips not in nested
+        # The chips own their row below the words, not a slot inside it.
+        assert len(widget._chips.items()) == 0
         assert StatusWidget._clean_detail("*/*") == ""
         assert StatusWidget._clean_detail("* / *") == ""
         # A bare count is not a status message (dv-4dg5).
@@ -187,6 +183,54 @@ def test_sidebar_never_draws_over_the_main_column(qapp, tmp_path, width):
         main_rect = main.rect().translated(main.mapTo(view, main.rect().topLeft()))
         side_rect = side.rect().translated(side.mapTo(view, side.rect().topLeft()))
         assert not main_rect.intersects(side_rect), (main_rect, side_rect)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_checks_content_fits_beside_an_open_sidebar(qapp, tmp_path):
+    """No sideways scroll on the main column at 1200px with the sidebar open (dv-6itf)."""
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view.resize(1200, 800)
+        for _ in range(8):
+            qapp.processEvents()
+        assert not view._side_host.isHidden()
+        assert view._canvas.minimumSizeHint().width() <= view._scroll.viewport().width()
+        assert not view._scroll.horizontalScrollBar().isVisible()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_rail_band_above_the_tab_rail_is_card_coloured(qapp, tmp_path):
+    """The strip around the rail wears the rail's surface, not the page (dv-4dhk)."""
+    from ui.theme import role
+
+    view = _view(qapp, tmp_path)
+    try:
+        top = view._rail.parentWidget()
+        assert top is not None
+        assert role("SURFACE_CARD") in top.styleSheet()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_card_corners_are_not_painted_over(qapp, tmp_path):
+    """The tab widget is inset, and the end tabs round their outer corners (dv-f9ii)."""
+    from ui.theme import RADIUS_LG, global_qss
+
+    view = _view(qapp, tmp_path)
+    try:
+        margins = view._side_card.layout().contentsMargins()
+        assert margins.left() > 0
+        assert margins.right() > 0
+        assert margins.bottom() > 0
+        sheet = global_qss("light")
+        assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
+        assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
     finally:
         view.close()
         view.deleteLater()

@@ -905,6 +905,7 @@
       "filter_required": "Incomplete — required",
       "filter_recommended": "Incomplete — recommended",
       "filter_tip": "Show only findings of this severity.",
+      "filter_label": "Show",
       "link_highlights": "Link highlights",
       "link_highlights_tip": "Draw a line from each recommendation to its paragraph and highlight both when you hover or edit one.",
       "reset_templates": "Reset templates",
@@ -980,8 +981,7 @@
       "band_likely_yes": "Likely yes",
       "band_not_scanned": "Not scanned",
       "basis": "Basis {basis}%",
-      "evidence_toggle": "Evidence",
-      "disposition_tip": "Record your sign-off for this question; the choice survives re-runs."
+      "evidence_toggle": "Evidence"
     },
     "follow_up": {
       "awaiting": "Revisions requested — awaiting the depositor since {date}.",

@@ -51,9 +51,9 @@ from ui.widgets import (
     make_badge,
     make_caption_label,
     make_card,
+    make_combo,
     make_icon_button,
     make_small_body_label,
-    set_sheet,
 )
 
 #: Connector colour per severity (the arrow follows the finding).
@@ -311,27 +311,26 @@ class ResponseComposer(QWidget):
         collapse.clicked.connect(lambda: self.set_collapsed(True))
         header.addWidget(collapse)
 
-        self._filter_buttons: dict[str, Any] = {}
-        rows = (
-            (("all", "detail.response.filter_all"), ("error", "detail.response.filter_error")),
-            (
-                ("warning", "detail.response.filter_warning"),
-                ("required", "detail.response.filter_required"),
-            ),
-            (("recommended", "detail.response.filter_recommended"),),
+        self._filter_combo = make_combo(
+            [
+                (t("detail.response.filter_all"), "all"),
+                (t("detail.response.filter_error"), "error"),
+                (t("detail.response.filter_warning"), "warning"),
+                (t("detail.response.filter_required"), "required"),
+                (t("detail.response.filter_recommended"), "recommended"),
+            ],
+            height=32,
+            min_width=170,
+            tip=t("detail.response.filter_tip"),
+            accessible_name=t("detail.response.filter_label"),
         )
-        for row in rows:
-            row_lay = QHBoxLayout()
-            row_lay.setSpacing(6)
-            for key, label in row:
-                btn = make_action_button(t(label), kind="secondary", size="sm")
-                btn.setToolTip(t("detail.response.filter_tip"))
-                btn.setCheckable(True)
-                btn.clicked.connect(lambda _checked=False, k=key: self.set_filter(k))
-                self._filter_buttons[key] = btn
-                row_lay.addWidget(btn)
-            row_lay.addStretch(1)
-            body.addLayout(row_lay)
+        self._filter_combo.setToolTip(t("detail.response.filter_tip"))
+        self._filter_combo.currentIndexChanged.connect(self._on_filter_changed)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+        filter_row.addWidget(make_small_body_label(t("detail.response.filter_label")))
+        filter_row.addWidget(self._filter_combo, 1)
+        body.addLayout(filter_row)
 
         tools = QHBoxLayout()
         tools.setSpacing(6)
@@ -517,11 +516,13 @@ class ResponseComposer(QWidget):
         self.schedule_arrows()
 
     def _apply_filter(self) -> None:
-        for key, btn in self._filter_buttons.items():
-            active = key == self._filter
-            btn.setCheckable(True)
-            btn.setChecked(active)
-            set_sheet(btn, "button", "primary" if active else "secondary")
+        index = self._filter_combo.findData(self._filter)
+        if index >= 0 and index != self._filter_combo.currentIndex():
+            self._filter_combo.blockSignals(True)
+            try:
+                self._filter_combo.setCurrentIndex(index)
+            finally:
+                self._filter_combo.blockSignals(False)
         for section in self._sections:
             sid = str(section.get("id") or "")
             card = self._cards.get(sid)
@@ -572,7 +573,7 @@ class ResponseComposer(QWidget):
         row = self._rows.get(section_id)
         if section is None or row is None:
             return
-        section["message"] = row.editor.toPlainText()
+        section["message"] = row.editor.message()
         card = self._cards.get(section_id)
         if card is not None:
             card.refresh_customized()
@@ -612,7 +613,7 @@ class ResponseComposer(QWidget):
         if row is not None:
             self._loading = True
             try:
-                row.editor.setPlainText(section_text(section))
+                row.editor.set_message(section_text(section))
             finally:
                 self._loading = False
         card = self._cards.get(section_id)
@@ -634,6 +635,11 @@ class ResponseComposer(QWidget):
         self._filter = key if key == "all" or key in CATEGORIES else "all"
         self._apply_filter()
         self.schedule_arrows()
+
+    def _on_filter_changed(self, index: int) -> None:
+        """Apply the severity chosen in the dropdown (dv-8n0q)."""
+        key = self._filter_combo.itemData(index)
+        self.set_filter(str(key) if key else "all")
 
     def set_highlights(self, enabled: bool) -> None:
         self._highlights = bool(enabled)

@@ -151,7 +151,8 @@ def test_unknown_file_types_row_wears_the_warning_face(qapp, tmp_path):
         target = None
         for r in rows:
             labels = [lbl.text() for lbl in r.findChildren(QLabel)]
-            if any("Unknown File Types" in text for text in labels):
+            tips = [lbl.toolTip() for lbl in r.findChildren(QLabel)]
+            if any("Unknown File Types" in text for text in labels + tips):
                 target = r
                 break
         assert target is not None, "the unknown-file-types row must be present"

@@ -26,16 +26,23 @@ class WorkflowSection(DetailState):
         try:
             if key == "response":
                 self._show_response_page()
-                return
-            self._show_review_page()
-            if key == "file_checks":
-                self._goto_section("_file_checks_heading")
-                if self._dl_btn is not None:
-                    self._dl_btn.setFocus()
-            else:  # dataset_checks
-                self._goto_section("_dataset_checks_heading")
-                if self._check_btn is not None:
-                    self._check_btn.setFocus()
+            else:
+                self._show_review_page()
+                if key == "file_checks":
+                    self._goto_section("_file_checks_heading")
+                    if self._dl_btn is not None:
+                        self._dl_btn.setFocus()
+                else:  # dataset_checks
+                    self._goto_section("_dataset_checks_heading")
+                    if self._check_btn is not None:
+                        self._check_btn.setFocus()
+        except Exception:
+            pass
+        # ``_show_review_page`` shades Dataset checks whenever it shows the
+        # review page, which overwrote the step just navigated to. Shade the
+        # pressed step last, once the page is on screen (dv-lzxm).
+        try:
+            self._rail.set_active_step(str(key))
         except Exception:
             pass
 

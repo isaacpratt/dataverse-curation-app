@@ -136,6 +136,11 @@ def _layout_holds_deep(layout, widget) -> bool:
         child = item.layout()
         if child is not None and _layout_holds_deep(child, widget):
             return True
+        # A wrapping host owns its own layout: the tools live one level in.
+        host = item.widget()
+        inner = host.layout() if host is not None else None
+        if inner is not None and _layout_holds_deep(inner, widget):
+            return True
     return False
 
 
@@ -162,7 +167,7 @@ def test_metadata_title_row_keeps_title_tip_summary_and_menus(detail):
     assert _layout_holds(title_row, detail._meta_summary), (
         "the completeness summary belongs in the metadata title row"
     )
-    assert _layout_holds(title_row, detail._load_meta_btn), (
+    assert _layout_holds_deep(title_row, detail._load_meta_btn), (
         "Load metadata belongs on the card's title row"
     )
     for widget in (detail._meta_filter, detail._profile_combo):

@@ -120,6 +120,61 @@ def test_filters_hide_the_other_severities(composer: Any) -> None:
     assert all(card.isVisible() for card in composer._cards.values())
 
 
+def test_severity_filter_is_one_dropdown(composer: Any) -> None:
+    """The three rows of filter buttons became one menu (dv-8n0q)."""
+    from PySide6.QtWidgets import QComboBox, QPushButton
+
+    assert isinstance(composer._filter_combo, QComboBox)
+    assert not hasattr(composer, "_filter_buttons")
+    labels = [composer._filter_combo.itemText(i) for i in range(composer._filter_combo.count())]
+    assert labels == [
+        "All",
+        "Errors",
+        "Warnings",
+        "Incomplete — required",
+        "Incomplete — recommended",
+    ]
+    # No filter button survives in the sidebar.
+    sidebar = composer._sidebar_card
+    assert not any(
+        isinstance(btn, QPushButton) and btn.text() in labels
+        for btn in sidebar.findChildren(QPushButton)
+    )
+    composer._filter_combo.setCurrentIndex(composer._filter_combo.findData("warning"))
+    assert [sid for sid, card in composer._cards.items() if card.isVisible()] == ["naming"]
+    assert composer._filter == "warning"
+
+
+def test_letter_chips_are_part_of_the_text(composer: Any) -> None:
+    """Chips and the section header ride in the row's own document (dv-u24z)."""
+    row = composer._rows["format"]
+    text = row.editor.toPlainText()
+    assert text.splitlines()[0] == "Error · file check · a.csv"
+    assert "a.csv is not a CSV table." in text
+    # The paragraph alone is what the section stores.
+    assert row.editor.message() == "a.csv is not a CSV table."
+    # A selection covering the whole row includes the chips.
+    row.editor.selectAll()
+    assert "Error · file check · a.csv" in row.editor.textCursor().selectedText().replace(
+        "\u2029", "\n"
+    )
+
+
+def test_copy_carries_the_chips_and_headers(composer: Any) -> None:
+    md = composer.text()
+    assert "**Error:** file check · a.csv — a.csv is not a CSV table." in md
+    assert "**Required:** metadata · Title" in md
+
+
+def test_letter_selection_uses_themed_ink(composer: Any) -> None:
+    """Both halves of the selection come from the role table (dv-y72w)."""
+    from ui.theme import role
+
+    sheet = composer._rows["title"].editor.styleSheet()
+    assert f"selection-background-color: {role('ACCENT_TINT')}" in sheet
+    assert f"selection-color: {role('TEXT_PRIMARY')}" in sheet
+
+
 def test_up_and_down_move_a_section(composer: Any) -> None:
     order = composer.section_order()
     composer.move_section(order[0], 1)

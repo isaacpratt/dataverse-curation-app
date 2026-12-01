@@ -829,7 +829,7 @@ def test_every_surface_retints_on_a_live_switch(qapp):
     column.addWidget(finding)
     row = QFrame()
     row.setObjectName("ResponseLetterRow")
-    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow")
+    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow", 0.32)
     column.addWidget(row)
     divider = QFrame()
     set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
