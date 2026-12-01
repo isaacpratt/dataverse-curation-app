@@ -36,12 +36,12 @@ def view(qapp, tmp_path):
         def files_dir(self, pid):
             return staged
 
-    class _StubEdit:
-        def toPlainText(self):
+    class _StubComposer:
+        def text(self):
             return "Dear depositor…"
 
     v._dl_mgr = _StubDl()  # type: ignore[assignment]
-    v._response_edit = _StubEdit()  # type: ignore[assignment]
+    v._response_composer = _StubComposer()  # type: ignore[assignment]
     v._state = lambda: __import__("curation.storage", fromlist=["x"]).open_state(cfg.app.workspace)  # type: ignore[method-assign]
 
     def _log(action, notes="", details=None):
@@ -67,8 +67,8 @@ def test_button_handler_writes_record(view):
     assert "Curation record written" in view._status_msgs[-1]
 
 
-def test_handler_survives_missing_response_edit(view):
-    del view._response_edit
+def test_handler_survives_missing_response_composer(view):
+    del view._response_composer
     view._on_export_record()
     base = view._dl_mgr.dataset_dir(view._pid) / "curation-record"
     record = next(iter(base.iterdir()))

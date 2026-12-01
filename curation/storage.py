@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS follow_ups (
     last_update TEXT DEFAULT '',
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS response_order (
+    dataset_id TEXT PRIMARY KEY,
+    order_json TEXT DEFAULT '[]',
+    updated_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_curation_actions_dataset
     ON curation_actions(dataset_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_curation_actions_action
@@ -372,6 +377,38 @@ class AppState:
                     str(note or ""),
                     _utcnow_iso(),
                 ),
+            )
+            self._conn.commit()
+
+    # -- response section order (composer) --------------------------------
+
+    def get_response_order(self, dataset_id: str) -> list[str]:
+        """Return the persisted section order for one dataset (empty when never saved)."""
+        cur = self._conn.execute(
+            "SELECT order_json FROM response_order WHERE dataset_id = ?",
+            (dataset_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return []
+        try:
+            order = json.loads(row["order_json"] or "[]")
+        except Exception:
+            return []
+        if not isinstance(order, list):
+            return []
+        return [str(item) for item in order if str(item)]
+
+    def set_response_order(self, dataset_id: str, order: list[str]) -> None:
+        """Upsert one dataset's section order (never raises)."""
+        payload = [str(item) for item in (order or []) if str(item)]
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO response_order (dataset_id, order_json, updated_at) "
+                "VALUES (?, ?, ?) "
+                "ON CONFLICT(dataset_id) DO UPDATE SET "
+                "order_json=excluded.order_json, updated_at=excluded.updated_at",
+                (dataset_id, json.dumps(payload, ensure_ascii=False), _utcnow_iso()),
             )
             self._conn.commit()
 

@@ -750,9 +750,10 @@ def test_every_surface_retints_on_a_live_switch(qapp):
 
     A small harness holds one of each sheet kind - page, card, band, rule,
     button, search field, line edit, checkbox, progress bar, list, table,
-    badge and chip - plus the three non-widget surfaces: a widget glyph, a
-    model-item glyph and the painted ring. One cycle, three app-stylesheet
-    swaps, ~30 widgets instead of the whole main window (dv-314).
+    badge, chip and the composer's letter text, finding card and row tint -
+    plus the three non-widget surfaces: a widget glyph, a model-item glyph
+    and the painted ring. One cycle, three app-stylesheet swaps, ~30 widgets
+    instead of the whole main window (dv-314).
 
     The real-window walk lives in ``probe_theme_switch.py``, which runs in
     the same gate. Keep this harness in step when a view gains a new kind
@@ -764,6 +765,7 @@ def test_every_surface_retints_on_a_live_switch(qapp):
         QFrame,
         QListWidget,
         QListWidgetItem,
+        QPlainTextEdit,
         QVBoxLayout,
         QWidget,
     )
@@ -818,6 +820,17 @@ def test_every_surface_retints_on_a_live_switch(qapp):
     band.setObjectName("HarnessBand")
     set_sheet(band, "band", "SURFACE_TINT", "BORDER_SUBTLE", selector="QFrame#HarnessBand")
     column.addWidget(band)
+    letter = QPlainTextEdit("Response letter")
+    set_sheet(letter, "response_text", 13, False)
+    column.addWidget(letter)
+    finding = QFrame()
+    finding.setObjectName("ResponseFindingCard")
+    set_sheet(finding, "response_card", "SURFACE_CARD", "BORDER_SUBTLE", "solid")
+    column.addWidget(finding)
+    row = QFrame()
+    row.setObjectName("ResponseLetterRow")
+    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow")
+    column.addWidget(row)
     divider = QFrame()
     set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
     column.addWidget(divider)
