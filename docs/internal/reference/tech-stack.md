@@ -26,10 +26,10 @@ Resolution marker: `python_full_version >= '3.11.5' and python_full_version < '3
 | `pyreadstat` | `1.2` | `1.3.8` |
 | `h5py` | `3.10` | `3.16.0` |
 | `netCDF4` | `1.6` | `1.7.5.1.post1` |
-| `lxml` | `4.9` | `6.1.3` |
+| `lxml` | `4.9` | `6.2.0` |
 | `Pillow` | `10.0` | `13.0.0` |
 | `tifffile` | `2023.9` | `2026.3.3` |
-| `pypdf` | `4.0` | `7.1.1` |
+| `pypdf` | `4.0` | `7.2.0` |
 | `chardet` | `5.2` | `7.7.0` |
 | `hush-scan` | `0.1.0,<0.2` | `0.1.0` |
 | `keyring` | `25.7.0` | `25.7.0` |
@@ -51,7 +51,7 @@ Resolution marker: `python_full_version >= '3.11.5' and python_full_version < '3
 | `pre-commit` | `4.0` | `4.7.0` |
 | `pytest-xdist` | `3.6` | `3.8.0` |
 | `import-linter` | `2.3` | `2.17` |
-| `zensical` | `0.0.53` | `0.1.3` |
+| `zensical` | `0.0.53` | `0.1.4` |
 | `pymarkdownlnt` | `0.9.26` | `0.9.42` |
 
 ## Platform and packaging
