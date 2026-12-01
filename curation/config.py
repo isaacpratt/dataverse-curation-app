@@ -34,16 +34,47 @@ KEYRING_SERVICE = "Dataverse Docent"
 CONFIG_SCHEMA_VERSION = 1
 
 
-try:  # optional, hard-imported but never fatal to the app at runtime
-    import keyring as _keyring
-except Exception:  # pragma: no cover - keyring absent entirely
-    _keyring = None  # type: ignore[assignment]
+class _LazyKeyring:
+    """Import the OS credential store only when a token operation needs it.
+
+    ``keyring`` pulls in ``jaraco.context`` (~60ms) at import time. A curator
+    whose token lives in config.json never needs the store, so defer the
+    import to the first operation. Tests replace ``_keyring`` wholesale, so
+    the proxy must keep the module-level name and its truthiness contract.
+    """
+
+    def __init__(self) -> None:
+        self._module: Any = None
+        self._resolved = False
+
+    def _resolve(self) -> Any:
+        if not self._resolved:
+            try:
+                import keyring
+
+                self._module = keyring
+            except Exception:
+                self._module = None
+            self._resolved = True
+        return self._module
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
+
+    def __bool__(self) -> bool:
+        return self._resolve() is not None
+
+
+_keyring = _LazyKeyring()
 
 
 PRESETS: dict[str, str] = {
     "Borealis Demo — demo.borealisdata.ca": "https://demo.borealisdata.ca",
     "Custom…": "",
 }
+
+
+_PRINCIPAL_CACHE: dict[str, str] = {}
 
 
 def _windows_owner_principal() -> str:
@@ -55,6 +86,10 @@ def _windows_owner_principal() -> str:
     may hold a plaintext token must never be granted to ``Everyone``.
     """
     import subprocess
+
+    cache_key = f"{os.environ.get('USERDOMAIN', '')}|{os.environ.get('USERNAME', '')}"
+    if cache_key in _PRINCIPAL_CACHE:
+        return _PRINCIPAL_CACHE[cache_key]
 
     domain = os.environ.get("USERDOMAIN", "").strip()
     user = os.environ.get("USERNAME", "").strip()
@@ -70,6 +105,7 @@ def _windows_owner_principal() -> str:
             principal = ""
     if not principal or principal.lower() in {"everyone", "users", "authenticated users", "*"}:
         raise RuntimeError("could not resolve the current Windows account")
+    _PRINCIPAL_CACHE[cache_key] = principal
     return principal
 
 
@@ -105,7 +141,7 @@ def _keyring_token(base_url: str) -> tuple[str, str]:
     ``error`` is a redaction-safe reason for a miss, so the caller can warn
     instead of silently running anonymous. Never raises.
     """
-    if _keyring is None:
+    if not _keyring:
         return "", "credential store unavailable"
     try:
         token = _keyring.get_password(KEYRING_SERVICE, str(base_url or "").rstrip("/") or "token")
@@ -535,7 +571,7 @@ class Config:
         token = self.dataverse.api_token
         persisted = token
         source = self.dataverse.api_token_source or "config"
-        if token and _keyring is not None:
+        if token and _keyring:
             try:
                 _keyring.set_password(KEYRING_SERVICE, kr_key, token)
                 return "", "keyring"
@@ -549,10 +585,13 @@ class Config:
                 except Exception:
                     pass
                 return token, "config"
-        if not token and _keyring is not None:
-            # Token cleared in Settings: drop the stale credential too.
+        if not token and _keyring:
+            # Token cleared in Settings: drop a stale credential, but do not
+            # pay for a delete when there is nothing stored. On domain or
+            # roaming profiles delete_password can block for seconds (dv-7cy8).
             try:
-                _keyring.delete_password(KEYRING_SERVICE, kr_key)
+                if _keyring.get_password(KEYRING_SERVICE, kr_key):
+                    _keyring.delete_password(KEYRING_SERVICE, kr_key)
             except Exception:
                 pass
         return persisted, source

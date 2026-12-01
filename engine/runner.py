@@ -74,6 +74,46 @@ def _check_description(check_cls: Any) -> str:
     return doc[:80] if doc else check_cls.check_id
 
 
+# Column-name fragments that suggest a quasi-identifier (dv-8492).
+_QI_FRAGMENTS = ("age", "sex", "gender", "postal", "zip", "dob", "birth", "date")
+
+
+def _count_pii_findings(files: list[Path]) -> int:
+    """Count sampled direct-identifier values across staged text files (dv-8492).
+
+    Reuses the format checks' detector (piigex + Canadian pack) on a bounded
+    sample per file. Never returns raw values — only a count.
+    """
+    from engine.checks._util import find_pii
+    from engine.constants import CAPS
+
+    total = 0
+    for path in files:
+        if path.suffix.lower() not in {".csv", ".tsv", ".txt", ".md", ".json", ".xml"}:
+            continue
+        try:
+            raw = path.read_bytes()[: CAPS.sample_bytes]
+        except OSError:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        total += len(find_pii(text))
+    return total
+
+
+def _has_quasi_identifier(variable_metadata: dict[str, Any] | None) -> bool:
+    """Whether the variable metadata names a quasi-identifier column (dv-8492)."""
+    if not isinstance(variable_metadata, dict):
+        return False
+    for _path, variables in variable_metadata.items():
+        if not isinstance(variables, dict):
+            continue
+        for name in variables:
+            low = str(name).lower()
+            if any(frag in low for frag in _QI_FRAGMENTS):
+                return True
+    return False
+
+
 def list_planned_checks(files: list[Path]) -> list[dict[str, Any]]:
     """Return the checks that will run for the given file list, with status.
 
@@ -175,6 +215,10 @@ def run_report(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg d
         except Exception:
             return False
 
+    # Sensitivity context (dv-8492): Q5/Q1 read these. PII density is a
+    # count of sampled values with a direct identifier, computed from the
+    # staged text/tabular files with the same detector the format checks use.
+    pii_finding_count = _count_pii_findings(files)
     dataset_context = {
         "inventory": inventory,
         "metadata": metadata,
@@ -184,6 +228,10 @@ def run_report(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg d
         # Per-ruleset settings a dataset-level check may need (README
         # section rules, dv-81q); None means "use the built-in defaults".
         "ruleset": ruleset,
+        # Sensitivity Q5/Q1 structural signals (dv-8492).
+        "pii_finding_count": pii_finding_count,
+        "quasi_identifier": _has_quasi_identifier(variable_metadata),
+        "small_cell": False,  # requires a full k-anonymity pass; deferred
     }
     _report_progress(
         f"Found {len(files)} file(s), starting {len(dataset_level_checks())} dataset-level check(s)…"

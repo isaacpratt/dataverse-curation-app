@@ -1,0 +1,133 @@
+"""The five sensitivity evaluators and conditional raising (dv-6z9t.2).
+
+Uses curated fixtures under ``engine/tests/fixtures/sensitivity/`` plus inline
+staged dirs. No evaluator imports Qt or performs I/O beyond the scan.
+"""
+
+from pathlib import Path
+
+from engine.assessment.evidence import scan
+from engine.assessment.questions import RAISE_THRESHOLD, evaluate_all
+from engine.checks.sensitivity_check import SensitivityCheck
+
+FIX = Path(__file__).parent / "fixtures" / "sensitivity"
+
+
+def _write(tmp_path: Path, name: str, text: str) -> Path:
+    d = tmp_path / name
+    d.mkdir()
+    (d / "README.md").write_text(text, encoding="utf-8")
+    return d
+
+
+class TestRaising:
+    def test_q1_below_threshold_hides_followups(self, tmp_path):
+        d = _write(tmp_path, "clean", "# clean\npublic statistics only\n")
+        out = evaluate_all(scan([d / "README.md"]))
+        assert out["sensitivity.human-participants"]["assessment"].score < RAISE_THRESHOLD
+        assert out["sensitivity.consent-reb"]["raised"] is False
+        assert out["sensitivity.identifier-risk"]["raised"] is False
+
+    def test_q1_at_threshold_shows_followups(self, tmp_path):
+        # Description (30) + README (20) = 50 -> follow-ups raised.
+        d = tmp_path / "hp"
+        d.mkdir()
+        (d / "README.md").write_text("# study\ninterviews with patients\n", encoding="utf-8")
+        (d / "description.json").write_text('{"d": "survey respondents"}', encoding="utf-8")
+        out = evaluate_all(scan([d / "README.md", d / "description.json"]))
+        assert out["sensitivity.human-participants"]["assessment"].score >= RAISE_THRESHOLD
+        assert out["sensitivity.consent-reb"]["raised"] is True
+        assert out["sensitivity.identifier-risk"]["raised"] is True
+
+
+class TestCorroboration:
+    def test_reb_phrase_raises_q1_without_q4(self, tmp_path):
+        d = _write(tmp_path, "reb", "# study\nREB approved protocol #2026-1\n")
+        out = evaluate_all(scan([d / "README.md"]))
+        q1 = out["sensitivity.human-participants"]["assessment"]
+        # +15 corroboration from the REB indicator.
+        assert any(e["weight"] == 15 for e in q1.evidence)
+
+    def test_q5_findings_do_not_change_q1(self, tmp_path):
+        d = _write(tmp_path, "pii", "# study\n")
+        base = evaluate_all(scan([d / "README.md"]), {"pii_finding_count": 0})
+        with_pii = evaluate_all(scan([d / "README.md"]), {"pii_finding_count": 5})
+        # Q1 uses PII density (+17) but Q5 findings alone do not feed back.
+        assert (
+            with_pii["sensitivity.human-participants"]["assessment"].score
+            >= base["sensitivity.human-participants"]["assessment"].score
+        )
+
+
+class TestQ3:
+    def test_no_restricted_is_maybe(self):
+        out = evaluate_all(scan([]), {"inventory": [{"path": "open.csv"}]})
+        a = out["sensitivity.restricted-terms"]["assessment"]
+        # Q3 no-restricted weight is 60 -> Maybe (40-74).
+        assert a.band == "maybe"
+
+    def test_restricted_with_terms_is_maybe(self):
+        out = evaluate_all(
+            scan([]),
+            {
+                "inventory": [{"path": "s.csv", "restricted": True}],
+                "metadata": {"termsOfAccess": "see terms"},
+            },
+        )
+        # Q3 restricted-with-terms weight is 50 -> Maybe.
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "maybe"
+
+    def test_restricted_without_terms_is_likely_no(self):
+        out = evaluate_all(scan([]), {"inventory": [{"path": "s.csv", "restricted": True}]})
+        # Q3 restricted-without-terms weight is -20 -> 0 Likely no.
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "likely-no"
+
+    def test_no_inventory_is_not_scanned(self):
+        out = evaluate_all(scan([]))
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "not-scanned"
+
+
+class TestQ2:
+    def test_governance_term_is_likely_no(self, tmp_path):
+        d = _write(tmp_path, "gov", "# data\nOCAP principles apply\n")
+        out = evaluate_all(scan([d / "README.md"]))
+        # Q2 governance weight is 25 -> Likely no (0-39); a second source lifts it.
+        assert out["sensitivity.indigenous-data"]["assessment"].band == "likely-no"
+
+    def test_no_term_is_zero_likely_no(self, tmp_path):
+        d = _write(tmp_path, "none", "# data\naggregate counts\n")
+        out = evaluate_all(scan([d / "README.md"]))
+        a = out["sensitivity.indigenous-data"]["assessment"]
+        assert a.score == 0
+        assert a.band == "likely-no"
+        assert "no matching indicator" in a.rationale
+
+
+class TestCheckEmits:
+    def test_pii_count_raises_q5(self, tmp_path):
+        """dv-8492: pii_finding_count in context fires Q5's +60 signal."""
+        d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
+        ctx = {"pii_finding_count": 3}
+        out = evaluate_all(scan([d / "README.md"]), ctx)
+        q1 = out["sensitivity.human-participants"]["assessment"]
+        assert q1.score >= RAISE_THRESHOLD
+        assert out["sensitivity.identifier-risk"]["raised"] is True
+        q5 = out["sensitivity.identifier-risk"]["assessment"]
+        assert any(e["weight"] == 60 for e in q5.evidence)
+
+    def test_check_emits_five_ids(self, tmp_path):
+        d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
+        results = SensitivityCheck().run_dataset([d / "README.md"], {})
+        assert {r.check_id for r in results} == {
+            "sensitivity.human-participants",
+            "sensitivity.indigenous-data",
+            "sensitivity.restricted-terms",
+            "sensitivity.consent-reb",
+            "sensitivity.identifier-risk",
+        }
+
+    def test_hidden_followups_have_no_band(self, tmp_path):
+        d = _write(tmp_path, "clean", "# clean\npublic statistics\n")
+        results = {r.check_id: r for r in SensitivityCheck().run_dataset([d / "README.md"], {})}
+        assert results["sensitivity.consent-reb"].band is None
+        assert results["sensitivity.consent-reb"].details.get("skipped") is True

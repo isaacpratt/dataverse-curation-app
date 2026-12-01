@@ -24,6 +24,7 @@ DATASET_CHECKS = {
     "inventory.extensions",
     "metadata.readme_sections",
     "metadata.var_coverage",
+    "sensitivity.questions",
 }
 
 
@@ -65,7 +66,7 @@ def test_the_registry_refuses_a_check_without_a_scope():
     assert "test.no_scope" not in target, "the half-built registry is untouched"
 
 
-def test_the_dataset_check_set_is_exactly_these_four():
+def test_the_dataset_check_set_is_exactly_these_five():
     """A re-classification has to be deliberate, not a side effect."""
     assert {cls.check_id for cls in dataset_level_checks()} == DATASET_CHECKS
 

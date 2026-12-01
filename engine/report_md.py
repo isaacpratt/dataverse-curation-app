@@ -46,6 +46,21 @@ def _fmt_value(value: Any, depth: int = 0) -> str:
     return repr(value) if not isinstance(value, str) else value
 
 
+def _assessment_line(result: Any) -> str | None:
+    """One summary line for a scored assessment, or None when unscored."""
+    score = getattr(result, "score", None)
+    if score is None:
+        return None
+    band = str(getattr(result, "band", "") or "")
+    basis = getattr(result, "basis", None)
+    parts = [f"Score: {score}/100"]
+    if band:
+        parts.append(f"Band: {band}")
+    if basis is not None:
+        parts.append(f"Basis: {basis}%")
+    return "; ".join(parts)
+
+
 def _details_lines(details: dict[str, Any]) -> list[str]:
     lines = []
     for key in sorted(details):
@@ -100,10 +115,12 @@ def _summary_lines(report: DatasetReport) -> list[str]:
 
 
 def _check_table(results: list[Any]) -> list[str]:
-    lines = ["| Check | Result | Message |", "| --- | --- | --- |"]
+    lines = ["| Check | Result | Score | Message |", "| --- | --- | --- | --- |"]
     for result in results:
         msg = result.message.replace("|", "\\|").replace("\n", " ")
-        lines.append(f"| `{result.check_id}` | {_badge(result)} | {msg} |")
+        score = getattr(result, "score", None)
+        score_cell = "" if score is None else f"{score}/100 ({getattr(result, 'band', '') or ''})"
+        lines.append(f"| `{result.check_id}` | {_badge(result)} | {score_cell} | {msg} |")
     return lines
 
 
@@ -116,6 +133,9 @@ def _dataset_lines(report: DatasetReport) -> list[str]:
     for result in report.dataset_checks:
         sub = _details_lines(result.details or {})
         guide = _guidance_lines(result)
+        assessment = _assessment_line(result)
+        if assessment:
+            sub = [f"  - {assessment}", *sub]
         if sub or guide:
             lines.append(f"### `{result.check_id}` details")
             lines.append("")

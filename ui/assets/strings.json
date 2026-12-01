@@ -949,6 +949,9 @@
       "fix_requested": "Fix requested",
       "wontfix": "Won't fix",
       "blocked": "Blocked",
+      "checked_no": "Checked and no",
+      "checked_yes": "Checked and yes",
+      "information_requested": "Information requested",
       "clear": "Clear disposition",
       "note_action": "Note",
       "note_title": "Finding note",
@@ -969,16 +972,16 @@
       "failed": "Could not write the variable-dictionary draft:\n{exc}"
     },
     "sensitivity": {
-      "title": "Sensitivity & ethics review",
-      "tip": "The human judgments the automated PII and access scans cannot make. Answers persist per dataset; a collection whose ruleset requires this review blocks Approve until it is complete.",
-      "answer_unset": "Unanswered",
-      "answer_yes": "Yes",
-      "answer_no": "No",
-      "suggested": "Suggested: {value}",
-      "status_caption": "{answered} of {total} questions answered",
-      "log_note": "{answered} of {total} answered",
       "gate_title": "Sensitivity review incomplete",
-      "gate_body": "This collection's ruleset requires the sensitivity & ethics review before approval. {answered} of {total} questions answered — complete the review above, then commit again."
+      "gate_body": "This collection's ruleset requires the sensitivity & ethics review to be signed off before approval. {answered} of {total} questions have a disposition — record one above, then commit again.",
+      "chip": "Evaluated as {score}% {band}",
+      "band_likely_no": "Likely no",
+      "band_maybe": "Maybe – review",
+      "band_likely_yes": "Likely yes",
+      "band_not_scanned": "Not scanned",
+      "basis": "Basis {basis}%",
+      "evidence_toggle": "Evidence",
+      "disposition_tip": "Record your sign-off for this question; the choice survives re-runs."
     },
     "follow_up": {
       "awaiting": "Revisions requested — awaiting the depositor since {date}.",

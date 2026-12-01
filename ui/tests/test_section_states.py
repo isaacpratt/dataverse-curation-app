@@ -208,10 +208,8 @@ def test_actions_sensitivity_helpers(detail: Any) -> None:
     blocked, reason = detail._sensitivity_blocks()
     assert isinstance(blocked, bool)
     assert isinstance(reason, str)
-    suggestions = detail._sensitivity_suggestions()
-    assert isinstance(suggestions, dict)
-    detail._refresh_sensitivity_card()
-    detail._refresh_sensitivity_status()
+    state = detail._sensitivity_verdict_state()
+    assert state is None or isinstance(state, dict)
     detail._refresh_follow_up()
 
 

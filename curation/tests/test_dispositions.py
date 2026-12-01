@@ -100,7 +100,10 @@ class TestStorageRoundTrip:
         st.close()
 
     def test_resolved_set(self):
-        assert frozenset({"acknowledged", "wontfix"}) == RESOLVED_DISPOSITIONS
+        assert (
+            frozenset({"acknowledged", "wontfix", "checked-no", "checked-yes"})
+            == RESOLVED_DISPOSITIONS
+        )
 
 
 # ------------------------------------------------------- response draft

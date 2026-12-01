@@ -113,10 +113,20 @@ rather than half-applied.
 """
 
 
-DISPOSITION_TOKENS = ("", "acknowledged", "fix-requested", "wontfix", "blocked")
+DISPOSITION_TOKENS = (
+    "",
+    "acknowledged",
+    "fix-requested",
+    "wontfix",
+    "blocked",
+    # Sensitivity sign-off vocabulary (dv-6z9t.7).
+    "checked-no",
+    "checked-yes",
+    "information-requested",
+)
 
 
-RESOLVED_DISPOSITIONS = frozenset({"acknowledged", "wontfix"})
+RESOLVED_DISPOSITIONS = frozenset({"acknowledged", "wontfix", "checked-no", "checked-yes"})
 
 
 def finding_key(check_id: str, path: str = "", message: str = "") -> str:
@@ -337,6 +347,10 @@ class AppState:
             answers = {}
         if not isinstance(answers, dict):
             answers = {}
+        # Read aliases only (dv-6z9t.1): consent-irb loads as consent-reb.
+        from curation.sensitivity import normalize_answers
+
+        answers = normalize_answers(answers)
         return {
             "answers": answers,
             "note": str(row["note"] or ""),
@@ -347,7 +361,9 @@ class AppState:
         self, dataset_id: str, answers: dict[str, Any], note: str = ""
     ) -> None:
         """Upsert one dataset's sensitivity questionnaire (never raises)."""
-        payload = {str(k): str(v or "") for k, v in (answers or {}).items()}
+        from curation.sensitivity import normalize_answers
+
+        payload = {str(k): str(v or "") for k, v in normalize_answers(answers).items()}
         with self._lock:
             self._conn.execute(
                 "INSERT INTO sensitivity_reviews "

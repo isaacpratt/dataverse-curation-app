@@ -129,8 +129,16 @@ bd dolt push          # Push beads data to remote
 
 ## Testing
 
-Gate before handoff; run from the repository root when code (not docs-only) changed:
+Gate before handoff; run from the repository root when code (not docs-only) changed. The
+local gate must match the CI `gate / test` job (`.github/workflows/gate.yml`) — every
+blocking step below is enforced there, so a step skipped locally fails in CI:
 
+- `uv lock --check` — the lockfile is current; `uv sync --locked --group dev` installs from it
+- `uv run --group dev pre-commit run --all-files` (or `uv run poe hooks`) — commit hygiene: end-of-file, trailing whitespace, merge markers, codespell, ruff. `core.hooksPath` is beads-managed, so hooks are not auto-installed — run this manually or rely on CI
+- `uv run poe format-check` — `ruff format --check`; `uv run poe fmt` applies it
+- `uv run --group dev python -m ruff check .` (or `uv run poe lint`) — lint
+- `uv run --group dev actionlint` — GitHub workflow lint
+- `uv run --group dev python tools/audit/audit_deps.py` — dependency vulnerability scan (OSV over `uv.lock`)
 - `uv run pytest -q` — must exit 0. The default run is the repository's own suite: the parity tests that read the sibling `CUR_Res_CurationTools` clone carry the `samples` marker and are deselected, so the same tests run on every machine
 - Live-theme coverage is split: `ui/tests/test_dark_mode.py` makes one light→dark→light switch over a small harness holding one of each scoped sheet kind, while `python tools/probes/probe_theme_switch.py` is the real-window check (page backgrounds, cards, bands, badges, item glyphs, ring). Both are gates — pytest alone does not exercise every view's scoped sheet. Keep the harness in step when a view gains a new sheet kind
 - `uv run poe samples` — the opt-in parity run against that sample data (skipped when the clone is absent). Not part of the gate: CI has no such clone, and a gate whose result depends on a developer's disk is not a gate
@@ -138,9 +146,12 @@ Gate before handoff; run from the repository root when code (not docs-only) chan
 - `uv run poe cover-ui` — UI-only coverage on `ui/tests/` with four workers, against its own ratcheting floor (currently 71; see `pyproject.toml`). Raise the floor with real view tests, never by widening the measure; the CI Gate runs the same task
 - `uv run poe typecheck` — must report `Success: no issues found`; the scope is `[tool.mypy] files` (`engine/`, `curation/`, `tools/tests`, `ui/`, `main.py`), so run bare `uv run mypy`. Every application module — `ui.*` included — is checked under full `--strict`; only the four test packages relax three "you must annotate" rules (`disallow_untyped_defs`, `disallow_incomplete_defs`, `disallow_untyped_decorators`), while `check_untyped_defs` and every shape check stay on (ADR 0008)
 - `uv run poe contracts` — import-linter contracts must stay green: `engine/` and `curation/` may not import `ui/` or `PySide6`, and the operational helpers in `tools/` may not import `ui/` (the UI probes are the documented exception)
-- `python tools/probes/run_all.py` — must end with `all N probes passed`; mandatory for UI/theme changes, and cheap enough to always run
+- `uv run --group dev python -m compileall -q engine curation ui main.py` — compile check
+- `uv run --group dev python main.py --headless --help` — headless smoke (the Linux job also runs a staged CSV/PII probe)
+- `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 22); mandatory for UI/theme changes, and cheap enough to always run
 - headless box? set `QT_QPA_PLATFORM=offscreen` first, or the probes fail for the wrong reason
 - probes run against a throwaway temp workspace (see `tools/probes/README.md`) — never against the configured instance or the real `workspace/table_layout.json`
+- `uv run poe complexity` is advisory in CI (uploaded as an artefact, non-blocking); run it when touching hot paths
 - docs-only changes need neither
 
 ## Non-Interactive Shell Commands
@@ -308,6 +319,10 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 ## Bead creation
 
 Use `.beads/templates/bead-creation.md` for every new bead. Before creating: `bd list` + `bd search` for dedup, confirm the item is still open (closed items are in beads, not `docs/internal/explanation/design-records/index.md` — never re-create them), set type/priority, and order children with `bd dep add` so `bv` shows the work order. Descriptions are self-contained markdown: Outcome → Context (with file/section anchors) → Hooks → Tests (unit + e2e/probe, with what passing looks like). One bead, one outcome — split sequencing into separate beads. After creating, `bd show <id>` and fix anything that needs context you had to remember.
+
+For agent-written beads, identity goes in the Dolt audit trail: pass `--actor <session id>` (the `ses_…` id of the session doing the work) when creating or claiming a bead, e.g. `bd create … --actor ses_… --json` and `bd update <id> --claim --actor ses_… --json`. Without it the actor defaults to the git user name, which cannot tell which session claimed the work.
+
+When closing a bead, name the worktree the work happened in at the start of `--reason`: `bd close <id> --reason "Done in fix/ui-build-polish: <what landed>" --actor ses_…`. Use `Done in …:` rather than a bare `Done:` so a future reader can find the branch/worktree that carried the change, even after it is pruned. For work done in the main checkout, name it explicitly (`Done in master: …`) rather than leaving the worktree out.
 
 ## License
 

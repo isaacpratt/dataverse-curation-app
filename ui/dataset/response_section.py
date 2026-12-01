@@ -61,9 +61,6 @@ class ResponseSection(DetailState):
         )
         lay.addWidget(self._response_composer)
 
-        self._sensitivity_card = self._build_sensitivity_card()
-        lay.addWidget(self._sensitivity_card)
-
         # Assessment Action (moved from the review-page sidebar): the
         # response workflow reads left-to-right, top-to-bottom —
         # checklist → draft → decision — so the commit step lives here.

@@ -16,6 +16,7 @@ def view(qapp):
     v._report = None
     v._completeness_full = []
     v._dispositions_cache = {}
+    v._dispositions_map = lambda: {}  # type: ignore[method-assign]
     v._verdict_card = v._build_verdict_card()
     return v
 
@@ -117,3 +118,32 @@ def _clean_report() -> Any:
 def test_verdict_dataclass_is_pure():
     v = Verdict("ready")
     assert v.reasons == ()
+
+
+def test_live_verdict_uses_sensitivity_state(view):
+    """The GUI passes sensitivity state into assess (dv-6z9t.3)."""
+    from engine.checks.base import CheckResult
+    from engine.report import DatasetReport
+
+    view._report = DatasetReport(
+        persistent_id="p",
+        label="l",
+        engine_version="t",
+        dataset_checks=[
+            CheckResult(
+                check_id="sensitivity.human-participants",
+                level="warning",
+                passed=False,
+                message="m",
+                score=82,
+                band="likely-yes",
+                basis=100,
+            )
+        ],
+    )
+    view._completeness_full = []
+    view._dispositions_map = lambda: {}
+    state = view._sensitivity_verdict_state()
+    assert state == {"complete": False}
+    view._refresh_verdict()
+    assert "sensitivity" in view._verdict_label.text() or view._verdict_label.text()

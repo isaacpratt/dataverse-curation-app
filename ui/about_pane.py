@@ -84,6 +84,7 @@ def _build_provenance() -> tuple[str, str]:
             ["git", "rev-parse", "--short", "HEAD"],
             cwd=str(repo_root),
             stderr=_subprocess.DEVNULL,
+            timeout=5,
         )
         sha = out.decode().strip() or "dev"
     except Exception:
@@ -143,6 +144,7 @@ class AboutPane(QWidget):
         # Scoped to self: a bare `background` rule would act subtree-wide
         # and override app-level backgrounds below this pane.
         self.setObjectName("AboutPane")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         set_sheet(self, "page_background", ("AboutPane",))
 
         # Updates section state (the feed logic lives in ui/updater.py).
