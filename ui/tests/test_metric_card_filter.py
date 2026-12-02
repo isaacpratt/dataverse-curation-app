@@ -60,19 +60,15 @@ def test_in_progress_card_counts_and_filters_any_label(win, monkeypatch):
         dash._apply_filter()
 
 
-def test_in_progress_never_calls_the_decided_cache(win, monkeypatch):
-    """The In Progress card/filter must not consult _decided_ids at all."""
+def test_in_progress_counts_labels_not_decisions(win, monkeypatch):
+    """In Progress is the labelled count; no decision cache is involved (dv-dgjp)."""
     dash = win._dashboard
-
-    def _boom(ws):
-        raise AssertionError("_decided_ids must not be called by the count or the filter")
-
-    monkeypatch.setattr("ui.dashboard._decided_ids", _boom)
-    monkeypatch.setattr(dash, "_decided_cache", None)
     dash._all_datasets = _labelled_rows()
     monkeypatch.setattr(dash, "_crawled", True)
     monkeypatch.setattr(dash, "_worker", None)
+    assert not hasattr(dash, "_decided_cache"), "the decision cache is gone"
     dash._update_metrics()
+    assert [_mval(c) for c in dash._metric_cards][2] == "2"
     try:
         dash._on_metric_clicked("progress")
         dash._apply_filter()
@@ -81,8 +77,6 @@ def test_in_progress_never_calls_the_decided_cache(win, monkeypatch):
         dash._labelled_only = False
         dash._state_filter.setCurrentIndex(0)
         dash._apply_filter()
-    # restore the shared window's real cache for later tests
-    monkeypatch.undo()
 
 
 def test_press_on_the_card_applies_its_filter(win, monkeypatch):
@@ -103,7 +97,8 @@ def test_press_on_the_card_applies_its_filter(win, monkeypatch):
     )
     handled = dash.eventFilter(card, press)
     assert handled is True
-    assert {d["persistent_id"] for d in dash._datasets} == {"p1", "p2"}
+    # Pending is drafts only now (dv-dgjp): the in-review row is not included.
+    assert {d["persistent_id"] for d in dash._datasets} == {"p1"}
 
 
 def test_theme_paints_a_metric_card_hover_state():

@@ -88,7 +88,9 @@ def test_rail_is_a_white_band_with_rule_spacing_and_shadow(qapp, tmp_path):
         top = view._rail.parentWidget()
         assert top is not None
         assert top.layout() is not None
-        assert top.layout().contentsMargins().top() > 0
+        # Flush under the nav: no card-coloured strip above the rail, so the
+        # shadow falls on the page (dv-ttd7, dv-ux0z).
+        assert top.layout().contentsMargins().top() == 0
     finally:
         view.close()
         view.deleteLater()
@@ -282,30 +284,33 @@ def test_checks_content_fits_beside_an_open_sidebar(qapp, tmp_path):
         view.deleteLater()
 
 
-def test_rail_band_above_the_tab_rail_is_card_coloured(qapp, tmp_path):
-    """The strip around the rail wears the rail's surface, not the page (dv-4dhk)."""
+def test_rail_band_above_the_tab_rail_is_page_coloured(qapp, tmp_path):
+    """The strip around the rail is the page, so the rail's shadow fades into it (dv-ux0z)."""
     from ui.theme import role
 
     view = _view(qapp, tmp_path)
     try:
         top = view._rail.parentWidget()
         assert top is not None
-        assert role("SURFACE_CARD") in top.styleSheet()
+        assert role("SURFACE_PAGE") in top.styleSheet()
+        # The band itself is still the card surface.
+        assert role("SURFACE_CARD") in view._rail.styleSheet()
     finally:
         view.close()
         view.deleteLater()
 
 
 def test_sidebar_card_corners_are_not_painted_over(qapp, tmp_path):
-    """The tab widget is inset, and the end tabs round their outer corners (dv-f9ii)."""
+    """The card radius carries the corners and the end tabs follow it (dv-f9ii, dv-qmpp)."""
     from ui.theme import RADIUS_LG, global_qss
 
     view = _view(qapp, tmp_path)
     try:
+        # No inset ring around the tab strip: it read as a second outline.
         margins = view._side_card.layout().contentsMargins()
-        assert margins.left() > 0
-        assert margins.right() > 0
-        assert margins.bottom() > 0
+        assert margins.left() == 0
+        assert margins.right() == 0
+        assert margins.top() == 0
         sheet = global_qss("light")
         assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
         assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
@@ -394,3 +399,111 @@ def test_settings_general_fits_without_a_page_scrollbar(win, qapp):
         f"Settings forces a page scrollbar: viewport {scroll.viewport().height()}, "
         f"pane {win._settings.sizeHint().height()}"
     )
+
+
+# -- 2026-12-02 UI polish batch ------------------------------------------------
+
+
+def test_header_gap_between_chips_and_title_is_eight(qapp, tmp_path):
+    """The DOI row and the title are one block with an 8px gap (dv-4f43)."""
+    view = _view(qapp, tmp_path)
+    try:
+        header = view._header_group
+        chips = header.layout().itemAt(0).widget()
+        title_row = header.layout().itemAt(1)
+        assert chips is not None
+        assert title_row is not None
+        gap = title_row.geometry().top() - (chips.geometry().top() + chips.height())
+        assert gap == 8, gap
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_dataset_scrollbar_lane_is_page_coloured(qapp, tmp_path):
+    """No white strip down the window edge beside the cards (dv-hrb0)."""
+    from ui.theme import role
+
+    view = _view(qapp, tmp_path)
+    try:
+        sheet = view._scroll.styleSheet()
+        assert role("SURFACE_PAGE") in sheet
+        assert "QScrollBar" in sheet
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_rail_tabs_share_the_nav_button_face(qapp, tmp_path):
+    """One builder for the rail tabs and the top nav (dv-9njt)."""
+    from ui.theme import button_qss, workflow_step_qss
+
+    light = workflow_step_qss("nav", active=False, theme="light")
+    assert light == button_qss("nav", selector="QPushButton#WorkflowStep", theme="light")
+    active = workflow_step_qss("nav", active=True, theme="dark")
+    assert active == button_qss("nav-active", selector="QPushButton#WorkflowStep", theme="dark")
+
+
+def test_focus_ring_is_drawn_inside_the_control_edge():
+    """A positive outline offset put the ring around the text (dv-ka0v)."""
+    from ui.theme import global_qss
+
+    sheet = global_qss("light")
+    assert "outline-offset: -2px;" in sheet
+    assert "outline-offset: 2px;" not in sheet
+
+
+def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
+    """Open: the close button is right of the tabs. Closed: it is in the header."""
+    from PySide6.QtCore import Qt
+
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view._sync_sidebar()
+        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is view._sidebar_toggle_btn
+        view._sidebar_user_collapsed = True
+        view._sync_sidebar()
+        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
+        assert view._sidebar_toggle_btn.parentWidget() is view._actions_host
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_log_page_is_a_standard_card(qapp):
+    """The log body lives in a card and the controls in its header (dv-4f26)."""
+    from PySide6.QtWidgets import QFrame
+
+    from ui.log_panel import LogPage
+
+    page = LogPage()
+    try:
+        card = page._card
+        assert isinstance(card, QFrame)
+        assert card.objectName() == "Card"
+        top = card.findChild(QFrame, "CardTopBar")
+        assert top is not None
+        assert page._search.parentWidget() is top or page._search.isAncestorOf(top) is False
+        assert top.isAncestorOf(page._search)
+        assert top.isAncestorOf(page._live_btn)
+        assert card.isAncestorOf(page._view)
+    finally:
+        page.close()
+        page.deleteLater()
+
+
+def test_settings_footer_has_no_hairline(qapp, tmp_path, monkeypatch):
+    """Settings closes with the content; Review configuration keeps the rule (dv-df8s)."""
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        assert "border-top" not in pane._footer.styleSheet()
+    finally:
+        pane.close()
+        pane.deleteLater()

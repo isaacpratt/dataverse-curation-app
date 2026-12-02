@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -61,13 +62,13 @@ class FilesSection(DetailState):
         # search, status filter, Verify files, Open folder, Collapse all,
         # Draft dict and Reset all live on the card header row.
         self._open_folder_btn = make_action_button(
-            t("detail.files.open_folder"), kind="secondary", size="md"
+            t("detail.files.open_folder"), kind="cell", size="sm"
         )
         self._open_folder_btn.setToolTip(t("detail.files.open_folder_tip"))
         self._open_folder_btn.clicked.connect(self._on_open_folder)
         # Expand/Collapse all toggle for the folder > file > check tree.
         self._expand_btn = make_action_button(
-            t("detail.files.collapse_all"), kind="secondary", size="md"
+            t("detail.files.collapse_all"), kind="cell", size="sm"
         )
         self._expand_btn.setToolTip(t("detail.files.expand_tip"))
         self._expand_btn.clicked.connect(self._on_toggle_expand_all)
@@ -79,22 +80,19 @@ class FilesSection(DetailState):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # The title bar carries the title + (i); every tool sits under it.
-        # The filters keep one line (the search field stretches); the action
-        # buttons ride in a WrapRow, so a narrow column starts a second line
-        # instead of forcing the page sideways (dv-6itf).
-        tools_lay = QVBoxLayout()
+        # The title bar carries the title + (i); every tool rides on the same
+        # row (dv-bgqt): the search field is the stretchy item and the action
+        # buttons are the compact cell face, so the header stays one line at
+        # the 960px floor instead of stacking a filter row above a button row.
+        tools_lay = QHBoxLayout()
         tools_lay.setContentsMargins(0, 0, 0, 0)
-        tools_lay.setSpacing(6)
-        filter_row = QHBoxLayout()
-        filter_row.setContentsMargins(0, 0, 0, 0)
-        filter_row.setSpacing(6)
+        tools_lay.setSpacing(5)
         self._file_filter = make_search_field(
-            t("detail.files.filter_placeholder"), height=36, min_width=90
+            t("detail.files.filter_placeholder"), height=32, min_width=40
         )
         self._file_filter.setAccessibleName(t("detail.files.filter_placeholder"))
         self._file_filter.textChanged.connect(self._on_file_filter)
-        filter_row.addWidget(self._file_filter, 1)
+        tools_lay.addWidget(self._file_filter, 1)
         self._scan_filter = make_combo(
             [
                 (label, key)
@@ -108,14 +106,21 @@ class FilesSection(DetailState):
                     (t("detail.files.filter_no_check"), "unchecked"),
                 ]
             ],
-            height=36,
-            min_width=110,
+            height=32,
+            min_width=90,
         )
         self._scan_filter.currentIndexChanged.connect(lambda _i: self._apply_file_filter_internal())
-        filter_row.addWidget(self._scan_filter)
-        tools_lay.addLayout(filter_row)
-        # The action buttons ride in a wrapping row: at a narrow column they
-        # start a second line instead of widening the page (dv-6itf).
+        # A combo sized to its longest option ("No check") would reserve more
+        # width than the header has at 960 (dv-bgqt): the floor comes from a
+        # content length, not from the items (the metadata filter's pattern).
+        self._scan_filter.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._scan_filter.setMinimumContentsLength(6)
+        self._scan_filter.setMaximumWidth(120)
+        tools_lay.addWidget(self._scan_filter)
+        # The action buttons keep their labels but take the compact cell face
+        # (0 8px padding, small text) so all five fit beside the filters.
         self._tools_wrap = WrapRow()
         tools_lay.addWidget(self._tools_wrap)
         # Verify files button (created by the page, passed in)
@@ -127,19 +132,17 @@ class FilesSection(DetailState):
         # Variable-dictionary draft (dv-tfy): one CSV per tabular file from
         # the variable metadata the coverage check fetched.
         self._dictionary_btn = make_action_button(
-            t("detail.dictionary.action"), kind="secondary", size="md"
+            t("detail.dictionary.action"), kind="cell", size="sm"
         )
         self._dictionary_btn.setToolTip(t("detail.dictionary.tip"))
         self._dictionary_btn.clicked.connect(self._on_draft_dictionary)
         self._tools_wrap.add(self._dictionary_btn)
         # Reset button - standard action button (dv-3d0.5), not a ghost icon.
-        self._file_reset_btn = make_action_button(t("common.reset"), kind="secondary", size="md")
+        self._file_reset_btn = make_action_button(t("common.reset"), kind="cell", size="sm")
         self._file_reset_btn.setToolTip(t("detail.files.reset_columns_tip"))
         self._file_reset_btn.setAccessibleName(t("detail.files.reset_columns_a11y"))
         self._file_reset_btn.clicked.connect(self._on_reset_file_view)
         self._tools_wrap.add(self._file_reset_btn)
-        # The tools row rides on the card header; the trailing stretch is
-        # the header's own, so no second stretch is added here.
         # The tools row IS the card header's trailing content: reparent the
         # widgets into the header layout (a layout can only have one parent).
         header_lay.addLayout(tools_lay)

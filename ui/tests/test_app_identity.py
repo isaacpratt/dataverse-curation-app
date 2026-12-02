@@ -47,6 +47,21 @@ def test_mark_icon_path_resolves_16x16_png():
     assert path.replace("\\", "/").endswith("16x16.png")
 
 
+def test_taskbar_icon_is_the_same_mark_in_both_themes():
+    """The window/taskbar mark is not theme-aware (dv-ipii).
+
+    A ``-dark`` variant used to replace the taskbar icon in dark mode, so
+    the curator's mark changed with the theme. The mark is one asset now.
+    """
+    from pathlib import Path
+
+    from ui.theme import mark_icon_path
+
+    path = Path(mark_icon_path())
+    assert path.name == "16x16.png"
+    assert not path.with_name("16x16-dark.png").exists()
+
+
 def test_about_page_shows_icon_beside_renamed_title(win, qapp):
     win._show_about()
     for _ in range(20):

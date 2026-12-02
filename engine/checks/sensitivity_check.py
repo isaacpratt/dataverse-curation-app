@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 
 from engine.assessment.evidence import scan
 from engine.assessment.questions import evaluate_all
+from engine.assessment.scoring import BAND_INCOMPLETE
 from engine.checks.base import Check, CheckResult
 
 # Question ids in evaluation order. Q1 is scored first; Q4/Q5 are conditional.
@@ -58,16 +59,27 @@ def _skipped_follow_up(check_id: str) -> CheckResult:
 
 
 def _result(check_id: str, assessment: Any, message: str) -> CheckResult:
-    """Build a scored CheckResult from an Assessment."""
+    """Build a scored CheckResult from an Assessment.
+
+    ``incomplete`` is a structural state, not a score band (dv-be01): it fails
+    at error level so sign-off stays blocked until the missing terms exist.
+    """
+    band = assessment.band
+    if band == BAND_INCOMPLETE:
+        level, passed = "error", False
+    elif band == BAND_LIKELY_NO:
+        level, passed = "info", True
+    else:
+        level, passed = "warning", False
     return CheckResult(
         check_id=check_id,
-        level="warning" if assessment.band != BAND_LIKELY_NO else "info",
-        passed=assessment.band == BAND_LIKELY_NO,
+        level=level,
+        passed=passed,
         message=message,
         details={"evidence": assessment.evidence},
         rationale=assessment.rationale,
         score=assessment.score,
-        band=assessment.band,
+        band=band,
         basis=assessment.basis,
     )
 

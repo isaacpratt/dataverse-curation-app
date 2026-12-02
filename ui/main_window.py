@@ -58,6 +58,7 @@ from ui.dashboard import DashboardView
 from ui.dialogs import show_warning
 from ui.i18n import t
 from ui.theme import (
+    ACTIVE_THEME,
     role,
     transparent_surface_qss,
 )
@@ -427,9 +428,9 @@ class MainWindow(QMainWindow):
         try:
             from PySide6.QtGui import QIcon
 
-            from ui.theme import ACTIVE_THEME, mark_icon_path
+            from ui.theme import mark_icon_path
 
-            _icon = mark_icon_path(ACTIVE_THEME)
+            _icon = mark_icon_path()
             if _icon:
                 self.setWindowIcon(QIcon(_icon))
         except Exception:

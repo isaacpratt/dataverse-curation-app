@@ -52,7 +52,7 @@ def test_human_size_gb_and_tb():
         assert fn(1000).startswith("1.0 KB")
 
 
-def test_pending_filter_is_draft_plus_in_review(win, monkeypatch):
+def test_pending_filter_is_drafts_only(win, monkeypatch):
     dash = win._dashboard
     dash._all_datasets = [
         {"title": "a", "persistent_id": "p1", "state": "DRAFT"},
@@ -60,10 +60,10 @@ def test_pending_filter_is_draft_plus_in_review(win, monkeypatch):
         {"title": "c", "persistent_id": "p3", "state": "RELEASED"},
         {"title": "d", "persistent_id": "p4", "state": "DEACCESSIONED"},
     ]
-    # Pending index (second entry after All).
+    # The Pending card is drafts only now (dv-dgjp): the second entry is Draft.
     dash._state_filter.setCurrentIndex(1)
     dash._apply_filter()
-    assert {d["persistent_id"] for d in dash._datasets} == {"p1", "p2"}
+    assert {d["persistent_id"] for d in dash._datasets} == {"p1"}
 
 
 def test_metric_card_taps_apply_filters(win, monkeypatch):
@@ -74,6 +74,6 @@ def test_metric_card_taps_apply_filters(win, monkeypatch):
         {"title": "c", "persistent_id": "p3", "state": "RELEASED"},
     ]
     dash._on_metric_clicked("tertiary")
-    assert {d["persistent_id"] for d in dash._datasets} == {"p1", "p2"}
+    assert {d["persistent_id"] for d in dash._datasets} == {"p1"}
     dash._on_metric_clicked("primary")
     assert {d["persistent_id"] for d in dash._datasets} == {"p2"}

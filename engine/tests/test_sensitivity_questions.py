@@ -60,11 +60,11 @@ class TestCorroboration:
 
 
 class TestQ3:
-    def test_no_restricted_is_maybe(self):
+    def test_no_restricted_is_likely_no(self):
         out = evaluate_all(scan([]), {"inventory": [{"path": "open.csv"}]})
         a = out["sensitivity.restricted-terms"]["assessment"]
-        # Q3 no-restricted weight is 60 -> Maybe (40-74).
-        assert a.band == "maybe"
+        # No restricted files is a pass, not a score (dv-be01).
+        assert a.band == "likely-no"
 
     def test_restricted_with_terms_is_maybe(self):
         out = evaluate_all(
@@ -74,13 +74,32 @@ class TestQ3:
                 "metadata": {"termsOfAccess": "see terms"},
             },
         )
-        # Q3 restricted-with-terms weight is 50 -> Maybe.
+        # Restricted files with custom terms: a warning to review them.
         assert out["sensitivity.restricted-terms"]["assessment"].band == "maybe"
 
-    def test_restricted_without_terms_is_likely_no(self):
+    def test_restricted_without_terms_is_incomplete(self):
         out = evaluate_all(scan([]), {"inventory": [{"path": "s.csv", "restricted": True}]})
-        # Q3 restricted-without-terms weight is -20 -> 0 Likely no.
-        assert out["sensitivity.restricted-terms"]["assessment"].band == "likely-no"
+        # Restricted files with no custom terms block sign-off (dv-be01).
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
+
+    def test_dataset_level_restricted_flag_counts(self):
+        out = evaluate_all(
+            scan([]),
+            {"inventory": [{"path": "open.csv"}], "metadata": {"restricted": True}},
+        )
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
+
+    def test_file_access_request_is_recorded(self):
+        out = evaluate_all(
+            scan([]),
+            {
+                "inventory": [{"path": "s.csv", "restricted": True}],
+                "metadata": {"fileAccessRequest": True, "termsOfAccess": "ask us"},
+            },
+        )
+        a = out["sensitivity.restricted-terms"]["assessment"]
+        assert a.band == "maybe"
+        assert any(e["indicator"] == "fileAccessRequest" for e in a.evidence)
 
     def test_no_inventory_is_not_scanned(self):
         out = evaluate_all(scan([]))

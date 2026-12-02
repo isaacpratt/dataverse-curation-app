@@ -280,6 +280,10 @@ class DetailState(QWidget):
         """Scroll the main column to the section with the given anchor."""
         raise NotImplementedError
 
+    def _goto_section_attr(self, widget: Any) -> None:
+        """Scroll the main column to one widget (a block inside a card)."""
+        raise NotImplementedError
+
     # -- the workflow rail (ui/dataset/workflow_section.py) -----------------
     def _refresh_workflow(self) -> None:
         """Recompute the workflow steps and repaint the rail."""

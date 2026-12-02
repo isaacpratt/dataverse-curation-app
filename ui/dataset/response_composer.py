@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -52,7 +53,7 @@ from ui.widgets import (
     make_caption_label,
     make_card,
     make_combo,
-    make_icon_button,
+    make_icon_text_button,
     make_small_body_label,
 )
 
@@ -220,11 +221,12 @@ class ResponseComposer(QWidget):
             name=t("detail.response.letter_title"),
             group="Respond",
         )
-        self._collapse_show = make_icon_button(
-            "sidebar_show",
+        self._collapse_show = make_icon_text_button(
             t("detail.response.expand_sidebar"),
-            accessible_name=t("detail.response.expand_sidebar"),
+            "sidebar_show",
+            kind="secondary",
             size="sm",
+            tip=t("detail.response.expand_sidebar"),
         )
         self._collapse_show.clicked.connect(lambda: self.set_collapsed(False))
         self._collapse_show.setVisible(False)
@@ -302,11 +304,12 @@ class ResponseComposer(QWidget):
             chip=False,
         )
         header.addWidget(self._count_badge)
-        collapse = make_icon_button(
-            "sidebar_hide",
+        collapse = make_icon_text_button(
             t("detail.response.collapse_sidebar"),
-            accessible_name=t("detail.response.collapse_sidebar"),
+            "sidebar_hide",
+            kind="secondary",
             size="sm",
+            tip=t("detail.response.collapse_sidebar"),
         )
         collapse.clicked.connect(lambda: self.set_collapsed(True))
         header.addWidget(collapse)
@@ -653,11 +656,70 @@ class ResponseComposer(QWidget):
         self.schedule_arrows()
 
     def set_collapsed(self, collapsed: bool) -> None:
-        self._collapsed = bool(collapsed)
+        """Hide or show the recommendations column without moving the letter.
+
+        Hiding the right column reflows the letter and shortens the page, so
+        the scroll area keeps its pixel value and the viewport lands lower in
+        the new document. The row that was at the top of the viewport is
+        restored to the same place (dv-m2t8).
+        """
+        collapsed = bool(collapsed)
+        if collapsed == self._collapsed:
+            return
+        anchor = self._scroll_anchor()
+        self._collapsed = collapsed
         self._sidebar_card.setVisible(not self._collapsed)
         self._collapse_show.setVisible(self._collapsed)
         self._set_active(None)
         self.schedule_arrows()
+        if anchor is not None:
+            QTimer.singleShot(0, lambda a=anchor: self._restore_scroll(a))
+
+    def _scroll_area(self) -> QScrollArea | None:
+        """Return the page scroll area this composer lives in, if any."""
+        node = self.parentWidget()
+        while node is not None:
+            if isinstance(node, QScrollArea):
+                return node
+            node = node.parentWidget()
+        return None
+
+    def _scroll_anchor(self) -> tuple[Any, QWidget] | None:
+        """(scrollbar, row) for the row at the top of the viewport.
+
+        Everything is measured in the viewport's coordinates: it is the one
+        widget both the rows and the viewport top can be mapped into.
+        """
+        area = self._scroll_area()
+        if area is None:
+            return None
+        viewport = area.viewport()
+        bar = area.verticalScrollBar()
+        best: tuple[Any, QWidget] | None = None
+        best_y = 0
+        for row in self._rows.values():
+            if not row.isVisible() or not viewport.isAncestorOf(row):
+                continue
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            if y + row.height() <= 0:
+                continue
+            if best is None or y < best_y:
+                best, best_y = (bar, row), y
+        return best
+
+    def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
+        """Put the anchored row back at the top of the viewport."""
+        bar, row = anchor
+        try:
+            area = self._scroll_area()
+            viewport = area.viewport() if area is not None else None
+            if viewport is None or not viewport.isAncestorOf(row):
+                return
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            if y:
+                bar.setValue(max(0, bar.value() + y))
+        except Exception:
+            pass
 
     def is_collapsed(self) -> bool:
         return self._collapsed
