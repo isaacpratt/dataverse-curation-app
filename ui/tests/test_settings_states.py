@@ -157,3 +157,89 @@ def test_empty_token_refresh_stays_offline_and_named(win):
         assert rows == ["Not checked yet"] * 5, rows
     finally:
         pane.token_edit.setText(saved)
+
+
+# -- settings page restructure (dv-mqts, dv-p2jr, dv-cjf2) --------------------
+
+
+def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, monkeypatch):
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        labels = [pane._nav.item(i).text() for i in range(pane._nav.count())]
+        assert labels == [
+            "General",
+            "Extensions",
+            "Diagnostics",
+            "Help",
+            "About",
+        ], labels
+        # The tab bar is hidden: the list is the one tab strip.
+        assert not pane._tabs.tabBar().isVisible()
+        # Selecting an entry swaps the page.
+        pane.select_page("diagnostics")
+        assert pane._tabs.currentWidget() is pane._diag_page
+        pane.select_page("about")
+        assert pane._tabs.currentWidget() is pane._about_page
+    finally:
+        pane.close()
+        pane.deleteLater()
+
+
+def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch):
+    """The header band is the shared role, not a raw hex (dv-p2jr)."""
+    from PySide6.QtWidgets import QFrame
+
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+    from ui.theme import role
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        top = pane._card.findChild(QFrame, "CardTopBar")
+        assert top is not None
+        # The sheet is built from the role, so it resolves to the role's colour.
+        assert role("SURFACE_TINT") in top.styleSheet()
+    finally:
+        pane.close()
+        pane.deleteLater()
+
+
+def test_identity_rows_live_on_the_diagnostics_page(qapp, tmp_path, monkeypatch):
+    """The signed-in user moved off General (dv-cjf2)."""
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        assert pane._user_affil.parentWidget() is pane._diag_page
+        general = pane._tabs.widget(0)
+        assert pane._user_affil.parentWidget() is not general
+        # The environment facts moved here too.
+        assert pane._diag_text.parentWidget() is pane._diag_page
+    finally:
+        pane.close()
+        pane.deleteLater()
+
+
+def test_help_and_about_are_not_top_level_pages(win):
+    """They are Settings entries now (dv-mqts)."""
+    win._show_about()
+    assert win._stack.currentWidget() is win._settings_page
+    assert win._settings._tabs.currentWidget() is win._settings._about_page
+    win._show_help()
+    assert win._stack.currentWidget() is win._settings_page
+    assert win._settings._tabs.currentWidget() is win._settings._help_page
+    assert win._nav_help is None
+    assert win._nav_help_index is None

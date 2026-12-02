@@ -9,7 +9,6 @@ import json
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QTabWidget
 
 
 @pytest.fixture
@@ -48,11 +47,9 @@ def pane(qapp, tmp_path, monkeypatch):
     cfg.app.exiftool = ""
     widget = SettingsPane(cfg)
     widget.resize(1100, 900)
-    # The Extensions tab is hidden at construction; Qt lays out the current
-    # page only, so bring the tab forward before measuring the table.
-    tabs = next(iter(widget.findChildren(QTabWidget)), None)
-    if tabs is not None:
-        tabs.setCurrentIndex(1)
+    # The Extensions page is hidden at construction; Qt only lays out the
+    # current page, so bring it forward before measuring the table.
+    widget.select_page("extensions")
     widget.show()
     # Versions are resolved by a background worker now; wait for it so the
     # assertions see real values rather than the initial placeholder.
@@ -100,15 +97,16 @@ def test_version_column_and_icon_only_installed_cells(pane):
     assert pane.ext_table.item(row, 2).text() == "—"
 
 
-def test_installed_but_unversioned_package_reads_dash(pane):
-    # chardet imports fine but metadata is faked away: installed (check) with — version.
+def test_installed_but_unversioned_package_reads_module_version(pane):
+    # chardet imports fine but metadata is faked away: installed (check) with
+    # the module's own __version__ instead of a bare dash (dv-lo3l).
     row = _row(pane, "chardet")
     inst = pane.ext_table.item(row, 1)
     assert inst is not None
     assert inst.text() == ""
     assert not inst.icon().isNull()
     assert inst.toolTip() == "installed"
-    assert pane.ext_table.item(row, 2).text() == "—"
+    assert pane.ext_table.item(row, 2).text() not in ("", "…")
 
 
 def test_tools_rows_show_x_and_dash_version(pane):

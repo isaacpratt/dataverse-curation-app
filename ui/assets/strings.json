@@ -444,7 +444,10 @@
     "subtitle": "Dataverse connection, workspace, and optional curation libraries.",
     "tabs": {
       "general": "General",
-      "extensions": "Extensions"
+      "extensions": "Extensions",
+      "diagnostics": "Diagnostics",
+      "help": "Help",
+      "about": "About"
     },
     "fields": {
       "preset": "Dataverse preset",

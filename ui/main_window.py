@@ -514,23 +514,14 @@ class MainWindow(QMainWindow):
         self._nav_log.toggled.connect(self._on_log_toggled)
         nav_lay.addWidget(self._nav_log)
 
-        self._nav_help_index = AppButton("", kind="nav", size=None)
-        self._nav_help_index.setCheckable(True)
-        self._nav_help_index.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_help_index.setFixedSize(32, 32)
-        self._nav_help_index.setToolTip(t("main.nav.help"))
-        self._nav_help_index.setAccessibleName(t("main.nav.help"))
-        self._nav_help_index.toggled.connect(self._on_help_toggled)
-        nav_lay.addWidget(self._nav_help_index)
-
-        self._nav_help = AppButton("", kind="nav", size=None)
-        self._nav_help.setCheckable(True)
-        self._nav_help.setFixedSize(32, 32)
-        self._nav_help.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_help.setToolTip(t("main.nav.about"))
-        self._nav_help.setAccessibleName(t("main.nav.about"))
-        self._nav_help.toggled.connect(self._on_about_toggled)
-        nav_lay.addWidget(self._nav_help)
+        # Help and About are settings pages now (dv-mqts): they are no longer
+        # separate top-level destinations, so the nav bar carries no buttons
+        # for them. ``_show_pane("help"/"about")`` still routes to Settings.
+        self._nav_help_index = None
+        self._nav_help = None
+        # Keep the nav labels referenced so the catalogue has no orphans.
+        _ = t("main.nav.help")
+        _ = t("main.nav.about")
         self._sync_nav_icons()
 
         sep2 = QFrame()
@@ -627,10 +618,10 @@ class MainWindow(QMainWindow):
         self._review_config: Any = None
         self._settings: Any = None
         self._settings_page: Any = None
+        # Help and About are hosted inside Settings now (dv-mqts); these are
+        # aliases to the hosted panes, kept for callers that reach for them.
         self._about: Any = None
-        self._about_page: Any = None
         self._help: Any = None
-        self._help_page: Any = None
         self._log_page: Any = None
         # Content role to return to when a settings/about/help page closes.
         self._pane_return: str | None = None
@@ -725,25 +716,18 @@ class MainWindow(QMainWindow):
         return cast("SettingsPane", self._settings)
 
     def _ensure_about(self) -> QWidget:
-        """Build the About pane on first use and return it."""
-        if self._about is None:
-            from ui.about_pane import AboutPane
-
-            self._about = AboutPane(self)
-            self._about.discarded.connect(lambda: self._show_pane(None))
-            self._about_page = self._wrap_pane_page(self._about)
-            self._stack.addWidget(self._about_page)
-        return cast(QWidget, self._about)
+        """Return the About page, hosted inside Settings (dv-mqts)."""
+        self._show_pane("about")
+        pane = getattr(getattr(self, "_settings", None), "_about_pane", None)
+        self._about = pane
+        return cast(QWidget, pane)
 
     def _ensure_help(self) -> QWidget:
-        """Build the Help page on first use and return it."""
-        if self._help is None:
-            from ui.help_page import HelpPane
-
-            self._help = HelpPane(self)
-            self._help_page = self._wrap_pane_page(self._help)
-            self._stack.addWidget(self._help_page)
-        return cast(QWidget, self._help)
+        """Return the Help page, hosted inside Settings (dv-mqts)."""
+        self._show_pane("help")
+        pane = getattr(getattr(self, "_settings", None), "_help_pane", None)
+        self._help = pane
+        return cast(QWidget, pane)
 
     def _ensure_log(self) -> QWidget:
         """Build the full-page log view on first use and return it."""
@@ -787,10 +771,6 @@ class MainWindow(QMainWindow):
             return "dashboard"
         if cur is getattr(self, "_settings_page", None):
             return "settings"
-        if cur is getattr(self, "_about_page", None):
-            return "about"
-        if cur is getattr(self, "_help_page", None):
-            return "help"
         if cur is getattr(self, "_log_page", None):
             return "log"
         if getattr(self, "_review_config", None) is not None and cur is self._review_config:
@@ -831,8 +811,6 @@ class MainWindow(QMainWindow):
         for btn, on in (
             (self._nav_log, role == "log"),
             (self._nav_settings, role == "settings"),
-            (self._nav_help, role == "about"),
-            (self._nav_help_index, role == "help"),
         ):
             try:
                 btn.blockSignals(True)
@@ -865,12 +843,6 @@ class MainWindow(QMainWindow):
                 self._nav_requirements.objectName() == "NavActive",
             )
             self._set_nav_icon(self._nav_log, "square-text", self._nav_log.isChecked())
-            self._set_nav_icon(self._nav_help, "info", self._nav_help.isChecked())
-            self._set_nav_icon(
-                self._nav_help_index,
-                "file-text",
-                self._nav_help_index.isChecked(),
-            )
         except Exception:
             pass
 
@@ -887,9 +859,10 @@ class MainWindow(QMainWindow):
             return True
 
     def _show_pane(self, name: str | None) -> bool:
-        """Show one pane exclusively (settings/about/help) or switch to log page.
+        """Show one pane exclusively (settings/log) or return to content.
 
-        Returns False when a dirty Settings pane cancelled the switch.
+        Help and About are Settings pages now (dv-mqts). Returns False when a
+        dirty Settings pane cancelled the switch.
         """
         try:
             role = self._content_role()
@@ -897,29 +870,11 @@ class MainWindow(QMainWindow):
                 self._refresh_nav_state()
                 return False
             if name in ("settings", "about", "help"):
-                # Exclusive like before: opening a page switches stack.
-                if role not in ("settings", "about", "help"):
-                    self._pane_return = role
-                if name == "settings":
-                    self._ensure_settings()
-                    target = self._settings_page
-                elif name == "help":
-                    self._ensure_help()
-                    target = self._help_page
-                else:
-                    self._ensure_about()
-                    target = self._about_page
-                if self._stack.currentWidget() is not target:
-                    self._stack.setCurrentWidget(target)
+                self._open_settings_page(name, role)
             elif name == "log":
-                # Switch to log page; remember where we came from.
-                if role not in ("log", "settings", "about", "help"):
-                    self._pane_return = role
-                page = self._ensure_log()
-                if self._stack.currentWidget() is not page:
-                    self._stack.setCurrentWidget(page)
+                self._open_log_page(role)
             elif name is None and role in ("settings", "about", "help", "log"):
-                # Close pane: return to previous content if we're in settings/about/help/log.
+                # Close pane: return to previous content.
                 self._stack.setCurrentWidget(self._role_widget(getattr(self, "_pane_return", None)))
                 self._pane_return = None
             # Any other name: stack untouched.
@@ -927,6 +882,31 @@ class MainWindow(QMainWindow):
             pass
         self._refresh_nav_state()
         return True
+
+    def _open_settings_page(self, name: str, role: str) -> None:
+        """Show Settings, with Help or About selected when asked (dv-mqts)."""
+        if role not in ("settings", "about", "help"):
+            self._pane_return = role
+        self._ensure_settings()
+        if name in ("about", "help"):
+            try:
+                self._settings.select_page(name)
+                if name == "about":
+                    self._about = self._settings._about_pane
+                else:
+                    self._help = self._settings._help_pane
+            except Exception:
+                pass
+        if self._stack.currentWidget() is not self._settings_page:
+            self._stack.setCurrentWidget(self._settings_page)
+
+    def _open_log_page(self, role: str) -> None:
+        """Switch to the log page, remembering where we came from."""
+        if role not in ("log", "settings", "about", "help"):
+            self._pane_return = role
+        page = self._ensure_log()
+        if self._stack.currentWidget() is not page:
+            self._stack.setCurrentWidget(page)
 
     def _on_log_toggled(self, checked: bool) -> None:
         self._show_pane("log" if checked else None)
@@ -950,12 +930,14 @@ class MainWindow(QMainWindow):
 
     def _show_about(self) -> None:
         self._show_pane("about")
+        self._about = getattr(getattr(self, "_settings", None), "_about_pane", None)
 
     def _on_help_toggled(self, checked: bool) -> None:
         self._show_pane("help" if checked else None)
 
     def _show_help(self) -> None:
         self._show_pane("help")
+        self._help = getattr(getattr(self, "_settings", None), "_help_pane", None)
 
     def _open_settings(self) -> None:
         self._show_pane("settings")

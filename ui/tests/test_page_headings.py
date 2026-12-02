@@ -21,12 +21,10 @@ _INLINE_HEADING_PX = re.compile(r"font-size:\s*22px")
 
 def _pages(win: Any):
     settings = win._ensure_settings()
-    about = win._ensure_about()
     log = win._ensure_log()
     win._show_review_config()
     return [
         ("Settings", settings),
-        ("About", about),
         ("Log", log),
         ("Review configuration", win._review_config),
     ]
