@@ -363,3 +363,59 @@ def test_auto_text_grows_with_its_paragraph(qapp: Any) -> None:
     host.close()
     host.deleteLater()
     qapp.processEvents()
+
+
+def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
+    """A row must be parented before it is shown (dv-9kbg).
+
+    A parentless row that is shown first paints for one frame as a top-level
+    window at the default geometry - the flicker seen when the Response page
+    opens. Rebuilding the rows must never produce a top-level ResponseRow.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    tops: list[int] = []
+
+    class _Watch(QObject):
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+            if (
+                event.type() == QEvent.Type.Show
+                and isinstance(obj, QWidget)
+                and type(obj).__name__ == "ResponseRow"
+                and obj.parentWidget() is None
+            ):
+                tops.append(id(obj))
+            return False
+
+    watch = _Watch()
+    qapp.installEventFilter(watch)
+    widget = ResponseComposer()
+    try:
+        widget.set_data(
+            [
+                _section("title", message="A title is required."),
+                _section("description", field="Description", message="Add a description."),
+                _section("format", kind="filecheck", field="a.csv", message="a.csv is bad."),
+            ],
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        widget.resize(1100, 700)
+        widget.show()
+        for _ in range(3):
+            qapp.processEvents()
+        # Rebuild as a re-run does.
+        for _ in range(3):
+            widget._rebuild_rows()
+            for _ in range(3):
+                qapp.processEvents()
+        assert tops == [], f"{len(tops)} row(s) were shown as top-level windows"
+    finally:
+        qapp.removeEventFilter(watch)
+        widget.close()
+        widget.deleteLater()
+        qapp.processEvents()
