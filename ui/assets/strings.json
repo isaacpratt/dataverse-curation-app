@@ -11,6 +11,7 @@
       "persistent_id_help": "dataset persistent ID",
       "config_help": "path to config.json (default: ./config.json)",
       "dataverse_help": "override dataverse base URL (e.g. https://demo.borealisdata.ca)",
+      "trace_popups_help": "log top-level windows beside the executable, for the popup-flicker hunt (dv-9kbg)",
       "headless_requires_dir": "headless mode requires a dataset_dir",
       "headless_gui_only": "--dataverse/--config are GUI-only and ignored in headless mode",
       "dir_not_found": "dataset_dir not found: {path}",

@@ -15,6 +15,7 @@ The CLI is defined by `main.build_parser()` (`argparse`; description from `t("ap
 usage: main.py [-h] [--headless] [--gallery] [--out OUT]
                [--format {json,md,both}] [--persistent-id PERSISTENT_ID]
                [--export-record] [--config CONFIG] [--dataverse DATAVERSE]
+               [--trace-popups]
                [dataset_dir]
 
 Dataverse Docent
@@ -39,6 +40,8 @@ options:
   --dataverse DATAVERSE
                         override dataverse base URL (e.g.
                         https://demo.borealisdata.ca)
+  --trace-popups        log top-level windows beside the executable, for the
+                        popup-flicker hunt (dv-9kbg)
 ```
 
 | Argument | Form | Default | Help |
@@ -53,6 +56,7 @@ options:
 | `--export-record` | flag | `False` | also write a dated curation-record folder beside the report |
 | `--config` | value | `config.json` | path to config.json (default: ./config.json) |
 | `--dataverse` | value | None | override dataverse base URL (e.g. https://demo.borealisdata.ca) |
+| `--trace-popups` | flag | `False` | log top-level windows beside the executable, for the popup-flicker hunt (dv-9kbg) |
 
 <!-- END GENERATED CLI REFERENCE -->
 

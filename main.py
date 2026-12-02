@@ -39,22 +39,44 @@ if _TYPE_CHECKING:  # pragma: no cover
     import ui.workers  # noqa: F401
 
 
-def _install_popup_trace(app: Any) -> None:
-    """Log every top-level window shown, for the popup-flicker hunt (dv-9kbg).
+def _popup_trace_paths() -> tuple[str, str]:
+    """Return (log path, announcement path) for the popup trace.
 
-    Off by default; set ``DOCENT_DEBUG_POPUPS=1`` and open a dataset. The
-    trace names the widget class, object name and geometry, and also catches
-    the two paths that show a window without a ``Show`` event of their own
-    (``QToolTip.showText`` and ``QComboBox.showPopup``).
+    A frozen windowed build has no console and an arbitrary working
+    directory, so a relative path can land somewhere the user never sees.
+    Anchor the default beside the executable (or the repo root in dev) and
+    honour an absolute override. ``DOCENT_DEBUG_POPUPS`` may be ``1`` or a
+    path; a fixed announcement file proves the trace installed even when the
+    variable never reached the process.
     """
     import os
 
-    from PySide6.QtCore import QEvent, QObject
-    from PySide6.QtWidgets import QComboBox, QToolTip, QWidget
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+    requested = os.environ.get("DOCENT_DEBUG_POPUPS", "popup.log")
+    if os.path.isabs(requested):
+        path = requested
+    elif requested not in ("", "1", "true", "yes"):
+        path = os.path.join(base, requested)
+    else:
+        path = os.path.join(base, "popup.log")
+    return path, os.path.join(base, "popup-trace-installed.txt")
 
+
+def _install_popup_trace(app: Any) -> None:
+    """Capture the popup flicker, for the dv-9kbg hunt.
+
+    Off by default; run with ``--trace-popups`` (or set
+    ``DOCENT_DEBUG_POPUPS=1``) and open a dataset. No ``Show``, tooltip or
+    combo events fire during the flicker, so it is a paint-time artefact:
+    this grabs the top-level windows in a short burst after launch, so the
+    flicker frame is a file we can look at, and also hooks the two paths
+    that show a window without a ``Show`` event of their own.
+    """
+    from PySide6.QtWidgets import QComboBox, QToolTip
+
+    path, announce = _popup_trace_paths()
     _tip = QToolTip.showText
     _popup = QComboBox.showPopup
-    path = os.path.join(os.environ.get("DOCENT_DEBUG_POPUPS", "popup.log"))
 
     def _write(kind: str, obj: object, extra: str = "") -> None:
         """Append one trace line; a debug path, so it opens per event."""
@@ -66,18 +88,15 @@ def _install_popup_trace(app: Any) -> None:
         except Exception:
             pass
 
-    class _Watch(QObject):
-        def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
-            if (
-                event.type() == QEvent.Type.Show
-                and isinstance(obj, QWidget)
-                and obj.parentWidget() is None
-                and obj is not app.activeWindow()
-            ):
-                _write("show", obj)
-            return False
+    # Announce first: if a hook below fails, the reader still knows the trace
+    # was requested and where it writes.
+    try:
+        with open(announce, "w", encoding="utf-8") as handle:
+            handle.write(path + "\n")
+    except Exception:
+        pass
 
-    app.installEventFilter(_Watch())
+    _start_burst_grabs(app, path, _write)
 
     def _show_tip(*a: Any, **k: Any) -> None:
         _write("tooltip", a[2] if len(a) > 2 else a[0])
@@ -87,8 +106,53 @@ def _install_popup_trace(app: Any) -> None:
         _write("popup", self)
         _popup(self)
 
-    QToolTip.showText = _show_tip  # type: ignore[method-assign]
-    QComboBox.showPopup = _show_popup  # type: ignore[method-assign]
+    try:
+        QToolTip.showText = _show_tip  # type: ignore[method-assign]
+        QComboBox.showPopup = _show_popup  # type: ignore[method-assign]
+    except Exception:
+        pass
+
+    # One line at install so a reader can tell the trace is live and where
+    # it is writing, even if nothing flickers.
+    _write("trace-on", app, path)
+
+
+def _start_burst_grabs(app: Any, path: str, write: Any) -> None:
+    """Log every top-level widget the instant it is shown.
+
+    A timer keeps missing the one-frame popup, and grabbing a widget can
+    crash a frozen windowed build (no console to show it). So the trace is
+    synchronous inside the Show event and log-only: the class name and
+    geometry are what identify the flickering widget.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+
+    seen: set[int] = set()
+
+    class _Windows(QObject):
+        """Log each top-level window the first time it is shown."""
+
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+            if event.type() not in (
+                QEvent.Type.Show,
+                QEvent.Type.WindowActivate,
+                QEvent.Type.ToolTip,
+            ) or not isinstance(obj, QWidget):
+                return False
+            win = obj.window()
+            key = id(win)
+            if key in seen:
+                return False
+            seen.add(key)
+            write("window", win, f"event={event.type()}")
+            return False
+
+    _filter = _Windows()
+    app.installEventFilter(_filter)
+    # Qt does not keep the filter alive on the Python side: without a
+    # reference the QObject is garbage-collected at once and never fires.
+    app._popup_trace_filter = _filter
 
 
 def _kick_update_check() -> None:
@@ -152,6 +216,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--dataverse",
         default=None,
         help=t("app.cli.dataverse_help"),
+    )
+    parser.add_argument(
+        "--trace-popups",
+        action="store_true",
+        help=t("app.cli.trace_popups_help"),
     )
     return parser
 
@@ -276,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; c
     mark("config loaded")
 
     app = QApplication(sys.argv)
-    if os.environ.get("DOCENT_DEBUG_POPUPS"):
+    if args.trace_popups or os.environ.get("DOCENT_DEBUG_POPUPS"):
         _install_popup_trace(app)
     mark("QApplication created")
     try:

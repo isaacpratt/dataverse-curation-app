@@ -492,9 +492,12 @@ class ResponseComposer(QWidget):
             row.focused.connect(self._on_row_focused)
             row.heightChanged.connect(self.schedule_arrows)
             row.editor.textChanged.connect(lambda s=sid: self._on_row_edited(s))
-            row.setVisible(bool(section.get("included")))
             self._rows[sid] = row
+            # Add to the layout before showing: a parentless row that is shown
+            # first paints for a frame as a top-level window at the default
+            # geometry - the one-frame flicker on opening the page (dv-9kbg).
             self._rows_lay.addWidget(row)
+            row.setVisible(bool(section.get("included")))
             if section.get("included"):
                 included += 1
         self._update_empty()
