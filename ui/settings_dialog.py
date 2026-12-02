@@ -191,10 +191,6 @@ class SettingsPane(QWidget):
         outer.setContentsMargins(24, 20, 24, 20)
         outer.setSpacing(16)
 
-        # The page heading lives in the card's header band (dv-p2jr), so the
-        # page opens with the card rather than a title above it.
-        outer.setSpacing(16)
-
         tabs = QTabWidget()
         self._tabs = tabs
         # The tab bar is hidden: the vertical navigation on the left is the
@@ -249,8 +245,8 @@ class SettingsPane(QWidget):
         test_btn.clicked.connect(self._test_connection)
         self._test_btn = test_btn
 
-        # Save/Revert live in the shared PaneFooter below the tabs so both
-        # General and Extensions expose the same controls.
+        # Save/Revert live in the shared PaneFooter below the card, so every
+        # Settings page exposes the same controls.
         conn_row = QHBoxLayout()
         conn_row.setContentsMargins(0, 0, 0, 0)
         conn_row.setSpacing(8)
@@ -1097,7 +1093,6 @@ class SettingsPane(QWidget):
             install_btn = make_icon_text_button(
                 install_label,
                 "rotate-ccw" if is_installed else "plus",
-                color="TEXT_PRIMARY",
                 kind="cell",
                 size="sm",
             )

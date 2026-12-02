@@ -113,7 +113,7 @@ The engine and report contract are deliberately not externalised: check messages
 
 ## Startup timing
 
-The window paints its shell before the cached dashboard, local state reads or any network call: `main.py` shows the window, processes the first frame, paints it synchronously and reveals it, then calls `MainWindow.start_background_load()`. Until that reveal the window is cloaked out of DWM composition. Settings, About, Review configuration and Log are built on first navigation. `DOCENT_STARTUP_LOG` points at a file where every phase appends one row (total ms since process start, ms since `curation/startup_probe.py` import, label); the total includes the PyInstaller bootloader. The probe is inert when the variable is unset.
+The window paints its shell before the cached dashboard, local state reads or any network call: `main.py` shows the window, processes the first frame, paints it synchronously and reveals it, then calls `MainWindow.start_background_load()`. Until that reveal the window is cloaked out of DWM composition. Settings (with Help and About as entries in its left navigation), Review configuration and Log are built on first navigation. `DOCENT_STARTUP_LOG` points at a file where every phase appends one row (total ms since process start, ms since `curation/startup_probe.py` import, label); the total includes the PyInstaller bootloader. The probe is inert when the variable is unset.
 
 ```powershell
 $env:DOCENT_STARTUP_LOG = "$env:TEMP\docent-startup.log"
