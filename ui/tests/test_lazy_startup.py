@@ -44,7 +44,7 @@ def test_only_the_dashboard_is_built_at_construction(lazy_win):
     assert win._settings is None
     assert win._settings_page is None
     assert win._about is None
-    assert win._about_page is None
+    assert win._help is None
     assert win._review_config is None
     assert win._log_page is None
     # The cache is only read for the "restoring" state, never painted yet.
@@ -64,8 +64,10 @@ def test_panes_build_on_first_navigation(lazy_win):
     assert win._stack.currentWidget() is win._log_page
 
     win._show_pane("about")
+    # About is a Settings page now (dv-mqts): Settings opens with About shown.
     assert win._about is not None
-    assert win._stack.currentWidget() is win._about_page
+    assert win._stack.currentWidget() is win._settings_page
+    assert win._settings._about_pane is win._about
 
     win._show_pane(None)
     assert win._stack.currentWidget() is win._dashboard

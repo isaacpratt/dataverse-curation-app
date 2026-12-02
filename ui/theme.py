@@ -1781,6 +1781,33 @@ QMainWindow, QStackedWidget, QScrollArea {{
     border: 1px solid {role("BORDER_SUBTLE", theme)};
     border-radius: {RADIUS_LG};
 }}
+/* Settings navigation: the vertical tab list inside the settings card
+   (dv-mqts). It wears the nav button face so the entries read as the
+   app's own navigation, not a second tab bar. */
+QListWidget#SettingsNav {{
+    background: transparent;
+    border: none;
+    outline: none;
+    padding: 0;
+}}
+QListWidget#SettingsNav::item {{
+    background: transparent;
+    color: {role("TEXT_MUTED", theme)};
+    border: none;
+    border-radius: {RADIUS_LG};
+    padding: 6px 12px;
+    margin: 0 0 2px 0;
+    font-size: {FONT_SMALL}px;
+    font-weight: 600;
+}}
+QListWidget#SettingsNav::item:hover {{
+    background: {role("SURFACE_RAISED", theme)};
+    color: {role("TEXT_PRIMARY", theme)};
+}}
+QListWidget#SettingsNav::item:selected {{
+    background: {role("ACCENT_SECONDARY", theme)};
+    color: {role("TEXT_ON_SECONDARY", theme)};
+}}
 #MetricCard {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_SUBTLE", theme)};

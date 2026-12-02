@@ -34,11 +34,7 @@ def main() -> int:
         app.processEvents()
     pages.append(("Settings", settings))
 
-    about = win._ensure_about()
-    for _ in range(5):
-        app.processEvents()
-    pages.append(("About", about))
-
+    # About is a Settings page now (dv-mqts): its heading is the card header's.
     log = win._ensure_log()
     for _ in range(5):
         app.processEvents()

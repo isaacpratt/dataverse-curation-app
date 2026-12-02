@@ -133,7 +133,7 @@ def test_theme_switch_repolishes_palette_tokens_and_pages(win, qapp):
             assert image.pixelColor(600, 10).name().lower() == surface.lower()
             assert image.pixelColor(600, 60).name().lower() == page.lower()
             # Nav buttons follow too (the About/Help dark hover report).
-            light = win._nav_help.palette().color(QPalette.ColorRole.Light).name().lower()
+            light = win._nav_log.palette().color(QPalette.ColorRole.Light).name().lower()
             assert light == theme.role("SURFACE_RAISED", name).lower(), (name, light)
     finally:
         theme.set_active_theme(original)

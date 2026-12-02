@@ -14,7 +14,7 @@ from _common import ROOT, Report, boot
 
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtWidgets import QPushButton, QTabWidget
+from PySide6.QtWidgets import QPushButton
 
 from ui.settings_dialog import SettingsPane
 
@@ -34,9 +34,7 @@ def main() -> int:
     pane = SettingsPane(cfg)
     pane.resize(960, 900)  # Taller to accommodate new Appearance tab
     # The Extensions page is built but hidden at construction; bring it forward.
-    tabs = next(iter(pane.findChildren(QTabWidget)), None)
-    if tabs is not None:
-        tabs.setCurrentIndex(1)
+    pane.select_page("extensions")
     pane.show()
     for _ in range(10):
         app.processEvents()
