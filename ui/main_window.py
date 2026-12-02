@@ -486,8 +486,8 @@ class MainWindow(QMainWindow):
         sep.setFixedWidth(1)
         nav_lay.addWidget(sep)
 
-        # Nav group: Settings, Review configuration, Log, About (moved
-        # left). Icon-only: Lucide glyph, label lives in the tooltip.
+        # Nav group: Settings, Review configuration, Log. Icon-only: Lucide
+        # glyph, label lives in the tooltip. (Help and About live in Settings.)
         self._nav_settings = AppButton("", kind="nav", size=None)
         self._nav_settings.setCheckable(True)
         self._nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -519,9 +519,6 @@ class MainWindow(QMainWindow):
         # for them. ``_show_pane("help"/"about")`` still routes to Settings.
         self._nav_help_index = None
         self._nav_help = None
-        # Keep the nav labels referenced so the catalogue has no orphans.
-        _ = t("main.nav.help")
-        _ = t("main.nav.about")
         self._sync_nav_icons()
 
         sep2 = QFrame()
@@ -623,7 +620,7 @@ class MainWindow(QMainWindow):
         self._about: Any = None
         self._help: Any = None
         self._log_page: Any = None
-        # Content role to return to when a settings/about/help page closes.
+        # Content role to return to when a settings/log page closes.
         self._pane_return: str | None = None
         self._detail: Any = None
 
@@ -764,7 +761,7 @@ class MainWindow(QMainWindow):
     # -- slots ----------------------------------------------------------
 
     def _content_role(self) -> str:
-        """Which content the stack shows: dashboard/detail/review/settings/about/help/log."""
+        """Which content the stack shows: dashboard/detail/review/settings/log."""
         try:
             cur = self._stack.currentWidget()
         except Exception:
@@ -925,15 +922,9 @@ class MainWindow(QMainWindow):
                     pass
                 self._refresh_nav_state()
 
-    def _on_about_toggled(self, checked: bool) -> None:
-        self._show_pane("about" if checked else None)
-
     def _show_about(self) -> None:
         self._show_pane("about")
         self._about = getattr(getattr(self, "_settings", None), "_about_pane", None)
-
-    def _on_help_toggled(self, checked: bool) -> None:
-        self._show_pane("help" if checked else None)
 
     def _show_help(self) -> None:
         self._show_pane("help")

@@ -60,7 +60,7 @@ Dataverse Docent is a Windows desktop app for curating datasets in a [Dataverse 
 
 ## Apply updates
 
-1. Open the **About** page with `?` in the top nav.
+1. Open **Settings** (or press `Ctrl+,`), then choose **About** in the left navigation.
 
 2. The app checks the release feed once a day. When an update is published, accept the offer to restart and apply it. You do not download an installer again.
 

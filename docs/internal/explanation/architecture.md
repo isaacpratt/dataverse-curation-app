@@ -117,7 +117,7 @@ Scope is now declared, not inferred: every check states whether its findings are
 
 ## Startup and first paint
 
-The window paints its shell before the cached dashboard, local state reads or any network call. `main.py` shows the window, processes the first frame, paints it synchronously and reveals it, then starts the background load. Until that reveal the window is cloaked out of DWM composition, so neither an empty client nor a native title bar can flash on screen. Settings, About, Review configuration and Log are built on first navigation, keeping the initial widget tree small. Pointing `DOCENT_STARTUP_LOG` at a file records one row per phase; the probe is inert when the variable is unset.
+The window paints its shell before the cached dashboard, local state reads or any network call. `main.py` shows the window, processes the first frame, paints it synchronously and reveals it, then starts the background load. Until that reveal the window is cloaked out of DWM composition, so neither an empty client nor a native title bar can flash on screen. Settings (with Help and About as entries in its left navigation), Review configuration and Log are built on first navigation, keeping the initial widget tree small. Pointing `DOCENT_STARTUP_LOG` at a file records one row per phase; the probe is inert when the variable is unset.
 
 ## Packaging and deployment
 

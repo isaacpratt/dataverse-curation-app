@@ -407,9 +407,7 @@
       "dashboard_tip": "Back to the dashboard (Alt+Left)",
       "settings": "Settings",
       "rules": "Configure Rules",
-      "log": "Log",
-      "help": "Help",
-      "about": "About"
+      "log": "Log"
     },
     "caption": {
       "min": "Minimize",
