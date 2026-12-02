@@ -17,9 +17,6 @@ from ui import dialogs
 from ui.dataset.response_composer import ResponseComposer
 from ui.dataset.state import DetailState
 from ui.i18n import t
-from ui.widgets import (
-    make_small_body_label,
-)
 
 
 class ResponseSection(DetailState):
@@ -44,9 +41,6 @@ class ResponseSection(DetailState):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(24, 12, 24, 24)
         lay.setSpacing(12)
-
-        intro = make_small_body_label(t("detail.response.intro"))
-        lay.addWidget(intro)
 
         # The composer owns both columns: the letter on the left and the
         # finding cards (with their switches and order) on the right. Its

@@ -38,6 +38,7 @@ from ui.i18n import t
 from ui.theme import role
 from ui.widgets import (
     make_action_button,
+    make_card,
     make_page_heading,
     make_plain_text_view,
     make_refresh_button,
@@ -65,12 +66,12 @@ class LogPage(QWidget):
 
         # Shared page-heading contract (HeadlineLG theme token) — the title
         # sits on its own row like Settings/Review configuration/About, and
-        # the controls live in the toolbar row below it.
+        # the controls live in the card's header bar below it (dv-4f26).
         title, _subtitle = make_page_heading(t("log.title"))
         layout.addWidget(title)
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
+        card, body, _card_title, header = make_card("")
+        self._card = card
         # Severity legend: ordinary text, not badges (dv-wp1). Colour is
         # the only decoration - no uppercase, tracking, weight or pill -
         # so the row reads as the key it is, matching the lnav-style log
@@ -111,13 +112,13 @@ class LogPage(QWidget):
         refresh_btn.setAccessibleName(t("log.refresh_a11y"))
         refresh_btn.clicked.connect(self._refresh)
         header.addWidget(refresh_btn)
-        layout.addLayout(header)
 
         # The log body: the kit's read-only plain-text view (mono face, the
         # standard input chrome) - the highlighter paints the tokens.
         self._view = make_plain_text_view(t("log.placeholder"))
         self._highlighter = LogHighlighter(self._view.document())
-        layout.addWidget(self._view, 1)
+        body.addWidget(self._view, 1)
+        layout.addWidget(card, 1)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)

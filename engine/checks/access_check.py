@@ -44,6 +44,34 @@ def terms_of_access(metadata: dict[str, Any] | None) -> str:
         return ""
 
 
+def file_access_request(metadata: dict[str, Any] | None) -> bool:
+    """Whether the dataset version asks every user to request file access.
+
+    A boolean flag on the version surface (top level as a fallback), read as
+    text so a JSON string "true" counts too (dv-be01).
+    """
+    try:
+        latest = (metadata or {}).get("latestVersion") or {}
+        raw = latest.get("fileAccessRequest")
+        if raw is None:
+            raw = (metadata or {}).get("fileAccessRequest")
+        return str(raw).strip().lower() == "true"
+    except Exception:
+        return False
+
+
+def dataset_restricted(metadata: dict[str, Any] | None) -> bool:
+    """Whether the dataset itself is flagged restricted (not a per-file flag)."""
+    try:
+        latest = (metadata or {}).get("latestVersion") or {}
+        raw = latest.get("restricted")
+        if raw is None:
+            raw = (metadata or {}).get("restricted")
+        return str(raw).strip().lower() == "true"
+    except Exception:
+        return False
+
+
 def collect_restrictions(
     inventory: list[Any] | None,
 ) -> tuple[list[str], list[dict[str, str]]]:

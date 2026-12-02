@@ -203,14 +203,14 @@ class DatasetDetailView(
         # column (2026-11-24), so only the rail stays pinned here.
         top = QWidget()
         top.setObjectName("DetailTopBar")
-        # The strip around the rail is the rail's own surface, not the page:
-        # an 8px page-coloured band above and below it read as a second,
-        # tinted bar under the app navbar (dv-4dhk).
-        set_sheet(top, "rule", "QWidget#DetailTopBar", "SURFACE_CARD")
+        # The strip around the rail is the page, not a second card: the rail
+        # band is the card surface, and its shadow falls on the page colour
+        # instead of fading to white (dv-4dhk, dv-ux0z).
+        set_sheet(top, "rule", "QWidget#DetailTopBar", "SURFACE_PAGE")
         top_lay = QVBoxLayout(top)
-        # Breathe around the rail: it is a white band on the page, not a
-        # second nav bar glued to the window chrome (2026-11-25).
-        top_lay.setContentsMargins(0, 8, 0, 8)
+        # Flush under the app nav bar: no gap, so the rail's separators run
+        # from the nav's bottom rule to the rail's own (dv-ttd7).
+        top_lay.setContentsMargins(0, 0, 0, 0)
         top_lay.setSpacing(0)
         root.addWidget(top)
 
@@ -235,6 +235,10 @@ class DatasetDetailView(
         main_scroll = QScrollArea()
         main_scroll.setWidgetResizable(True)
         main_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        main_scroll.setObjectName("DetailMainScroll")
+        # The page lane is page-coloured so no white strip runs down the
+        # window edge beside the cards (dv-hrb0).
+        set_sheet(main_scroll, "page_scrollbar", "QScrollArea#DetailMainScroll")
         self._scroll = main_scroll
         canvas = QWidget()
         canvas.setObjectName("Canvas")
@@ -357,7 +361,10 @@ class DatasetDetailView(
         self._check_btn.setToolTip(t("detail.header.run_checks_tip"))
         self._check_btn.clicked.connect(self._on_run_checks)
         try:
-            set_icon(self._check_btn, "run", size=14)
+            # The glyph wears the label's ink: the primary face is dark blue in
+            # light mode and lighter in dark mode, so the page ink inverted the
+            # play mark (dv-ps89).
+            set_icon(self._check_btn, "run", color="TEXT_ON_ACCENT", size=14)
         except Exception:
             pass
         actions_row.addWidget(self._check_btn)
@@ -387,15 +394,27 @@ class DatasetDetailView(
         actions_row.addWidget(self._sidebar_toggle_btn)
         actions_host = QWidget()
         actions_host.setLayout(actions_row)
+        self._actions_host = actions_host
+        self._actions_row = actions_row
         header_row.add(actions_host)
-        self._canvas_lay.addWidget(header_row)
+
+        # The chips row and the identity row are one header block with an 8px
+        # gap (dv-4f43): the canvas' 20px spacing is for the sections, so the
+        # two header rows get their own tight layout instead of inheriting it.
+        header_group = QWidget()
+        header_group.setObjectName("DetailHeaderGroup")
+        header_group_lay = QVBoxLayout(header_group)
+        header_group_lay.setContentsMargins(0, 0, 0, 0)
+        header_group_lay.setSpacing(8)
+        header_group_lay.addWidget(header_row)
+        self._header_group = header_group
 
         # Middle band: identity left, compact status widget right. The widget
         # is hidden while idle, so this band costs the same as the old title
         # row; running/complete/error states use the space that was empty.
         middle_row = QHBoxLayout()
         middle_row.setSpacing(16)
-        middle_row.setContentsMargins(0, 2, 0, 0)
+        middle_row.setContentsMargins(0, 0, 0, 0)
         identity_col = QVBoxLayout()
         identity_col.setSpacing(2)
         self._title_lbl, _subtitle = make_page_heading(self._title)
@@ -404,7 +423,8 @@ class DatasetDetailView(
         self._depositor_lbl = make_body_label(t("detail.header.loading_metadata"), wrap=False)
         identity_col.addWidget(self._depositor_lbl)
         middle_row.addLayout(identity_col, 1)
-        self._canvas_lay.addLayout(middle_row)
+        header_group_lay.addLayout(middle_row)
+        self._canvas_lay.addWidget(header_group)
         # The status owns a full-width row of its own: words, then bar, then
         # the findings buttons — never squeezed beside the title (2026-11-25).
         self._status_widget = StatusWidget()
@@ -477,9 +497,7 @@ class DatasetDetailView(
 
         # File checks section — Verify Files sits on the tools row with
         # the other controls (dv-3d0.5).
-        self._dl_btn = make_action_button(
-            t("detail.header.download_all"), kind="secondary", size="md"
-        )
+        self._dl_btn = make_action_button(t("detail.header.download_all"), kind="cell", size="sm")
         self._dl_btn.setToolTip(t("detail.header.download_dataset_tip"))
         self._dl_btn.clicked.connect(self._on_download)
         self._file_card = self._build_file_manifest_card(download_button=self._dl_btn)
@@ -545,11 +563,9 @@ class DatasetDetailView(
         side_card = QFrame()
         side_card.setObjectName("Card")
         side_card_lay = QVBoxLayout(side_card)
-        # A hairline of the card's own face stays visible around the tab
-        # widget: the tab bar (and its selected tab) is a rectangular child
-        # and would otherwise paint over the card's rounded corners on the
-        # left, leaving only the top-right arc intact (dv-f9ii).
-        side_card_lay.setContentsMargins(1, 1, 1, 1)
+        # No inset: the tab strip is clipped by the card radius, so a ring of
+        # card face around it read as a second outline (dv-qmpp).
+        side_card_lay.setContentsMargins(0, 0, 0, 0)
         side_card_lay.setSpacing(0)
         side_card_lay.addWidget(self._side_tabs)
         set_sheet(side_card, "card")
@@ -812,8 +828,34 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
+            # The close control rides with the sidebar when it is open (right
+            # of the tabs); when it is folded away, the same button sits in
+            # the header actions row (dv-lx5t).
+            self._place_sidebar_toggle(collapsed)
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.
+        except Exception:
+            pass
+
+    def _place_sidebar_toggle(self, collapsed: bool) -> None:
+        """Move the sidebar toggle between the tab corner and the header row."""
+        btn = getattr(self, "_sidebar_toggle_btn", None)
+        tabs = getattr(self, "_side_tabs", None)
+        if btn is None or tabs is None:
+            return
+        try:
+            if collapsed:
+                if tabs.cornerWidget(Qt.Corner.TopRightCorner) is btn:
+                    tabs.setCornerWidget(None, Qt.Corner.TopRightCorner)
+                if btn.parentWidget() is not self._actions_host:
+                    self._actions_row.addWidget(btn)
+                btn.setVisible(True)
+            else:
+                if (
+                    btn.parentWidget() is tabs
+                    or tabs.cornerWidget(Qt.Corner.TopRightCorner) is not btn
+                ):
+                    tabs.setCornerWidget(btn, Qt.Corner.TopRightCorner)
         except Exception:
             pass
 
@@ -832,10 +874,13 @@ class DatasetDetailView(
                 self._show_review_page()
         except Exception:
             pass
+        self._goto_section_attr(getattr(self, attr, None))
+
+    def _goto_section_attr(self, widget: Any) -> None:
+        """Scroll one widget's top to the main column's top (+ margin)."""
         try:
             from PySide6.QtCore import QPoint
 
-            widget = getattr(self, attr, None)
             bar = self._scroll.verticalScrollBar() if self._scroll is not None else None
             canvas = getattr(self, "_canvas", None)
             if widget is None or bar is None or canvas is None:

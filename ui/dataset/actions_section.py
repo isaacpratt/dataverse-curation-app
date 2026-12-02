@@ -683,6 +683,15 @@ class ActionsSection(DetailState):
                 return False, ""
             dispositions = self._dispositions_map()
             by_id = {c.check_id: c for c in self._report.dataset_checks}
+            # A structural incomplete (restricted files with no terms, dv-be01)
+            # blocks sign-off on its own, whatever the dispositions say.
+            incomplete = [
+                qid
+                for qid in shown
+                if str(getattr(by_id.get(qid), "band", "") or "") == "incomplete"
+            ]
+            if incomplete:
+                return True, t("detail.sensitivity.incomplete_body")
             answered = sum(
                 1
                 for qid in shown

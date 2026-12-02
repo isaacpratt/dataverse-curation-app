@@ -5,6 +5,7 @@ dataset directory and writes a JSON report (see docs/internal/reference/project-
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,58 @@ if _TYPE_CHECKING:  # pragma: no cover
     import ui.review_config
     import ui.settings_dialog
     import ui.workers  # noqa: F401
+
+
+def _install_popup_trace(app: Any) -> None:
+    """Log every top-level window shown, for the popup-flicker hunt (dv-9kbg).
+
+    Off by default; set ``DOCENT_DEBUG_POPUPS=1`` and open a dataset. The
+    trace names the widget class, object name and geometry, and also catches
+    the two paths that show a window without a ``Show`` event of their own
+    (``QToolTip.showText`` and ``QComboBox.showPopup``).
+    """
+    import os
+
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QComboBox, QToolTip, QWidget
+
+    _tip = QToolTip.showText
+    _popup = QComboBox.showPopup
+    path = os.path.join(os.environ.get("DOCENT_DEBUG_POPUPS", "popup.log"))
+
+    def _write(kind: str, obj: object, extra: str = "") -> None:
+        """Append one trace line; a debug path, so it opens per event."""
+        try:
+            name = obj.objectName() if hasattr(obj, "objectName") else ""
+            geo = obj.geometry() if hasattr(obj, "geometry") else None
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(f"{kind}\t{type(obj).__name__}\t{name}\t{geo}\t{extra}\n")
+        except Exception:
+            pass
+
+    class _Watch(QObject):
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+            if (
+                event.type() == QEvent.Type.Show
+                and isinstance(obj, QWidget)
+                and obj.parentWidget() is None
+                and obj is not app.activeWindow()
+            ):
+                _write("show", obj)
+            return False
+
+    app.installEventFilter(_Watch())
+
+    def _show_tip(*a: Any, **k: Any) -> None:
+        _write("tooltip", a[2] if len(a) > 2 else a[0])
+        _tip(*a, **k)
+
+    def _show_popup(self: QComboBox) -> None:
+        _write("popup", self)
+        _popup(self)
+
+    QToolTip.showText = _show_tip  # type: ignore[method-assign]
+    QComboBox.showPopup = _show_popup  # type: ignore[method-assign]
 
 
 def _kick_update_check() -> None:
@@ -223,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; c
     mark("config loaded")
 
     app = QApplication(sys.argv)
+    if os.environ.get("DOCENT_DEBUG_POPUPS"):
+        _install_popup_trace(app)
     mark("QApplication created")
     try:
         from PySide6.QtGui import QIcon

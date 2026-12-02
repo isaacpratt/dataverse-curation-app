@@ -38,13 +38,14 @@ REASON_WARNINGS = "warnings"
 REASON_SENSITIVITY = "sensitivity"
 
 # Where each reason lives on the dataset page: a card attribute on the
-# Review page, or the literal "respond" for the Response page.
+# Review page, the literal "respond" for the Response page, or a named
+# block inside a card (the sensitivity rows, dv-05ku).
 REASON_TARGETS = {
     REASON_REQUIRED: "_meta_card",
     REASON_OPTIONAL: "_meta_card",
     REASON_ERRORS: "_auto_card",
     REASON_WARNINGS: "_auto_card",
-    REASON_SENSITIVITY: "respond",
+    REASON_SENSITIVITY: "sensitivity_rows",
 }
 
 RESOLVED_DISPOSITIONS = frozenset({"acknowledged", "wontfix"})

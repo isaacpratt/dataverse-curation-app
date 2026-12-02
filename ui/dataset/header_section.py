@@ -463,7 +463,12 @@ class HeaderSection(DetailState):
         for c in self._sensitivity_rows():
             if getattr(c, "band", None) is None:
                 continue  # not raised: hidden, never shown
-            self._auto_body.addWidget(self._sensitivity_row(c))
+            row = self._sensitivity_row(c)
+            if getattr(self, "_sensitivity_anchor", None) is None:
+                # The verdict chip scrolls here (dv-05ku): the first shown
+                # question is the block's anchor.
+                self._sensitivity_anchor = row
+            self._auto_body.addWidget(row)
 
     def _sensitivity_row(self, result: Any) -> QFrame:
         """One sensitivity assessment row, in the shared check-row format.
@@ -483,6 +488,7 @@ class HeaderSection(DetailState):
             "maybe": t("detail.sensitivity.band_maybe"),
             "likely-yes": t("detail.sensitivity.band_likely_yes"),
             "not-scanned": t("detail.sensitivity.band_not_scanned"),
+            "incomplete": t("detail.sensitivity.band_incomplete"),
         }.get(band, band)
         chip = (
             t("detail.sensitivity.chip", score=score, band=band_label)
@@ -718,6 +724,11 @@ class HeaderSection(DetailState):
         try:
             if target == "respond":
                 self._show_response_page()
+            elif target == "sensitivity_rows":
+                # The sensitivity questions live in the Dataset checks card:
+                # show that page, then scroll to the block (dv-05ku).
+                self._show_review_page()
+                self._goto_section_attr(getattr(self, "_sensitivity_anchor", None))
             elif target:
                 self._goto_section(target)
         except Exception:

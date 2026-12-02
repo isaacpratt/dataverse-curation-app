@@ -415,32 +415,6 @@ def attach_follow_ups(
             continue
 
 
-def _decided_ids(workspace: Path) -> set[str]:
-    """Return persistent IDs with a logged decision/export (best-effort)."""
-    try:
-        db = Path(workspace) / "state.db"
-        if not db.exists():
-            return set()
-        import sqlite3
-
-        conn = sqlite3.connect(str(db), timeout=30.0)
-        try:
-            cur = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='curation_actions'"
-            )
-            if not cur.fetchone():
-                return set()
-            rows = conn.execute(
-                "SELECT DISTINCT dataset_id FROM curation_actions "
-                "WHERE action IN ('decision','decided','exported','commit')"
-            ).fetchall()
-            return {str(r[0]) for r in rows}
-        finally:
-            conn.close()
-    except Exception:
-        return set()
-
-
 class _SortItem(QTableWidgetItem):
     def __lt__(self, other: QTableWidgetItem) -> bool:
         a = self.data(Qt.ItemDataRole.UserRole)
@@ -511,9 +485,6 @@ class DashboardView(QWidget):
         # pull (refreshed on every reload; cached per instance on disk).
         self._curation_labels: list[str] = []
         self._curation_labels_cached: bool = False
-        # Decision set cache: refreshed per crawl / on return from detail so
-        # per-keystroke filtering never touches sqlite (_update_metrics).
-        self._decided_cache: set[str] | None = None
         # Bulk "Run checks for visible rows" (dv-9m2): at most the painting
         # window is enqueued, never the full crawl. The worker is a
         # sequential file-checks pass; a second trigger while it runs asks
@@ -609,7 +580,6 @@ class DashboardView(QWidget):
         self._state_filter = make_combo(
             [
                 (t("dashboard.filters.all"), "All"),
-                (t("dashboard.filters.pending"), "PENDING"),
                 (t("dashboard.filters.draft"), "DRAFT"),
                 (t("dashboard.filters.published"), "PUBLISHED"),
                 (t("dashboard.filters.in_review"), "IN REVIEW"),
@@ -734,6 +704,9 @@ class DashboardView(QWidget):
         set_sheet(
             pill, "surface_frame", "SURFACE_CARD", "BORDER_SUBTLE", selector="QFrame#StatusPill"
         )
+        # One height for every state (dv-ads9): the ring is 28px and hidden
+        # while idle, which used to make the pill grow when a refresh started.
+        pill.setFixedHeight(40)
         pill_lay = QHBoxLayout(pill)
         pill_lay.setContentsMargins(14, 6, 14, 6)
         pill_lay.setSpacing(8)
@@ -781,7 +754,7 @@ class DashboardView(QWidget):
 
             from ui.theme import mark_icon_path
 
-            _pix = _QPixmap(mark_icon_path(ACTIVE_THEME))
+            _pix = _QPixmap(mark_icon_path())
             if not _pix.isNull():
                 # Native 16x16 — never upscale the pixel mark.
                 mark.setPixmap(_pix.scaledToHeight(16, Qt.TransformationMode.SmoothTransformation))
@@ -1008,7 +981,6 @@ class DashboardView(QWidget):
                     except Exception:
                         pass
                 attach_follow_ups(self._all_datasets, local_follow_ups(Path(ws)))
-                self._decided_cache = _decided_ids(Path(ws))
             except Exception:
                 pass
             self._apply_size_cache(self._all_datasets)
@@ -1283,17 +1255,22 @@ class DashboardView(QWidget):
         return card, v
 
     def _on_metric_clicked(self, accent: str) -> None:
-        """Apply a metric card's filter (dv-896, dv-is4)."""
+        """Apply a metric card's filter (dv-896, dv-is4, dv-dgjp).
+
+        Each card's number is the count of the rows its click shows: Pending
+        is drafts only, In Review is locked rows, In Progress is any row with
+        a curation label.
+        """
         if accent == "primary":
             self._labelled_only = False
-            self._state_filter.setCurrentIndex(4)
+            self._state_filter.setCurrentIndex(self._state_filter.findData("IN REVIEW"))
         elif accent == "progress":
             # In Progress card: rows carrying any curation label, any state.
             self._labelled_only = True
             self._state_filter.setCurrentIndex(0)
         else:
             self._labelled_only = False
-            self._state_filter.setCurrentIndex(1)
+            self._state_filter.setCurrentIndex(self._state_filter.findData("DRAFT"))
         self._apply_filter()
 
     def _on_state_filter_changed(self) -> None:
@@ -1822,7 +1799,6 @@ class DashboardView(QWidget):
                 except Exception:
                     pass
             attach_follow_ups(self._all_datasets, local_follow_ups(Path(ws)))
-            self._decided_cache = _decided_ids(Path(ws))
             self._apply_size_cache(self._all_datasets)
             self._apply_filter()
         except Exception:
@@ -1914,10 +1890,6 @@ class DashboardView(QWidget):
                 except Exception:
                     pass
             attach_follow_ups(datasets, local_follow_ups(Path(ws)))
-            try:
-                self._decided_cache = _decided_ids(Path(ws))
-            except Exception:
-                self._decided_cache = set()
             self._apply_size_cache(datasets)
             self._all_datasets = datasets
             self._crawled = True
@@ -2004,22 +1976,10 @@ class DashboardView(QWidget):
             return
         in_review = sum(1 for d in self._all_datasets if "REVIEW" in (d.get("state") or "").upper())
         pending = sum(1 for d in self._all_datasets if (d.get("state") or "").upper() == "DRAFT")
-        try:
-            ws = getattr(getattr(self._config, "app", None), "workspace", Path.home())
-            decided = self._decided_cache
-            if decided is None:
-                # No crawl yet (or cache cleared): one live query, then keep it.
-                decided = _decided_ids(Path(ws))
-                self._decided_cache = decided
-        except Exception:
-            decided = set()
-        needs_action = 0
-        if self._all_datasets:
-            for d in self._all_datasets:
-                st = (d.get("state") or "").upper()
-                if (st == "DRAFT" or "REVIEW" in st) and d.get("persistent_id") not in decided:
-                    needs_action += 1
-        vals = [pending, in_review, needs_action]
+        # In Progress is the labelled count, not the decided cache: the card
+        # filters to rows with any curation label (dv-is4, dv-dgjp).
+        labelled = sum(1 for d in self._all_datasets if str(d.get("curation_label") or "").strip())
+        vals = [pending, in_review, labelled]
         for val, v_lbl in zip(vals, self._metric_value_labels, strict=False):
             if v_lbl:
                 v_lbl.setText(str(val))
@@ -2108,9 +2068,6 @@ class DashboardView(QWidget):
         ds_state = (ds.get("state") or "").upper()
         if state_key == "All":
             return True
-        if wanted == "PENDING":
-            # Pending metric: plain drafts plus locked in-review.
-            return ds_state == "DRAFT" or "REVIEW" in ds_state
         if wanted == "PUBLISHED":
             return ds_state in ("RELEASED", "PUBLISHED")
         if wanted == "DRAFT":

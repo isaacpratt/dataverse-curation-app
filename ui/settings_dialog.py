@@ -450,6 +450,9 @@ class SettingsPane(QWidget):
             self,
             save_tip=t("settings.save.footer_tip"),
             revert_tip=t("settings.revert.footer_tip"),
+            # The settings card closes with the content, not a rule (dv-df8s);
+            # Review configuration keeps the shared footer's hairline.
+            hairline=False,
         )
         self._footer.saveRequested.connect(self._on_save)
         self._footer.revertRequested.connect(self._on_revert)

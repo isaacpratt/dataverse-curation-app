@@ -315,7 +315,6 @@
     },
     "filters": {
       "all": "All Datasets",
-      "pending": "Pending (Draft + In Review)",
       "draft": "Draft unsubmitted",
       "published": "Published",
       "in_review": "In Review",
@@ -895,7 +894,6 @@
       "commit_tip": "Record the decision for this dataset — the chosen label was written to Dataverse when the instance exposes curation labels, plus a line in the Dataset log. Ctrl+Enter on the Response page commits."
     },
     "response": {
-      "intro": "Draft the message to the depositor. Findings on the right come from the active ruleset and the failed file checks; switch one off to drop it from the letter, edit any paragraph in place, then copy or export the letter.",
       "recommendations": "Recommendations",
       "recommendations_tip": "Every incomplete metadata check and failed file check for this dataset. Switch one off to leave it out of the letter; the letter always follows this order.",
       "active_count": "{included} / {total} active",
@@ -975,11 +973,13 @@
     "sensitivity": {
       "gate_title": "Sensitivity review incomplete",
       "gate_body": "This collection's ruleset requires the sensitivity & ethics review to be signed off before approval. {answered} of {total} questions have a disposition — record one above, then commit again.",
+      "incomplete_body": "The dataset has restricted files but no custom terms of access. Record the terms in the dataset metadata, then run the checks again before approving.",
       "chip": "Evaluated as {score}% {band}",
       "band_likely_no": "Likely no",
       "band_maybe": "Maybe – review",
       "band_likely_yes": "Likely yes",
       "band_not_scanned": "Not scanned",
+      "band_incomplete": "Incomplete",
       "basis": "Basis {basis}%",
       "evidence_toggle": "Evidence"
     },

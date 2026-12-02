@@ -111,6 +111,7 @@ from ui.theme import (
     role,
     rule_qss,
     scrollbar_lane_qss,
+    scrollbar_page_qss,
     selection_qss,
     surface_frame_qss,
     transparent_qss,
@@ -325,6 +326,11 @@ _REBUILDERS: dict[str, Any] = {
     ),
     "rule": lambda w, selector, background: w.setStyleSheet(
         rule_qss(selector, background, theme=_active_theme())
+    ),
+    # A page-level scroll area's lane takes the page colour, not the card's
+    # (dv-hrb0); the sheet stays in step with a live theme switch.
+    "page_scrollbar": lambda w, scope: w.setStyleSheet(
+        scrollbar_page_qss(scope, theme=_active_theme())
     ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (
@@ -1770,7 +1776,7 @@ class AppCheckBox(QCheckBox):
             f"QCheckBox:disabled {{ color: {role('TEXT_DISABLED', theme)}; }} "
             # A widget sheet can shadow the app-wide focus rule, so carry it.
             f'QCheckBox[focusVisible="true"] {{ outline: 2px solid '
-            f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: 2px; }}"
+            f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: -2px; }}"
         )
 
     def indicatorRect(self) -> QRect:
@@ -3257,9 +3263,11 @@ class PaneFooter(QFrame):
         revert_text: str = "",
         save_tip: str = "",
         revert_tip: str = "",
+        hairline: bool = True,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("PaneFooter")
+        self._hairline = bool(hairline)
         self._apply_sheet()
         _register(self, "pane_footer")
         layout = QHBoxLayout(self)
@@ -3290,11 +3298,17 @@ class PaneFooter(QFrame):
         layout.addWidget(self.save_btn)
 
     def _apply_sheet(self) -> None:
-        """Paint the footer's top hairline from the active role table."""
-        self.setStyleSheet(
-            f"QFrame#PaneFooter {{ background: transparent; "
-            f"border-top: 1px solid {role('BORDER_SUBTLE', _active_theme())}; }}"
+        """Paint the footer's top hairline from the active role table.
+
+        ``hairline=False`` drops the rule (Settings, dv-df8s); the spacing and
+        the buttons are unchanged.
+        """
+        edge = (
+            f"border-top: 1px solid {role('BORDER_SUBTLE', _active_theme())};"
+            if self._hairline
+            else "border: none;"
         )
+        self.setStyleSheet(f"QFrame#PaneFooter {{ background: transparent; {edge} }}")
 
     def set_status(self, text: str) -> None:
         self.status.setText(text or "")
@@ -3341,8 +3355,10 @@ class WorkflowRail(QWidget):
         # inset + 8px = 24px from page edge). Buttons are fixed-width tabs.
         layout.setContentsMargins(24, 0, 24, 0)
         # The nav bar spaces its items; the rail matches that rhythm instead
-        # of gluing the links together (2026-11-24).
+        # of gluing the links together (2026-11-24). The tabs centre in the
+        # band whatever height it ends up (dv-9njt).
         layout.setSpacing(_NAV_ITEM_SPACING if nav_steps else 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.buttons: dict[str, QPushButton] = {}
         self._indexes: dict[str, int] = {}
         self._active_key = ""
@@ -3448,10 +3464,12 @@ class WorkflowRail(QWidget):
             self.buttons[key] = btn
             self._step_states[key] = "available"
             if i < len(keys) - 1 and self._nav_steps:
-                # Hairline separator between nav tabs (dv-3d0.2)
+                # Hairline separator between nav tabs (dv-3d0.2), full height
+                # so it meets the nav's bottom rule (dv-ttd7).
                 sep = QFrame()
                 sep.setFrameShape(QFrame.Shape.VLine)
                 sep.setFixedWidth(1)
+                sep.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
                 set_sheet(sep, "rule", "QFrame", "BORDER_SUBTLE")
                 lay.addWidget(sep)
                 # The nav bar spaces its items; the rail matches that rhythm

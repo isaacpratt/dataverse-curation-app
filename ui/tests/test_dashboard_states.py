@@ -200,3 +200,22 @@ def test_status_pill_is_single_unified_row(win):
     assert pill_right <= mark_x, "pill row must end before the mark"
     # The pill stretches its row across the content width.
     assert pill.width() > dash.width() * 0.6, pill.width()
+
+
+def test_status_pill_keeps_one_height_through_a_refresh(win, qapp, monkeypatch):
+    """The pill does not grow when the ring appears (dv-ads9)."""
+    from PySide6.QtWidgets import QFrame
+
+    dash = win._dashboard
+    dash.show()
+    for _ in range(4):
+        qapp.processEvents()
+    pill = dash.findChild(QFrame, "StatusPill")
+    assert pill is not None, "status pill missing"
+    idle = pill.height()
+    dash._ring.show()
+    dash._ring.setFraction(0.5)
+    for _ in range(4):
+        qapp.processEvents()
+    assert pill.height() == idle, (idle, pill.height())
+    dash._ring.hide()

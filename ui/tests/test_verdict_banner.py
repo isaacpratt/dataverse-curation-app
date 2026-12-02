@@ -83,17 +83,20 @@ def test_chip_routes_to_owner(view, qapp):
 
     visited = []
     view._goto_section = lambda attr: visited.append(attr)
+    view._goto_section_attr = lambda widget: visited.append("anchor")
     view._show_response_page = lambda: visited.append("respond")
+    view._show_review_page = lambda: None
 
     chips[0].click()
     assert visited == ["_meta_card"]
 
-    # The sensitivity reason routes to the Response page (dv-3c2 hook).
+    # The sensitivity reason scrolls to the sensitivity rows, which live in
+    # the Dataset checks card now (dv-05ku, superseding the dv-3c2 hook).
     from engine.verdict import assess
 
     v = assess(_clean_report(), None, sensitivity={"complete": False})
     assert v.reasons
-    assert v.reasons[0].target == "respond"
+    assert v.reasons[0].target == "sensitivity_rows"
 
 
 def _clean_report() -> Any:
