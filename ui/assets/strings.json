@@ -980,6 +980,7 @@
       "incomplete_body": "The dataset has restricted files but no custom terms of access. Record the terms in the dataset metadata, then run the checks again before approving.",
       "chip": "Evaluated as {score}% {band}",
       "complete": "Complete",
+      "review": "Review",
       "band_likely_no": "Likely no",
       "band_maybe": "Maybe – review",
       "band_likely_yes": "Likely yes",

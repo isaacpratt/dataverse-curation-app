@@ -67,7 +67,7 @@ class TestQ3:
         assert a.band == "likely-no"
         assert "no terms of access are required" in a.rationale
 
-    def test_restricted_with_terms_is_maybe(self):
+    def test_restricted_with_terms_is_review(self):
         out = evaluate_all(
             scan([]),
             {
@@ -83,12 +83,12 @@ class TestQ3:
         # Restricted files with no custom terms block sign-off (dv-be01).
         assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
 
-    def test_embargoed_without_terms_is_also_incomplete(self):
+    def test_embargoed_files_do_not_change_the_restricted_question(self):
         out = evaluate_all(
             scan([]), {"inventory": [{"path": "s.csv", "embargo_date": "2027-06-01"}]}
         )
-        # Access terms cover embargoes too; inventory.embargoed_files owns the date.
-        assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
+        # Embargoed files belong to their own question now.
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "likely-no"
 
     def test_dataset_level_restricted_flag_counts(self):
         out = evaluate_all(
@@ -96,6 +96,46 @@ class TestQ3:
             {"inventory": [{"path": "open.csv"}], "metadata": {"restricted": True}},
         )
         assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
+
+
+class TestQ3b:
+    def test_no_embargoed_is_complete(self):
+        out = evaluate_all(scan([]), {"inventory": [{"path": "open.csv"}]})
+        a = out["sensitivity.embargoed-files"]["assessment"]
+        assert a.band == "likely-no"
+        assert "no release dates to review" in a.rationale
+
+    def test_embargoed_with_terms_is_review_and_names_the_date(self):
+        out = evaluate_all(
+            scan([]),
+            {
+                "inventory": [{"path": "s.csv", "embargo_date": "2027-06-01"}],
+                "metadata": {"termsOfAccess": "see terms"},
+            },
+        )
+        a = out["sensitivity.embargoed-files"]["assessment"]
+        assert a.band == "maybe"
+        # The curator is told when the file unlocks.
+        assert "2027-06-01" in a.rationale
+
+    def test_embargoed_without_terms_is_incomplete_and_names_the_date(self):
+        out = evaluate_all(
+            scan([]),
+            {
+                "inventory": [
+                    {"path": "a.csv", "embargo_date": "2027-06-01"},
+                    {"path": "b.csv", "embargo_date": "2028-01-15"},
+                ]
+            },
+        )
+        a = out["sensitivity.embargoed-files"]["assessment"]
+        assert a.band == "incomplete"
+        assert "2027-06-01" in a.rationale
+        assert "2028-01-15" in a.rationale
+
+    def test_restricted_files_do_not_change_the_embargoed_question(self):
+        out = evaluate_all(scan([]), {"inventory": [{"path": "s.csv", "restricted": True}]})
+        assert out["sensitivity.embargoed-files"]["assessment"].band == "likely-no"
 
     def test_file_access_request_is_recorded(self):
         out = evaluate_all(
@@ -142,13 +182,14 @@ class TestCheckEmits:
         q5 = out["sensitivity.identifier-risk"]["assessment"]
         assert any(e["weight"] == 60 for e in q5.evidence)
 
-    def test_check_emits_five_ids(self, tmp_path):
+    def test_check_emits_six_ids(self, tmp_path):
         d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
         results = SensitivityCheck().run_dataset([d / "README.md"], {})
         assert {r.check_id for r in results} == {
             "sensitivity.human-participants",
             "sensitivity.indigenous-data",
             "sensitivity.restricted-terms",
+            "sensitivity.embargoed-files",
             "sensitivity.consent-reb",
             "sensitivity.identifier-risk",
         }

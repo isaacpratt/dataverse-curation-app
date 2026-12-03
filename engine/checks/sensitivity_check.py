@@ -1,7 +1,7 @@
 """Dataset-level sensitivity & ethics assessments (dv-6z9t).
 
-One dataset-scoped check owns five question IDs and always emits one result
-per ID. A shared evidence scan (dv-6z9t.4) feeds five pure evaluators
+One dataset-scoped check owns six question IDs and always emits one result
+per ID. A shared evidence scan (dv-6z9t.4) feeds six pure evaluators
 (dv-6z9t.2); each result carries a 0-100 score, a fixed band, a 0-100 basis,
 a rationale and an evidence list. Follow-ups (Q4/Q5) are raised only when Q1
 scores 40 or more; when they are not raised they are emitted as internal skips
@@ -23,6 +23,7 @@ from engine.checks.base import Check, CheckResult
 HUMAN_PARTICIPANTS = "sensitivity.human-participants"
 INDIGENOUS_DATA = "sensitivity.indigenous-data"
 RESTRICTED_TERMS = "sensitivity.restricted-terms"
+EMBARGOED_FILES = "sensitivity.embargoed-files"
 CONSENT_REB = "sensitivity.consent-reb"
 IDENTIFIER_RISK = "sensitivity.identifier-risk"
 
@@ -30,6 +31,7 @@ QUESTION_IDS: tuple[str, ...] = (
     HUMAN_PARTICIPANTS,
     INDIGENOUS_DATA,
     RESTRICTED_TERMS,
+    EMBARGOED_FILES,
     CONSENT_REB,
     IDENTIFIER_RISK,
 )
@@ -94,7 +96,7 @@ def result_message(result: CheckResult) -> str:
 
 
 class SensitivityCheck(Check):
-    """Sensitivity & ethics assessments — five questions (dataset-level)."""
+    """Sensitivity & ethics assessments — six questions (dataset-level)."""
 
     check_id = "sensitivity.questions"
     scope: ClassVar[str] = "dataset"

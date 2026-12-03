@@ -115,6 +115,10 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Files held under restricted terms cannot simply be published; the terms decide who may use them and how.",
         "Read the terms of use, keep the restricted files restricted, and describe access in the dataset documentation.",
     ),
+    "sensitivity.embargoed-files": (
+        "Embargoed files unlock on a stated date; the deposit page should say when, and the terms decide who may use them.",
+        "Read the terms of access, confirm the release dates, and state the embargo reason and end date in the dataset documentation.",
+    ),
     "sensitivity.consent-reb": (
         "Research-ethics approval and participant consent limit what may be shared and in which form.",
         "Record the REB approval and consent wording, and de-identify or restrict anything they do not cover.",
@@ -503,7 +507,8 @@ TITLES: dict[str, str] = {
     "sensitivity.questions": "Sensitivity & Ethics",
     "sensitivity.human-participants": "Human Participants",
     "sensitivity.indigenous-data": "Indigenous Data",
-    "sensitivity.restricted-terms": "Restricted or Embargoed Files",
+    "sensitivity.restricted-terms": "Restricted Files",
+    "sensitivity.embargoed-files": "Embargoed Files",
     "sensitivity.consent-reb": "Consent & REB",
     "sensitivity.identifier-risk": "Identifier Risk",
 }

@@ -190,8 +190,8 @@ def _sensitivity_row_at(page: Any, title: str) -> Any:
     raise AssertionError(f"no {title!r} row")
 
 
-def test_restricted_or_embargoed_row_reads_complete_or_incomplete(qapp, tmp_path):
-    """Q3 is a gate: the chip says Complete / Incomplete, never a score."""
+def test_restricted_and_embargoed_rows_read_complete_review_incomplete(qapp, tmp_path):
+    """Both gates read Complete / Review / Incomplete, never a score."""
     from PySide6.QtWidgets import QLabel
 
     page = _build_page(qapp, tmp_path)
@@ -206,19 +206,33 @@ def test_restricted_or_embargoed_row_reads_complete_or_incomplete(qapp, tmp_path
         page._refresh_curation_preview()
         for _ in range(4):
             qapp.processEvents()
-        row = _sensitivity_row_at(page, "Restricted or Embargoed Files")
-        texts = [lbl.text() for lbl in row.findChildren(QLabel)]
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Restricted Files").findChildren(QLabel)
+        ]
         assert "Complete" in texts, texts
         assert not any("Evaluated as" in t for t in texts), texts
 
         page._report = _report(
-            [_row("sensitivity.restricted-terms", "incomplete", 0, False, "error", "terms")]
+            [_row("sensitivity.restricted-terms", "maybe", 50, False, "warning", "terms")]
         )
         page._refresh_curation_preview()
         for _ in range(4):
             qapp.processEvents()
-        row = _sensitivity_row_at(page, "Restricted or Embargoed Files")
-        texts = [lbl.text() for lbl in row.findChildren(QLabel)]
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Restricted Files").findChildren(QLabel)
+        ]
+        assert "Review" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+
+        page._report = _report(
+            [_row("sensitivity.embargoed-files", "incomplete", 0, False, "error", "terms")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Embargoed Files").findChildren(QLabel)
+        ]
         assert "Incomplete" in texts, texts
         assert not any("Evaluated as" in t for t in texts), texts
     finally:

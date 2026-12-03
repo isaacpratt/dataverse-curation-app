@@ -143,18 +143,18 @@ def eval_indigenous_data(evidence: DatasetEvidence) -> Assessment:
 
 
 def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
-    """Q3. Three deterministic outcomes, none of them a score band (dv-be01).
+    """Q3a. Three deterministic outcomes, none of them a score band (dv-be01).
 
-    * no restricted or embargoed files -> Complete (a pass);
-    * restricted/embargoed files with custom terms of access -> Maybe, a
-      warning that asks the curator to read the terms;
-    * restricted/embargoed files without custom terms -> ``incomplete``,
-      which blocks sign-off until terms are recorded.
+    * no restricted files -> Complete (a pass);
+    * restricted files with custom terms of access -> Review, a warning
+      that asks the curator to read the terms;
+    * restricted files without custom terms -> ``incomplete``, which
+      blocks sign-off until terms are recorded.
 
-    The decision reads the files' ``restricted`` flags and embargo dates,
-    the version's ``fileAccessRequest`` and its ``termsOfAccess``. The
-    restricted/embargoed file lists themselves are reported by
-    ``inventory.restricted_files`` / ``inventory.embargoed_files``.
+    The decision reads the files' ``restricted`` flags, the version's
+    ``fileAccessRequest`` and its ``termsOfAccess``. The file list itself
+    is reported by ``inventory.restricted_files``; embargoed files are a
+    separate question (``sensitivity.embargoed-files``).
     """
     from engine.checks.access_check import (
         collect_restrictions,
@@ -167,13 +167,90 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     inventory = context.get("inventory")
     if not isinstance(inventory, list):
         return _not_scanned("inventory not loaded")
-    restricted, embargoed = collect_restrictions(inventory)
+    restricted, _embargoed = collect_restrictions(inventory)
     metadata = context.get("metadata")
     terms = terms_of_access(metadata)
     requests = file_access_request(metadata)
     flagged = dataset_restricted(metadata)
     evidence: list[dict[str, Any]] = [
         {"indicator": "restricted files", "source": f"{len(restricted)} file(s)", "weight": 0},
+        {
+            "indicator": "fileAccessRequest",
+            "source": "true" if requests else "false",
+            "weight": 0,
+        },
+    ]
+    if flagged:
+        evidence.append({"indicator": "dataset restricted", "source": "metadata", "weight": 0})
+    if not restricted and not flagged:
+        return Assessment(
+            score=0,
+            band=BAND_LIKELY_NO,
+            basis=100,
+            rationale="No restricted files: no terms of access are required.",
+            evidence=evidence,
+        )
+    if terms:
+        return Assessment(
+            score=50,
+            band=BAND_MAYBE,
+            basis=100,
+            rationale=(
+                "Restricted files with custom terms of access: review the terms "
+                "and confirm they cover the intended users."
+            ),
+            evidence=evidence,
+        )
+    return Assessment(
+        score=0,
+        band=BAND_INCOMPLETE,
+        basis=100,
+        rationale=(
+            "Restricted files without custom terms of access: record the terms "
+            "before the dataset can be approved."
+        ),
+        evidence=evidence,
+    )
+
+
+def _join_dates(dates: list[str], limit: int = 3) -> str:
+    """Human list of embargo release dates, capped with a '+n more' tail."""
+    shown = ", ".join(dates[:limit])
+    if len(dates) > limit:
+        shown += f" (+{len(dates) - limit} more)"
+    return shown
+
+
+def eval_embargoed_files(context: dict[str, Any] | None = None) -> Assessment:
+    """Q3b. The embargoed twin of Q3a, reporting the release dates (dv-be01).
+
+    * no embargoed files -> Complete (a pass);
+    * embargoed files with custom terms of access -> Review, naming the
+      release dates so the curator can see when each file unlocks;
+    * embargoed files without custom terms -> ``incomplete``, which
+      blocks sign-off until terms are recorded.
+
+    The file list and its dates are reported by
+    ``inventory.embargoed_files``; this question owns the terms policy.
+    """
+    from engine.checks.access_check import (
+        collect_restrictions,
+        dataset_restricted,
+        file_access_request,
+        terms_of_access,
+    )
+
+    context = context or {}
+    inventory = context.get("inventory")
+    if not isinstance(inventory, list):
+        return _not_scanned("inventory not loaded")
+    _restricted, embargoed = collect_restrictions(inventory)
+    metadata = context.get("metadata")
+    terms = terms_of_access(metadata)
+    requests = file_access_request(metadata)
+    flagged = dataset_restricted(metadata)
+    dates = sorted({e["date"] for e in embargoed})
+    evidence: list[dict[str, Any]] = [
         {"indicator": "embargoed files", "source": f"{len(embargoed)} file(s)", "weight": 0},
         {
             "indicator": "fileAccessRequest",
@@ -183,22 +260,23 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     ]
     if flagged:
         evidence.append({"indicator": "dataset restricted", "source": "metadata", "weight": 0})
-    if not restricted and not embargoed and not flagged:
+    if not embargoed:
         return Assessment(
             score=0,
             band=BAND_LIKELY_NO,
             basis=100,
-            rationale="No restricted or embargoed files: no terms of access are required.",
+            rationale="No embargoed files: no release dates to review.",
             evidence=evidence,
         )
+    release = _join_dates(dates)
     if terms:
         return Assessment(
             score=50,
             band=BAND_MAYBE,
             basis=100,
             rationale=(
-                "Restricted or embargoed files with custom terms of access: review "
-                "the terms and confirm they cover the intended users."
+                f"{len(embargoed)} embargoed file(s) until {release} with custom "
+                "terms of access: review the terms and confirm the release dates."
             ),
             evidence=evidence,
         )
@@ -207,8 +285,8 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
         band=BAND_INCOMPLETE,
         basis=100,
         rationale=(
-            "Restricted or embargoed files without custom terms of access: record "
-            "the terms before the dataset can be approved."
+            f"{len(embargoed)} embargoed file(s) until {release} without custom "
+            "terms of access: record the terms before the dataset can be approved."
         ),
         evidence=evidence,
     )
@@ -270,11 +348,13 @@ def evaluate_all(
     q1, _q2_present, _q4_present = eval_human_participants(evidence, context)
     q2 = eval_indigenous_data(evidence)
     q3 = eval_restricted_terms(context)
+    q3b = eval_embargoed_files(context)
     raise_followups = q1.score >= RAISE_THRESHOLD
     out: dict[str, Any] = {
         "sensitivity.human-participants": {"assessment": q1, "raised": True},
         "sensitivity.indigenous-data": {"assessment": q2, "raised": True},
         "sensitivity.restricted-terms": {"assessment": q3, "raised": True},
+        "sensitivity.embargoed-files": {"assessment": q3b, "raised": True},
     }
     if raise_followups:
         out["sensitivity.consent-reb"] = {"assessment": eval_consent_reb(evidence), "raised": True}

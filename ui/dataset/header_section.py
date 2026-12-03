@@ -447,6 +447,7 @@ class HeaderSection(DetailState):
             "sensitivity.human-participants",
             "sensitivity.indigenous-data",
             "sensitivity.restricted-terms",
+            "sensitivity.embargoed-files",
             "sensitivity.consent-reb",
             "sensitivity.identifier-risk",
         ]
@@ -490,12 +491,13 @@ class HeaderSection(DetailState):
             "not-scanned": t("detail.sensitivity.band_not_scanned"),
             "incomplete": t("detail.sensitivity.band_incomplete"),
         }.get(band, band)
-        if result.check_id == "sensitivity.restricted-terms":
-            # Q3 is a gate, not a score: it reads Complete / Incomplete from
-            # the files and the terms of access, so the chip carries the
-            # verdict alone (dv-be01).
+        if result.check_id in ("sensitivity.restricted-terms", "sensitivity.embargoed-files"):
+            # These two are gates, not scores: they read Complete / Review /
+            # Incomplete from the files and the terms of access, so the chip
+            # carries the verdict alone (dv-be01).
             chip = {
                 "likely-no": t("detail.sensitivity.complete"),
+                "maybe": t("detail.sensitivity.review"),
                 "incomplete": t("detail.sensitivity.band_incomplete"),
             }.get(band, band_label)
         else:
