@@ -490,11 +490,20 @@ class HeaderSection(DetailState):
             "not-scanned": t("detail.sensitivity.band_not_scanned"),
             "incomplete": t("detail.sensitivity.band_incomplete"),
         }.get(band, band)
-        chip = (
-            t("detail.sensitivity.chip", score=score, band=band_label)
-            if score is not None
-            else band_label
-        )
+        if result.check_id == "sensitivity.restricted-terms":
+            # Q3 is a gate, not a score: it reads Complete / Incomplete from
+            # the files and the terms of access, so the chip carries the
+            # verdict alone (dv-be01).
+            chip = {
+                "likely-no": t("detail.sensitivity.complete"),
+                "incomplete": t("detail.sensitivity.band_incomplete"),
+            }.get(band, band_label)
+        else:
+            chip = (
+                t("detail.sensitivity.chip", score=score, band=band_label)
+                if score is not None
+                else band_label
+            )
         key = finding_key(result.check_id, "", result_message(result))
         row = self._auto_row(
             check_title(result.check_id),

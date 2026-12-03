@@ -145,14 +145,16 @@ def eval_indigenous_data(evidence: DatasetEvidence) -> Assessment:
 def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     """Q3. Three deterministic outcomes, none of them a score band (dv-be01).
 
-    * no restricted or embargoed files -> Likely no (a pass);
+    * no restricted or embargoed files -> Complete (a pass);
     * restricted/embargoed files with custom terms of access -> Maybe, a
       warning that asks the curator to read the terms;
     * restricted/embargoed files without custom terms -> ``incomplete``,
       which blocks sign-off until terms are recorded.
 
     The decision reads the files' ``restricted`` flags and embargo dates,
-    the version's ``fileAccessRequest`` and its ``termsOfAccess``.
+    the version's ``fileAccessRequest`` and its ``termsOfAccess``. The
+    restricted/embargoed file lists themselves are reported by
+    ``inventory.restricted_files`` / ``inventory.embargoed_files``.
     """
     from engine.checks.access_check import (
         collect_restrictions,

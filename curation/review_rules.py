@@ -463,7 +463,8 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "*": "{check_id}: {message}",
             "inventory.zero_byte": "The file '{path}' is empty (0 bytes). Please remove it or upload the complete file.",
             "inventory.unchecked_types": "Some files need manual review: {message}",
-            "inventory.access": "The dataset has {message}. Please confirm the access conditions and embargo dates for these files.",
+            "inventory.restricted_files": "The dataset has {message}. Please confirm the access conditions for these files.",
+            "inventory.embargoed_files": "The dataset has {message}. Please confirm the embargo date and terms of access.",
             "metadata.readme_sections": "The README is missing these standard sections: {readme_sections}. Please add them so the data can be reused without contacting you.",
         },
         "response_header": (

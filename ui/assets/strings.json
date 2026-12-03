@@ -979,6 +979,7 @@
       "gate_body": "This collection's ruleset requires the sensitivity & ethics review to be signed off before approval. {answered} of {total} questions have a disposition — record one above, then commit again.",
       "incomplete_body": "The dataset has restricted files but no custom terms of access. Record the terms in the dataset metadata, then run the checks again before approving.",
       "chip": "Evaluated as {score}% {band}",
+      "complete": "Complete",
       "band_likely_no": "Likely no",
       "band_maybe": "Maybe – review",
       "band_likely_yes": "Likely yes",

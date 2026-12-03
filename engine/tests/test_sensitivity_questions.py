@@ -60,11 +60,12 @@ class TestCorroboration:
 
 
 class TestQ3:
-    def test_no_restricted_is_likely_no(self):
+    def test_no_restricted_is_complete(self):
         out = evaluate_all(scan([]), {"inventory": [{"path": "open.csv"}]})
         a = out["sensitivity.restricted-terms"]["assessment"]
         # No restricted files is a pass, not a score (dv-be01).
         assert a.band == "likely-no"
+        assert "no terms of access are required" in a.rationale
 
     def test_restricted_with_terms_is_maybe(self):
         out = evaluate_all(
@@ -86,7 +87,7 @@ class TestQ3:
         out = evaluate_all(
             scan([]), {"inventory": [{"path": "s.csv", "embargo_date": "2027-06-01"}]}
         )
-        # Access terms cover embargoes too; inventory.access owns the date.
+        # Access terms cover embargoes too; inventory.embargoed_files owns the date.
         assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
 
     def test_dataset_level_restricted_flag_counts(self):

@@ -381,8 +381,16 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Delete the junk files and re-upload a clean folder.",
     ),
     "inventory.access": (
-        "Restricted files are invisible to the public and embargoed files unlock on a date; both need clear access conditions.",
-        "Confirm the restricted files and embargo dates, then record the terms of access in the Restricted Terms assessment.",
+        "Access restrictions and embargoes from the inventory are surfaced for the review.",
+        "Address the access findings below.",
+    ),
+    "inventory.restricted_files": (
+        "Restricted files are invisible to the public; reuse depends on the terms of access being complete.",
+        "Confirm the terms of access explain how to request the restricted files.",
+    ),
+    "inventory.embargoed_files": (
+        "Embargoed files unlock on a date; the deposit page should explain when and why.",
+        "State the embargo reason and end date in the dataset description or terms.",
     ),
     "metadata.var_coverage": (
         "Variable documentation is the layer reuse depends on: without labels, coded columns are uninterpretable outside the original team.",
@@ -486,6 +494,8 @@ TITLES: dict[str, str] = {
     "inventory.zero_byte": "Zero-Byte Files",
     "inventory.executables": "Executable Files",
     "inventory.system_junk": "System Junk Files",
+    "inventory.restricted_files": "Restricted Files",
+    "inventory.embargoed_files": "Embargoed Files",
     "inventory.unchecked_types": "Unknown File Types",
     # -- dataset-level metadata -------------------------------------------
     "metadata.var_coverage": "Variable Documentation",
@@ -493,7 +503,7 @@ TITLES: dict[str, str] = {
     "sensitivity.questions": "Sensitivity & Ethics",
     "sensitivity.human-participants": "Human Participants",
     "sensitivity.indigenous-data": "Indigenous Data",
-    "sensitivity.restricted-terms": "Restricted Terms",
+    "sensitivity.restricted-terms": "Restricted or Embargoed Files",
     "sensitivity.consent-reb": "Consent & REB",
     "sensitivity.identifier-risk": "Identifier Risk",
 }

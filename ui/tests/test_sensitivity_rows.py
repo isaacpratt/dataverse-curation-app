@@ -190,6 +190,42 @@ def _sensitivity_row_at(page: Any, title: str) -> Any:
     raise AssertionError(f"no {title!r} row")
 
 
+def test_restricted_or_embargoed_row_reads_complete_or_incomplete(qapp, tmp_path):
+    """Q3 is a gate: the chip says Complete / Incomplete, never a score."""
+    from PySide6.QtWidgets import QLabel
+
+    page = _build_page(qapp, tmp_path)
+    try:
+        files = page._dl_mgr.files_dir(PID)
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "data.csv").write_text("a,b\n1,2\n")
+
+        page._report = _report(
+            [_row("sensitivity.restricted-terms", "likely-no", 0, True, "info", "none")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        row = _sensitivity_row_at(page, "Restricted or Embargoed Files")
+        texts = [lbl.text() for lbl in row.findChildren(QLabel)]
+        assert "Complete" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+
+        page._report = _report(
+            [_row("sensitivity.restricted-terms", "incomplete", 0, False, "error", "terms")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        row = _sensitivity_row_at(page, "Restricted or Embargoed Files")
+        texts = [lbl.text() for lbl in row.findChildren(QLabel)]
+        assert "Incomplete" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+    finally:
+        page.close()
+        page.deleteLater()
+
+
 def test_sensitivity_row_puts_disposition_before_the_verdict(qapp, tmp_path):
     """The question row follows the metadata row order (dv-gckw)."""
     from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QToolButton
