@@ -111,7 +111,7 @@ from ui.theme import (
     role,
     rule_qss,
     scrollbar_lane_qss,
-    scrollbar_page_qss,
+    scrollbar_surface_qss,
     selection_qss,
     surface_frame_qss,
     transparent_qss,
@@ -327,10 +327,11 @@ _REBUILDERS: dict[str, Any] = {
     "rule": lambda w, selector, background: w.setStyleSheet(
         rule_qss(selector, background, theme=_active_theme())
     ),
-    # A page-level scroll area's lane takes the page colour, not the card's
-    # (dv-hrb0); the sheet stays in step with a live theme switch.
-    "page_scrollbar": lambda w, scope: w.setStyleSheet(
-        scrollbar_page_qss(scope, theme=_active_theme())
+    # A scroll area's lane takes the colour of the surface behind it: page,
+    # card or tinted panel (dv-nvt4). The sheet stays in step with a live
+    # theme switch.
+    "scrollbar_surface": lambda w, scope, surface="SURFACE_CARD": w.setStyleSheet(
+        scrollbar_surface_qss(scope, surface, theme=_active_theme())
     ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (
@@ -2511,24 +2512,14 @@ def _wrap_tip(*paragraphs: str, width: int = 76) -> str:
     return "\n\n".join(chunks)
 
 
-def add_info_tip(
-    header_layout: QHBoxLayout, *paragraphs: str, name: str = "", group: str = ""
-) -> QToolButton:
+def add_info_tip(header_layout: QHBoxLayout, *paragraphs: str, name: str = "") -> QToolButton:
     """Add a small Lucide (i) button right after a card title.
 
     The explanation lives in the tooltip, so section headers read as
     "Auto-Checks (i)" instead of carrying a permanent help paragraph.
-    Clicking shows the same text, for touch and pen input. The tip is
-    also registered into ui.help_index for the searchable Help page
-    (dv-o8k); ``group=`` places it under a curator task.
+    Clicking shows the same text, for touch and pen input.
     """
-    from ui.help_index import register_help
-
     tip = _wrap_tip(*paragraphs)
-    try:
-        register_help(group, name, tip)
-    except Exception:
-        pass
     btn = QToolButton()
     btn.setObjectName("InfoTip")
     try:

@@ -1,9 +1,9 @@
-"""Dataset-level access check: restricted/embargoed files + terms of access."""
+"""Dataset-level access: one result for restricted/embargoed files (dv-8nwr)."""
 
 from typing import Any
 
 import curation.review_rules as rr
-from engine.checks.access_check import AccessCheck
+from engine.checks.access_check import AccessCheck, access_conditions
 from engine.runner import run_report
 
 
@@ -23,39 +23,40 @@ def _metadata(terms: str = "Contact the curator for access") -> dict[str, Any]:
     return {"latestVersion": {"termsOfAccess": {"value": terms}}}
 
 
-def test_access_check_names_restricted_and_embargoed_files() -> None:
+def test_access_check_reports_restricted_and_embargoed_files_once() -> None:
     results = AccessCheck().run_dataset([], {"inventory": _inventory(), "metadata": _metadata()})
-    by_id = {r.check_id: r for r in results}
+    assert len(results) == 1
+    result = results[0]
 
-    restricted = by_id["inventory.restricted_files"]
-    assert not restricted.passed
-    assert restricted.level == "warning"
-    assert "data/restricted.csv" in restricted.message
-    assert "Contact the curator for access" in restricted.message
+    assert result.check_id == "inventory.access"
+    assert not result.passed
+    assert result.level == "warning"
+    assert "data/restricted.csv" in result.message
+    assert "data/restricted.csv (until 2027-06-01)" in result.message
+    assert "data/embargoed.csv (until 2028-01-15)" in result.message
+    assert result.details["restricted_count"] == 1
+    assert result.details["embargoed_count"] == 2
+    assert result.details["dates"] == ["2027-06-01", "2028-01-15"]
+    # The terms policy is reported once by sensitivity.restricted-terms.
+    assert "Contact the curator" not in result.message
 
-    embargoed = by_id["inventory.embargoed_files"]
-    assert not embargoed.passed
-    assert "data/restricted.csv (until 2027-06-01)" in embargoed.message
-    assert "data/embargoed.csv (until 2028-01-15)" in embargoed.message
-    assert "Contact the curator for access" in embargoed.message
-    assert embargoed.details["dates"] == ["2027-06-01", "2028-01-15"]
 
-
-def test_access_check_without_inventory_is_skipped_not_passed() -> None:
+def test_access_check_without_inventory_is_one_skipped_result() -> None:
     results = AccessCheck().run_dataset([], None)
-    by_id = {r.check_id: r for r in results}
-    assert set(by_id) == {"inventory.restricted_files", "inventory.embargoed_files"}
-    assert all(r.passed for r in results)
-    assert all(r.details.get("skipped") for r in results)
+    assert len(results) == 1
+    assert results[0].check_id == "inventory.access"
+    assert results[0].passed
+    assert results[0].details.get("skipped")
 
 
 def test_access_check_clean_inventory_passes() -> None:
     results = AccessCheck().run_dataset([], {"inventory": [{"path": "data/open.csv"}]})
-    assert all(r.passed for r in results)
-    assert all("No restricted" in r.message or "No embargoed" in r.message for r in results)
+    assert len(results) == 1
+    assert results[0].passed
+    assert "No restricted or embargoed files" in results[0].message
 
 
-def test_run_report_wires_access_context() -> None:
+def test_run_report_wires_access_context_without_duplicate_ids() -> None:
     import tempfile
     from pathlib import Path
 
@@ -67,33 +68,30 @@ def test_run_report_wires_access_context() -> None:
             inventory=_inventory(),
             metadata=_metadata(),
         )
-    by_id = {c.check_id: c for c in report.dataset_checks}
-    assert by_id["inventory.restricted_files"].details["count"] == 1
-    assert by_id["inventory.embargoed_files"].details["count"] == 2
-    assert "Terms of access" in by_id["inventory.embargoed_files"].message
+    access = [c for c in report.dataset_checks if c.check_id.startswith("inventory.access")]
+    assert len(access) == 1
+    assert access[0].details["restricted_count"] == 1
+    assert access[0].details["embargoed_count"] == 2
+    assert not any(
+        c.check_id in {"inventory.restricted_files", "inventory.embargoed_files"}
+        for c in report.dataset_checks
+    )
 
 
-def test_ruleset_access_rule_presents_embargo_and_terms() -> None:
+def test_access_conditions_handler_keeps_terms_for_custom_rulesets() -> None:
+    ok, value = access_conditions(_metadata(), _inventory())
+    assert ok
+    assert "restricted" in value
+    assert "2027-06-01" in value
+    assert "Contact the curator" in value
+
+
+def test_default_ruleset_does_not_repeat_access_in_metadata() -> None:
     rs = rr.get_ruleset("mcmaster-default")
-    rule = next(fr for fr in rs["field_rules"] if fr.get("handler") == "access_conditions")
-    assert rule["field"] == "termsOfAccess"
-    assert rule["level"] == "optional"
-
-    meta = {
-        "latestVersion": {
-            "metadataBlocks": {"citation": {"fields": []}},
-            "termsOfAccess": {"value": "Contact the curator"},
-        }
-    }
-    evaluated = rr.evaluate_ruleset(meta, rs, _inventory())
-    found = next(r for r in evaluated if r["rule_id"].endswith(":access_conditions"))
-    assert found["status"] == "complete"
-    assert "restricted" in found["value"]
-    assert "2027-06-01" in found["value"]
-    assert "Contact the curator" in found["value"]
+    assert not any(fr.get("handler") == "access_conditions" for fr in rs["field_rules"])
 
 
-def test_response_draft_uses_access_templates() -> None:
+def test_response_draft_uses_one_access_section() -> None:
     from curation.response_draft import build_response
     from engine.report import DatasetReport
 
@@ -103,17 +101,8 @@ def test_response_draft_uses_access_templates() -> None:
     )
     md, sections = build_response(rr.get_ruleset("mcmaster-default"), [], report)
     ids = [s["id"] for s in sections]
-    assert any("inventory.restricted_files" in i for i in ids)
-    assert any("inventory.embargoed_files" in i for i in ids)
+    assert sum("inventory.access" in i for i in ids) == 1
+    assert not any("inventory.restricted_files" in i for i in ids)
+    assert not any("inventory.embargoed_files" in i for i in ids)
     assert "2027-06-01" in md
-    assert "Contact the curator for access" in md
-
-
-def test_ruleset_access_rule_flags_missing_terms() -> None:
-    rs = rr.get_ruleset("mcmaster-default")
-    meta: dict[str, Any] = {"latestVersion": {"metadataBlocks": {"citation": {"fields": []}}}}
-    evaluated = rr.evaluate_ruleset(meta, rs, _inventory())
-    found = next(r for r in evaluated if r["rule_id"].endswith(":access_conditions"))
-    assert found["status"] == "incomplete"
-    assert found["level"] == "optional"
-    assert "Terms of access: not set" in found["value"]
+    assert "2028-01-15" in md

@@ -269,11 +269,20 @@ class ReviewConfigView(QWidget):
         # Two scroll areas: Checks (stretch 3) and Response (stretch 2).
         # Each holds a card that grows to its content, moving the scrollbar
         # to the pane's own right edge — the dataset page's two-column idiom.
-        def make_pane(*card_builders: Callable[[], QWidget]) -> QScrollArea:
+        def make_pane(name: str, *card_builders: Callable[[], QWidget]) -> QScrollArea:
             """One scroll pane holding a vertical stack of cards (dv-gcn)."""
             scroll = QScrollArea()
+            scroll.setObjectName(name)
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
+            # The pane scrolls the page surface, so its lane takes the page
+            # colour rather than the card default (dv-nvt4).
+            set_sheet(
+                scroll,
+                "scrollbar_surface",
+                f"QScrollArea#{name}",
+                "SURFACE_PAGE",
+            )
             host = QWidget()
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(0, 0, 0, 0)
@@ -283,8 +292,12 @@ class ReviewConfigView(QWidget):
             scroll.setWidget(host)
             return scroll
 
-        left_pane = make_pane(self._build_field_rules_card, self._build_content_rules_card)
-        right_pane = make_pane(self._build_templates_card)
+        left_pane = make_pane(
+            "ReviewChecksPane",
+            self._build_field_rules_card,
+            self._build_content_rules_card,
+        )
+        right_pane = make_pane("ReviewTemplatesPane", self._build_templates_card)
         split.addWidget(left_pane)
         split.addWidget(right_pane)
         split.setStretchFactor(0, 3)
@@ -419,7 +432,6 @@ class ReviewConfigView(QWidget):
             header_lay,
             t("review.checks_hint"),
             name=t("review.card_field_rules"),
-            group=t("review.card_field_rules"),
         )
         # The title bar keeps title + (i) only; the filters and actions are
         # tools, so they sit on their own row under it (file-manifest pattern).
@@ -530,7 +542,6 @@ class ReviewConfigView(QWidget):
             header_lay,
             t("review.content_rules_hint"),
             name=t("review.card_content_rules"),
-            group=t("review.card_content_rules"),
         )
         body.setContentsMargins(16, 12, 16, 12)
         body.setSpacing(8)
@@ -579,7 +590,6 @@ class ReviewConfigView(QWidget):
             title_row,
             t("review.params_title_tip"),
             name=t("review.params_title"),
-            group=t("review.params_title"),
         )
         title_row.addStretch(1)
         params_lay.addLayout(title_row)

@@ -358,15 +358,6 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "The dataset is missing a Subject classification. Please select at least one subject area.",
         ),
         fr(
-            "dataset",
-            "license",
-            "License",
-            "required",
-            _mc_req("McMaster — Required (Checklist: Data License)"),
-            "license",
-            "No data license is set. Please choose an appropriate license for the dataset.",
-        ),
-        fr(
             "citation",
             "depositor",
             "Depositor",
@@ -424,19 +415,10 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "license",
             "license",
             "License and Terms of Use",
-            "optional",
-            _mc_req("McMaster — Recommended (Checklist: Data License)"),
+            "required",
+            _mc_req("McMaster — Required (Checklist: Data License)"),
             "license_terms",
             "No data license is set. Please choose an appropriate license for the dataset.",
-        ),
-        fr(
-            "license",
-            "termsOfAccess",
-            "Access, Embargo & Terms of Access",
-            "optional",
-            _mc_req("McMaster — Recommended (Checklist: Data License / Access)"),
-            "access_conditions",
-            "Please confirm the access conditions for this dataset, including any embargo date and terms of access.",
         ),
         fr(
             "citation",
@@ -481,8 +463,7 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "*": "{check_id}: {message}",
             "inventory.zero_byte": "The file '{path}' is empty (0 bytes). Please remove it or upload the complete file.",
             "inventory.unchecked_types": "Some files need manual review: {message}",
-            "inventory.restricted_files": "The dataset has {message}. Please confirm the access conditions for these files.",
-            "inventory.embargoed_files": "The dataset has {message}. Please confirm the embargo date and terms of access.",
+            "inventory.access": "The dataset has {message}. Please confirm the access conditions and embargo dates for these files.",
             "metadata.readme_sections": "The README is missing these standard sections: {readme_sections}. Please add them so the data can be reused without contacting you.",
         },
         "response_header": (
@@ -1370,17 +1351,16 @@ def _eval_handler(  # noqa: C901 - grandfathered; complexity burns down as dv-hc
                 pass
         return ok, val or "—"
     if handler == "license_terms":
-        # License + Terms of Use / Access from latestVersion (API surface).
+        # One license row carries the license and its optional terms of use.
+        # Terms of access belong to sensitivity.restricted-terms, not here.
         latest = metadata.get("latestVersion") or {}
         lic = latest.get("license") or metadata.get("license")
         lic_name = lic.get("name", "") if isinstance(lic, dict) else m._display_value(lic)
         tou = latest.get("termsOfUse") or metadata.get("termsOfUse") or ""
-        toa = latest.get("termsOfAccess") or metadata.get("termsOfAccess") or ""
         tou_s = tou.get("value", "") if isinstance(tou, dict) else str(tou or "")
-        toa_s = toa.get("value", "") if isinstance(toa, dict) else str(toa or "")
-        parts = [p for p in (lic_name, tou_s, toa_s) if p]
+        parts = [p for p in (lic_name, tou_s) if p]
         val = " · ".join(parts) if parts else "—"
-        ok = bool(lic_name)  # license required; terms are optional context
+        ok = bool(lic_name)  # license required; terms of use are optional context
         return ok, val
     if handler == "terms_of_use":
         latest = metadata.get("latestVersion") or {}

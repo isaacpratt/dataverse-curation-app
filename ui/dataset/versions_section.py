@@ -44,7 +44,6 @@ class VersionsSection(DetailState):
             header_lay,
             t("detail.version_log.tip"),
             name=t("detail.sections.version_log"),
-            group="General",
         )
         # Flush card (manifest-tree pattern): dynamic children are edge to
         # edge and paint their own corners in _populate_version_diff.

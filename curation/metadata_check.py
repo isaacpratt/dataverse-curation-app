@@ -351,7 +351,6 @@ def _check_mcmaster(  # noqa: C901 - grandfathered; complexity burns down as dv-
         val("citation", "subject"),
         has("citation", "subject"),
     )
-    add("License", "McMaster — Required (Checklist: Data License)", license_val or "—", license_ok)
     # Split depositor and date
     add(
         "Depositor",
@@ -505,30 +504,17 @@ def _check_mcmaster(  # noqa: C901 - grandfathered; complexity burns down as dv-
         _n_auth > 0,
     )
 
-    # License + Terms of Use / Access (optional): latestVersion surface.
+    # One license row carries the license and optional terms of use. Terms
+    # of access belong to sensitivity.restricted-terms, not a second row.
     _tou = latest.get("termsOfUse") or metadata.get("termsOfUse") or ""
-    _toa = latest.get("termsOfAccess") or metadata.get("termsOfAccess") or ""
     _tou_s = _tou.get("value", "") if isinstance(_tou, dict) else str(_tou or "")
-    _toa_s = _toa.get("value", "") if isinstance(_toa, dict) else str(_toa or "")
-    _lt_parts = [p for p in (license_val, _tou_s, _toa_s) if p]
+    _lt_parts = [p for p in (license_val, _tou_s) if p]
     _lt_val = " · ".join(_lt_parts) if _lt_parts else "—"
     add(
         "License and Terms of Use",
-        "McMaster — Recommended (Checklist: Data License)",
+        "McMaster — Required (Checklist: Data License)",
         _lt_val,
-        bool(license_val),
-    )
-
-    # Access restrictions / embargo (same handler as the ruleset engine so
-    # the legacy fallback and the default ruleset stay in parity).
-    from engine.checks.access_check import access_conditions
-
-    _access_ok, _access_val = access_conditions(metadata, inventory)
-    add(
-        "Access, Embargo & Terms of Access",
-        "McMaster — Recommended (Checklist: Data License / Access)",
-        _access_val,
-        _access_ok,
+        license_ok,
     )
 
     time_ok = has("citation", "timePeriodCovered") or has("citation", "dateOfCollection")

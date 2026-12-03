@@ -316,10 +316,6 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
     "ui/gallery.py": {
         "gallery: could not persist theme view ": "Log line prefix for a failed config save",
     },
-    "ui/help_index.py": {
-        "metadata check": "keyword match for grouping tips under the Checks task",
-        "auto-check": "keyword match for grouping tips under the Checks task",
-    },
     "ui/log_panel.py": {
         "(?:→|->|=>)\\s*(\\d{3})\\b": "regex for HTTP status codes after arrows",
     },

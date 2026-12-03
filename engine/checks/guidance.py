@@ -98,10 +98,6 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "XML files are parsed for well-formedness.",
         "Address the XML-specific findings below.",
     ),
-    "inventory.access": (
-        "Access restrictions and embargoes from the inventory are surfaced for the review.",
-        "Address the access findings below.",
-    ),
     # -- sensitivity & ethics (dv-6z9t) -----------------------------------
     "sensitivity.questions": (
         "Sensitivity and ethics questions flag what the automated PII and access scans cannot judge on their own.",
@@ -384,13 +380,9 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "OS junk (.DS_Store, Thumbs.db, __MACOSX) is noise that clutters the deposit and leaks local paths.",
         "Delete the junk files and re-upload a clean folder.",
     ),
-    "inventory.restricted_files": (
-        "Restricted files are invisible to the public; reuse depends on the terms of access being complete.",
-        "Confirm the terms of access explain how to request the restricted files.",
-    ),
-    "inventory.embargoed_files": (
-        "Embargoed files unlock on a date; the deposit page should explain when and why.",
-        "State the embargo reason and end date in the dataset description or terms.",
+    "inventory.access": (
+        "Restricted files are invisible to the public and embargoed files unlock on a date; both need clear access conditions.",
+        "Confirm the restricted files and embargo dates, then record the terms of access in the Restricted Terms assessment.",
     ),
     "metadata.var_coverage": (
         "Variable documentation is the layer reuse depends on: without labels, coded columns are uninterpretable outside the original team.",
@@ -494,8 +486,6 @@ TITLES: dict[str, str] = {
     "inventory.zero_byte": "Zero-Byte Files",
     "inventory.executables": "Executable Files",
     "inventory.system_junk": "System Junk Files",
-    "inventory.restricted_files": "Restricted Files",
-    "inventory.embargoed_files": "Embargoed Files",
     "inventory.unchecked_types": "Unknown File Types",
     # -- dataset-level metadata -------------------------------------------
     "metadata.var_coverage": "Variable Documentation",

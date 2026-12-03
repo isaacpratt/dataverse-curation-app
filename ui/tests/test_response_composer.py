@@ -419,3 +419,61 @@ def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
         widget.close()
         widget.deleteLater()
         qapp.processEvents()
+
+
+def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
+    """Hiding the findings column must not move the letter (dv-8l9j).
+
+    Hiding the column widens the letter and rewraps every paragraph, which
+    changes row heights for several event-loop turns. The row that was at the
+    top of the viewport must still be there once the reflow settles.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    sections = [
+        _section(
+            f"s{index}",
+            field=f"Field {index}",
+            message=(
+                "A paragraph long enough to wrap over several lines when the "
+                "letter is narrow, so the column has real height. " * 4
+            ),
+        )
+        for index in range(14)
+    ]
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    try:
+        composer.set_data(
+            sections,
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        scroll.setWidget(composer)
+        scroll.resize(900, 520)
+        scroll.show()
+        for _ in range(5):
+            qapp.processEvents()
+        bar = scroll.verticalScrollBar()
+        target = composer._rows["s7"]
+        # Put the target row's top at the viewport's top.
+        bar.setValue(bar.value() + target.mapTo(scroll.viewport(), QPoint(0, 0)).y())
+        QTest.qWait(50)
+        anchor = composer._scroll_anchor()
+        assert anchor is not None
+        anchored = anchor[1]
+        assert anchored is target
+        composer.set_collapsed(True)
+        QTest.qWait(400)  # let the reflow and the re-anchor settle
+        y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+        assert abs(y) <= 2, f"anchored row moved {y}px after collapsing"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()

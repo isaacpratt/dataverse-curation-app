@@ -1226,19 +1226,21 @@ def scrollbar_lane_qss(scope: str = "", theme: str | None = None) -> str:
     )
 
 
-def scrollbar_page_qss(scope: str, theme: str | None = None) -> str:
-    """Page-coloured scrollbar lanes for a page-level scroll area (dv-hrb0).
+def scrollbar_surface_qss(
+    scope: str, surface: str = "SURFACE_CARD", theme: str | None = None
+) -> str:
+    """Scrollbar lanes in the colour of the surface behind them (dv-nvt4).
 
     The global lane is ``SURFACE_CARD`` so a table's scrollbar reads as
-    part of the card. A page scroll area sits on ``SURFACE_PAGE`` instead,
-    where that lane shows as a white strip down the window edge, so the
-    lane takes the page colour and the handle alone stays visible.
+    part of the card. A scroll area that sits on another surface — the
+    page, a tinted panel — passes that surface's role instead, or its
+    lane shows as a strip of the wrong colour down the edge (dv-hrb0).
     """
     theme = theme or ACTIVE_THEME
-    page = role("SURFACE_PAGE", theme)
+    colour = role(surface, theme)
     return (
-        f"{scope} QScrollBar:vertical {{ background: {page}; }} "
-        f"{scope} QScrollBar:horizontal {{ background: {page}; }}"
+        f"{scope} QScrollBar:vertical {{ background: {colour}; }} "
+        f"{scope} QScrollBar:horizontal {{ background: {colour}; }}"
     )
 
 
@@ -1749,12 +1751,12 @@ QMainWindow, QStackedWidget, QScrollArea {{
 }}
 {button_qss("nav-active", scope="#TopNav", theme=theme)}
 {button_qss("nav", scope="#TopNav", theme=theme)}
-/* Keyboard focus tint (focus-visible) — a colour change, never an outline.
-   Sits before :hover/:checked so hover feedback wins when both apply. */
+/* Keyboard focus (focus-visible) — a border ring on the control's edge,
+   not a colour/text change (dv-7ogc). Sits before :hover/:checked so hover
+   feedback wins when both apply. */
 #TopNav QPushButton#NavActive[focusVisible="true"],
 #TopNav QPushButton#NavItem[focusVisible="true"] {{
-    background: {role("ACCENT_FOCUS_TINT", theme)};
-    color: {role("TEXT_PRIMARY", theme)};
+    border: 2px solid {role("ACCENT_FOCUS_RING", theme)};
 }}
 #TopNav QPushButton#NavItem:hover {{
     background: {role("SURFACE_RAISED", theme)};
@@ -1881,25 +1883,21 @@ QLineEdit::placeholder-text, QTextEdit::placeholder-text,
 QPlainTextEdit::placeholder-text {{
     color: {role("TEXT_PLACEHOLDER", theme)};
 }}
-/* Keyboard focus (Tab/arrow navigation) paints a colour tint — never an
-   outline (2026-10-02 — replaces both the outline batch and its removal).
-   focusVisible is set only when focus arrives from the keyboard
-   (theme._install_interaction_tracking); mouse clicks set no tint. Focused inputs
-   still signal focus via the border-colour change above. */
-QPushButton[focusVisible="true"] {{
-    background: {role("ACCENT_FOCUS_TINT", theme)};
-    color: {role("TEXT_PRIMARY", theme)};
-}}
+/* Keyboard focus (Tab/arrow navigation) paints a border ring on the
+   control's edge — not a colour/text change (dv-7ogc). focusVisible is set
+   only when focus arrives from the keyboard (theme._install_interaction_
+   tracking); mouse clicks set no ring. */
 QTabBar[focusVisible="true"]::tab:selected {{
     background: {role("ACCENT_FOCUS_TINT", theme)};
     color: {role("TEXT_PRIMARY", theme)};
 }}
-/* Keyboard focus ring — 2px, drawn just inside the control's edge.
-   A positive offset pushed the ring outside the border (and, on buttons,
-   around the text), so it read as a box around the label instead of the
-   control (dv-ka0v). The ring is the only focus signal; the tint below is
-   kept for the top-nav items. */
-QPushButton[focusVisible="true"],
+/* Buttons: a 2px border ring on the edge. The resting border is 1px, so the
+   focus ring is the only visible change and reads as an outline, not a tint. */
+QPushButton[focusVisible="true"] {{
+    border: 2px solid {role("ACCENT_FOCUS_RING", theme)};
+}}
+/* Other controls (inputs, tables, trees, scroll areas) keep the outline ring,
+   drawn just inside the edge (dv-ka0v). */
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
 QHeaderView[focusVisible="true"],
 QTreeView[focusVisible="true"],

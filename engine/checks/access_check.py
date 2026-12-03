@@ -3,13 +3,13 @@
 Dataverse exposes access conditions on each file-version entry (and the
 dataset's ``termsOfAccess`` on the version surface), but the format checks
 only see staged files. This dataset-level check reads the inventory passed
-through the runner context, names the restricted/embargoed files, and puts
-the embargo date and terms of access in the finding so the review and the
-response draft can show them.
+through the runner context and reports the restricted/embargoed files and
+embargo dates in one ``inventory.access`` finding. The separate
+``sensitivity.restricted-terms`` assessment owns the terms-of-access
+policy, so the same fact is not repeated under several result IDs.
 
-Always emits one result per owned check_id, even when no inventory is
-available (a staged-only/headless run) — as a skipped result, never a
-silent pass.
+Always emits that one result, even when no inventory is available (a
+staged-only/headless run) — as a skipped result, never a silent pass.
 """
 
 from pathlib import Path
@@ -92,10 +92,6 @@ def collect_restrictions(
     return restricted, embargoed
 
 
-def _terms_suffix(terms: str) -> str:
-    return f" · Terms of access: {terms}" if terms else " · Terms of access: not set"
-
-
 def _join_listed(items: list[str]) -> str:
     shown = items[:_MAX_LISTED]
     text = ", ".join(shown)
@@ -150,80 +146,54 @@ class AccessCheck(Check):
     ) -> list[CheckResult]:
         context = context or {}
         inventory = context.get("inventory")
-        metadata = context.get("metadata")
 
         if inventory is None:
-            message = "access metadata skipped — no Dataverse inventory (staged-only run)"
-            skipped = {"skipped": True, "reason": "inventory not loaded"}
             return [
                 CheckResult(
-                    check_id="inventory.restricted_files",
+                    check_id=self.check_id,
                     level="warning",
                     passed=True,
-                    message=message,
-                    details=dict(skipped),
-                ),
-                CheckResult(
-                    check_id="inventory.embargoed_files",
-                    level="warning",
-                    passed=True,
-                    message=message,
-                    details=dict(skipped),
-                ),
+                    message="access metadata skipped — no Dataverse inventory (staged-only run)",
+                    details={"skipped": True, "reason": "inventory not loaded"},
+                )
             ]
 
         restricted, embargoed = collect_restrictions(inventory)
-        terms = terms_of_access(metadata)
         checked = len([e for e in inventory if isinstance(e, dict)])
+        details: dict[str, Any] = {
+            "restricted_count": len(restricted),
+            "restricted_files": restricted[:_MAX_LISTED],
+            "embargoed_count": len(embargoed),
+            "embargoed_files": [e["path"] for e in embargoed[:_MAX_LISTED]],
+            "embargoes": embargoed[:_MAX_LISTED],
+            "dates": sorted({e["date"] for e in embargoed}),
+            "files_checked": checked,
+        }
+        if not restricted and not embargoed:
+            return [
+                CheckResult(
+                    check_id=self.check_id,
+                    level="info",
+                    passed=True,
+                    message=f"No restricted or embargoed files ({checked} file(s) checked)",
+                    details=details,
+                )
+            ]
 
+        parts: list[str] = []
         if restricted:
-            restricted_result = CheckResult(
-                check_id="inventory.restricted_files",
-                level="warning",
-                passed=False,
-                message=(
-                    f"{len(restricted)} restricted file(s): "
-                    f"{_join_listed(restricted)}{_terms_suffix(terms)}"
-                ),
-                details={
-                    "count": len(restricted),
-                    "files": restricted[:_MAX_LISTED],
-                    "terms_of_access": terms,
-                },
-            )
-        else:
-            restricted_result = CheckResult(
-                check_id="inventory.restricted_files",
-                level="info",
-                passed=True,
-                message=f"No restricted files ({checked} file(s) checked)",
-                details={"count": 0, "files_checked": checked},
-            )
-
+            parts.append(f"{len(restricted)} restricted file(s): {_join_listed(restricted)}")
         if embargoed:
             shown = ", ".join(f"{e['path']} (until {e['date']})" for e in embargoed[:_MAX_LISTED])
             if len(embargoed) > _MAX_LISTED:
                 shown += f" (+{len(embargoed) - _MAX_LISTED} more)"
-            embargoed_result = CheckResult(
-                check_id="inventory.embargoed_files",
+            parts.append(f"{len(embargoed)} embargoed file(s): {shown}")
+        return [
+            CheckResult(
+                check_id=self.check_id,
                 level="warning",
                 passed=False,
-                message=(f"{len(embargoed)} embargoed file(s): {shown}{_terms_suffix(terms)}"),
-                details={
-                    "count": len(embargoed),
-                    "files": [e["path"] for e in embargoed[:_MAX_LISTED]],
-                    "embargoes": embargoed[:_MAX_LISTED],
-                    "dates": sorted({e["date"] for e in embargoed}),
-                    "terms_of_access": terms,
-                },
+                message=" · ".join(parts),
+                details=details,
             )
-        else:
-            embargoed_result = CheckResult(
-                check_id="inventory.embargoed_files",
-                level="info",
-                passed=True,
-                message=f"No embargoed files ({checked} file(s) checked)",
-                details={"count": 0, "files_checked": checked},
-            )
-
-        return [restricted_result, embargoed_result]
+        ]

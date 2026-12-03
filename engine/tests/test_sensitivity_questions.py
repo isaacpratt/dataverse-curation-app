@@ -82,6 +82,13 @@ class TestQ3:
         # Restricted files with no custom terms block sign-off (dv-be01).
         assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
 
+    def test_embargoed_without_terms_is_also_incomplete(self):
+        out = evaluate_all(
+            scan([]), {"inventory": [{"path": "s.csv", "embargo_date": "2027-06-01"}]}
+        )
+        # Access terms cover embargoes too; inventory.access owns the date.
+        assert out["sensitivity.restricted-terms"]["assessment"].band == "incomplete"
+
     def test_dataset_level_restricted_flag_counts(self):
         out = evaluate_all(
             scan([]),

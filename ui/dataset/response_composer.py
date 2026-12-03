@@ -53,7 +53,7 @@ from ui.widgets import (
     make_caption_label,
     make_card,
     make_combo,
-    make_icon_text_button,
+    make_icon_button,
     make_small_body_label,
 )
 
@@ -219,14 +219,13 @@ class ResponseComposer(QWidget):
             header,
             t("detail.response.letter_tip"),
             name=t("detail.response.letter_title"),
-            group="Respond",
         )
-        self._collapse_show = make_icon_text_button(
-            t("detail.response.expand_sidebar"),
+        self._collapse_show = make_icon_button(
             "sidebar_show",
+            t("detail.response.expand_sidebar"),
+            accessible_name=t("detail.response.expand_sidebar"),
             kind="secondary",
             size="sm",
-            tip=t("detail.response.expand_sidebar"),
         )
         self._collapse_show.clicked.connect(lambda: self.set_collapsed(False))
         self._collapse_show.setVisible(False)
@@ -293,7 +292,6 @@ class ResponseComposer(QWidget):
             header,
             t("detail.response.recommendations_tip"),
             name=t("detail.response.recommendations"),
-            group="Respond",
         )
         self._count_badge = make_badge(
             "",
@@ -304,12 +302,12 @@ class ResponseComposer(QWidget):
             chip=False,
         )
         header.addWidget(self._count_badge)
-        collapse = make_icon_text_button(
-            t("detail.response.collapse_sidebar"),
+        collapse = make_icon_button(
             "sidebar_hide",
+            t("detail.response.collapse_sidebar"),
+            accessible_name=t("detail.response.collapse_sidebar"),
             kind="secondary",
             size="sm",
-            tip=t("detail.response.collapse_sidebar"),
         )
         collapse.clicked.connect(lambda: self.set_collapsed(True))
         header.addWidget(collapse)
@@ -676,7 +674,20 @@ class ResponseComposer(QWidget):
         self._set_active(None)
         self.schedule_arrows()
         if anchor is not None:
-            QTimer.singleShot(0, lambda a=anchor: self._restore_scroll(a))
+            # Hiding the column widens the letter, which rewraps every
+            # AutoText and changes row heights over several event-loop turns.
+            # A single singleShot(0) lands before that settles, so re-anchor
+            # for a few frames until the layout stops moving (dv-8l9j).
+            self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
+            generation = self._scroll_generation
+            QTimer.singleShot(0, lambda: self._settle_anchor(anchor, generation, 10))
+
+    def _settle_anchor(self, anchor: tuple[Any, QWidget], generation: int, attempts: int) -> None:
+        """Re-apply the scroll anchor until the reflow settles (dv-8l9j)."""
+        if generation != getattr(self, "_scroll_generation", 0) or attempts <= 0:
+            return
+        self._restore_scroll(anchor)
+        QTimer.singleShot(16, lambda: self._settle_anchor(anchor, generation, attempts - 1))
 
     def _scroll_area(self) -> QScrollArea | None:
         """Return the page scroll area this composer lives in, if any."""

@@ -66,6 +66,7 @@ from ui.widgets import (
     make_icon_text_button,
     make_line_edit,
     make_list,
+    make_section_heading,
     set_flush_table_style,
     set_sheet,
 )
@@ -286,8 +287,7 @@ class SettingsPane(QWidget):
         diag_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         diag_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         diag_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
-        user_heading = QLabel(t("settings.user.heading"))
-        user_heading.setObjectName("StateMD")
+        user_heading = make_section_heading(t("settings.user.heading"))
         # The breathing room under the heading, as a margin rather than
         # as padding painted into the label.
         user_heading.setContentsMargins(0, 8, 0, 0)
@@ -312,8 +312,7 @@ class SettingsPane(QWidget):
         # The environment facts the About page used to carry (dv-cjf2).
         from ui.about_pane import _diag_text
 
-        diag_head = QLabel(t("about.diagnostics"))
-        diag_head.setObjectName("LabelMD")
+        diag_head = make_section_heading(t("about.diagnostics"))
         diag_head.setContentsMargins(0, 8, 0, 0)
         diag_form.addRow(diag_head)
         self._diag_text = QLabel(_diag_text())
@@ -455,7 +454,6 @@ class SettingsPane(QWidget):
         from ui.help_page import HelpPane
 
         self._about_pane = AboutPane(self)
-        self._about_pane.discarded.connect(lambda: self.select_page("general"))
         about_page = QWidget()
         about_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         about_lay = QVBoxLayout(about_page)
@@ -587,6 +585,11 @@ class SettingsPane(QWidget):
         nav = make_list(flush=True, last=False)
         nav.setObjectName("SettingsNav")
         nav.setFixedWidth(200)
+        # Fill the card body's height: the column runs to the footer, not just
+        # past its five entries (dv-ykfs). A scroll bar appears only when the
+        # window is too short to fit them.
+        nav.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        nav.setMinimumHeight(0)
         nav.setCursor(Qt.CursorShape.PointingHandCursor)
         self._nav = nav
         self._nav_keys = ["general", "extensions", "diagnostics", "help", "about"]
@@ -606,7 +609,7 @@ class SettingsPane(QWidget):
         columns = QHBoxLayout()
         columns.setContentsMargins(0, 0, 0, 0)
         columns.setSpacing(12)
-        columns.addWidget(nav, 0, Qt.AlignmentFlag.AlignTop)
+        columns.addWidget(nav, 0)
         columns.addWidget(tabs, 1)
         body.addLayout(columns)
         return card

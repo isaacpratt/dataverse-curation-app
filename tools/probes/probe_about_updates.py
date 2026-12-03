@@ -64,6 +64,8 @@ def main() -> int:
     # No feed reachable, nothing pending, but the check clock is fresh:
     # the pane shows the up-to-date state with the action button.
     updater.make_update_manager = lambda: None
+    # The changelog has its own GitHub feed; this probe is about updates.
+    AboutPane._start_changelog_load = lambda self, **kwargs: None
     pane = AboutPane()
     pane.resize(960, pane.sizeHint().height() or 700)
     pane.show()

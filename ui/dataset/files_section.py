@@ -49,7 +49,6 @@ class FilesSection(DetailState):
             header_lay,
             t("detail.files.tip"),
             name=t("detail.sections.file_manifest"),
-            group="Queue",
         )
         _body_unused.setContentsMargins(0, 0, 0, 0)
         _body_unused.setSpacing(0)

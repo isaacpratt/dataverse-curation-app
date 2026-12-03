@@ -77,7 +77,6 @@ class MetadataSection(DetailState):
             header_lay,
             t("detail.metadata_check.tip"),
             name=t("detail.sections.dataset_checks"),
-            group="Checks",
         )
         # x/xx summary lives in the header, right next to the title (the
         # old in-body summary line was removed).

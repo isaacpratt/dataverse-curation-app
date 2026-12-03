@@ -83,8 +83,16 @@
   "about": {
     "heading": "About",
     "title": "Dataverse Docent <span style='color:{muted}'>v{version}</span>",
-    "blurb": "Desktop assistant for curating Dataverse datasets: discover drafts, approve downloads, run format checks, verify metadata, compare versions, and record decisions — all against the Dataverse Native/Search API with an API token. No direct database access; downloads, reports, and metadata caches live under your workspace.",
-    "bullets": "• Dashboard of datasets in review with status, label, and collection filters<br>• Per-file format checks (20 engines) plus dataset-level findings<br>• Metadata check profiles and published-vs-draft comparison<br>• Per-dataset timeline: versions, curation labels, local actions<br>• Headless mode: <span style='font-family:monospace'>python main.py --headless &lt;dir&gt;</span>",
+    "changelog": {
+      "title": "What's new",
+      "loading": "Loading release notes…",
+      "offline": "Release notes aren't available right now. Open the releases page to read them.",
+      "empty": "No releases have been published yet.",
+      "refresh": "Refresh release notes",
+      "refresh_tip": "Fetch the release notes again",
+      "all_releases": "All releases",
+      "all_releases_tip": "Open the GitHub releases page in your browser"
+    },
     "diagnostics": "Diagnostics",
     "updates": {
       "title": "Updates",
@@ -110,8 +118,6 @@
     "copy": "Copy diagnostics",
     "copied": "Copied ✓",
     "copy_tip": "Version + environment facts for a support request (never the API token)",
-    "close": "Close",
-    "close_a11y": "Close about",
     "diag": {
       "version": "version: {value}",
       "python": "python: {value}",
@@ -146,17 +152,13 @@
   },
   "help": {
     "heading": "Help",
-    "sub": "Every explained control in one searchable list. The same text hangs off that card's (i) button.",
-    "search_placeholder": "Search help…",
-    "groups": {
-      "queue": "Queue",
-      "download": "Download",
-      "checks": "Checks",
-      "respond": "Respond",
-      "general": "General"
-    },
-    "empty": "Nothing matches that.",
-    "built_log": "Help index built: {count} entries"
+    "sub": "The curator guide — install, configure, run checks, respond, export and troubleshoot — is maintained on the project's documentation site. It is the same guide this app ships with, kept current in one place.",
+    "open_docs": "Open the documentation",
+    "open_docs_tip": "Open the published guide in your browser",
+    "troubleshooting": "Troubleshooting",
+    "troubleshooting_tip": "Fixes for the problems curators hit most often",
+    "release_notes": "Release notes",
+    "release_notes_tip": "What changed in each published version"
   },
   "log": {
     "title": "Dataverse Communication Log",

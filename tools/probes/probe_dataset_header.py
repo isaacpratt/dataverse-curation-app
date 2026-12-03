@@ -62,6 +62,16 @@ def main() -> int:
     rail = view._rail
     badge = view._status_pill
     report.check(
+        rail.height() == 48,
+        "the rail matches the app nav bar height",
+        f"height={rail.height()}",
+    )
+    report.check(
+        top.layout().contentsMargins().bottom() == 16,
+        "the rail band leaves room for its shadow on the page",
+        f"bottom_margin={top.layout().contentsMargins().bottom()}",
+    )
+    report.check(
         rail.mapTo(view, rail.rect().topLeft()).y()
         <= badge.mapTo(view, badge.rect().topLeft()).y(),
         "the rail sits above the header chips",

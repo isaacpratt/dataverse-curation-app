@@ -17,6 +17,7 @@ from ui import dialogs
 from ui.dataset.response_composer import ResponseComposer
 from ui.dataset.state import DetailState
 from ui.i18n import t
+from ui.widgets import set_sheet
 
 
 class ResponseSection(DetailState):
@@ -32,8 +33,17 @@ class ResponseSection(DetailState):
         outer_lay.setContentsMargins(0, 0, 0, 0)
         outer_lay.setSpacing(0)
         scroll = QScrollArea()
+        scroll.setObjectName("DetailResponseScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The page surface shows behind the response page, so its lane takes
+        # the page colour rather than the card default (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#DetailResponseScroll",
+            "SURFACE_PAGE",
+        )
         outer_lay.addWidget(scroll)
         page = QWidget()
         page.setObjectName("DetailResponseInner")

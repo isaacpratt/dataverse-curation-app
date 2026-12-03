@@ -686,9 +686,18 @@ class MainWindow(QMainWindow):
         overflow scrolls instead.
         """
         scroll = QScrollArea()
+        scroll.setObjectName("PanePageScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         set_sheet(scroll, "page_background")
+        # The pane draws the page surface, so its lane takes the page colour
+        # (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#PanePageScroll",
+            "SURFACE_PAGE",
+        )
         scroll.setWidget(pane)
         return scroll
 

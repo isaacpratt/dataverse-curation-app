@@ -145,14 +145,14 @@ def eval_indigenous_data(evidence: DatasetEvidence) -> Assessment:
 def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     """Q3. Three deterministic outcomes, none of them a score band (dv-be01).
 
-    * no restricted files -> Likely no (a pass);
-    * restricted files with custom terms of access -> Maybe, a warning that
-      asks the curator to read the terms;
-    * restricted files without custom terms -> ``incomplete``, which blocks
-      sign-off until terms are recorded.
+    * no restricted or embargoed files -> Likely no (a pass);
+    * restricted/embargoed files with custom terms of access -> Maybe, a
+      warning that asks the curator to read the terms;
+    * restricted/embargoed files without custom terms -> ``incomplete``,
+      which blocks sign-off until terms are recorded.
 
-    The decision reads the files' ``restricted`` flags, the version's
-    ``fileAccessRequest`` and its ``termsOfAccess``.
+    The decision reads the files' ``restricted`` flags and embargo dates,
+    the version's ``fileAccessRequest`` and its ``termsOfAccess``.
     """
     from engine.checks.access_check import (
         collect_restrictions,
@@ -165,13 +165,14 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     inventory = context.get("inventory")
     if not isinstance(inventory, list):
         return _not_scanned("inventory not loaded")
-    restricted, _embargoed = collect_restrictions(inventory)
+    restricted, embargoed = collect_restrictions(inventory)
     metadata = context.get("metadata")
     terms = terms_of_access(metadata)
     requests = file_access_request(metadata)
     flagged = dataset_restricted(metadata)
     evidence: list[dict[str, Any]] = [
         {"indicator": "restricted files", "source": f"{len(restricted)} file(s)", "weight": 0},
+        {"indicator": "embargoed files", "source": f"{len(embargoed)} file(s)", "weight": 0},
         {
             "indicator": "fileAccessRequest",
             "source": "true" if requests else "false",
@@ -180,12 +181,12 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
     ]
     if flagged:
         evidence.append({"indicator": "dataset restricted", "source": "metadata", "weight": 0})
-    if not restricted and not flagged:
+    if not restricted and not embargoed and not flagged:
         return Assessment(
             score=0,
             band=BAND_LIKELY_NO,
             basis=100,
-            rationale="No restricted files: no terms of access are required.",
+            rationale="No restricted or embargoed files: no terms of access are required.",
             evidence=evidence,
         )
     if terms:
@@ -194,8 +195,8 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
             band=BAND_MAYBE,
             basis=100,
             rationale=(
-                "Restricted files with custom terms of access: review the terms "
-                "and confirm they cover the intended users."
+                "Restricted or embargoed files with custom terms of access: review "
+                "the terms and confirm they cover the intended users."
             ),
             evidence=evidence,
         )
@@ -204,8 +205,8 @@ def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
         band=BAND_INCOMPLETE,
         basis=100,
         rationale=(
-            "Restricted files without custom terms of access: record the terms "
-            "before the dataset can be approved."
+            "Restricted or embargoed files without custom terms of access: record "
+            "the terms before the dataset can be approved."
         ),
         evidence=evidence,
     )

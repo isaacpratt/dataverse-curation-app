@@ -420,18 +420,35 @@ def test_header_gap_between_chips_and_title_is_eight(qapp, tmp_path):
         view.deleteLater()
 
 
-def test_dataset_scrollbar_lane_is_page_coloured(qapp, tmp_path):
-    """No white strip down the window edge beside the cards (dv-hrb0)."""
+def test_dataset_scrollbar_lanes_are_page_coloured(qapp, tmp_path):
+    """No white strip down the window edge beside the cards (dv-hrb0, dv-nvt4)."""
+    from PySide6.QtWidgets import QScrollArea
+
     from ui.theme import role
 
     view = _view(qapp, tmp_path)
     try:
-        sheet = view._scroll.styleSheet()
-        assert role("SURFACE_PAGE") in sheet
-        assert "QScrollBar" in sheet
+        response_scroll = view._response_page.findChild(QScrollArea, "DetailResponseScroll")
+        assert response_scroll is not None
+        for scroll in (view._scroll, response_scroll):
+            sheet = scroll.styleSheet()
+            assert role("SURFACE_PAGE") in sheet
+            assert "QScrollBar" in sheet
     finally:
         view.close()
         view.deleteLater()
+
+
+def test_scrollbar_lane_follows_the_surface_behind_it():
+    """One generator serves every surface: page, card and tinted panel (dv-nvt4)."""
+    from ui.theme import role, scrollbar_surface_qss
+
+    for theme in ("light", "dark"):
+        for surface in ("SURFACE_PAGE", "SURFACE_CARD", "SURFACE_TINT"):
+            sheet = scrollbar_surface_qss("QScrollArea#X", surface, theme=theme)
+            assert role(surface, theme) in sheet
+            assert "QScrollArea#X QScrollBar:vertical" in sheet
+            assert "QScrollArea#X QScrollBar:horizontal" in sheet
 
 
 def test_rail_tabs_share_the_nav_button_face(qapp, tmp_path):
@@ -454,18 +471,29 @@ def test_focus_ring_is_drawn_inside_the_control_edge():
 
 
 def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
-    """Open: the close button is right of the tabs. Closed: it is in the header."""
+    """Open: the toggle sits inset in the tab corner. Closed: pinned in the rail."""
     from PySide6.QtCore import Qt
 
     view = _view(qapp, tmp_path)
     try:
         view._sidebar_user_collapsed = False
         view._sync_sidebar()
-        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is view._sidebar_toggle_btn
+        # A wrapper carries the margin so the button's outline clears the
+        # card's top-right border arc (dv-kcvk).
+        corner = view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        assert corner is view._tab_corner
+        assert view._sidebar_toggle_btn.parentWidget() is corner
+        margins = view._tab_corner_lay.contentsMargins()
+        assert margins.right() >= 8
+        assert margins.top() >= 6
         view._sidebar_user_collapsed = True
         view._sync_sidebar()
         assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
-        assert view._sidebar_toggle_btn.parentWidget() is view._actions_host
+        # The rail band never scrolls, so the collapsed toggle stays in view
+        # (dv-0doy).
+        assert view._sidebar_toggle_btn.parentWidget() is view._rail_toggle_host
+        # The pinned band sits above the scrolling column, never inside it.
+        assert not view._scroll.isAncestorOf(view._rail_toggle_host)
     finally:
         view.close()
         view.deleteLater()

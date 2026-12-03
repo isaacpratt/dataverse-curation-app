@@ -95,7 +95,6 @@ class LogRail(DetailState):
             _header,
             t("detail.dataset_log.tip"),
             name=t("detail.sections.dataset_log"),
-            group="Queue",
         )
         self._dataset_log = make_list(flush=True)
         # Tall timeline: minimum keeps it readable on short screens, the

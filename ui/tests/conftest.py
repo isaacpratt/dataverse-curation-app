@@ -71,6 +71,18 @@ def _drain_events(qapp):
     qapp.processEvents()
 
 
+@pytest.fixture(autouse=True)
+def _no_release_notes_fetch(monkeypatch):
+    """Keep the About changelog off the network.
+
+    ``AboutPane`` fetches the repo's GitHub releases the first time its tab
+    is shown. Tests open About for identity/layout assertions and never
+    await that fetch, so replace the loader the way the detail view's
+    metadata load is replaced below.
+    """
+    monkeypatch.setattr("ui.about_pane.AboutPane._start_changelog_load", lambda self, **kw: None)
+
+
 @pytest.fixture
 def gallery_without_app_theme(monkeypatch):
     """Build the gallery's two palettes without swapping the app stylesheet.

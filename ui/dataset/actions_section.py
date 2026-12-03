@@ -45,7 +45,6 @@ class ActionsSection(DetailState):
             _header,
             t("detail.assessment.tip"),
             name=t("detail.sections.assessment_action"),
-            group="Respond",
         )
         body.setContentsMargins(16, 16, 16, 16)
         body.setSpacing(12)

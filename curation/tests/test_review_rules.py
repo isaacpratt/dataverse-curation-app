@@ -279,17 +279,22 @@ def test_author_count_handler_bounds_and_display():
     assert ac1["level"] == "optional"
 
 
-def test_license_terms_handler_reads_version_surface():
+def test_license_terms_handler_reads_version_surface_once():
     rs = copy.deepcopy(rr.get_ruleset("mcmaster-default"))
     meta = _meta([])
     meta["latestVersion"]["termsOfUse"] = {"value": "CC BY 4.0 attribution"}
     meta["latestVersion"]["termsOfAccess"] = {"value": "contact curator"}
     res = rr.evaluate_ruleset(meta, rs, [])
-    lt = next(r for r in res if r["rule_id"].endswith(":license_terms"))
+    licenses = [r for r in res if "license" in r["field"].lower()]
+    assert len(licenses) == 1
+    lt = licenses[0]
+    assert lt["rule_id"].endswith(":license_terms")
+    assert lt["level"] == "required"
     assert lt["status"] == "complete"  # license CC0 present in _meta()
     assert "CC0" in lt["value"]
     assert "CC BY 4.0" in lt["value"]
-    assert "contact curator" in lt["value"]
+    # Terms of access have their own sensitivity assessment, not a third row.
+    assert "contact curator" not in lt["value"]
 
 
 def test_orcid_handler_requires_every_author():
