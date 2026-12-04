@@ -309,10 +309,16 @@ class FilesSection(DetailState):
             # Row 4th element keeps the inventory (.tab) path so tooltips can
             # name the server derivative behind a displayed original.
             self._all_file_rows.append((display, size, fmt, inv_path))
-        # Cheap filter pass only (rows + counts): the tree model build
-        # is deferred until the file checks section is used (first
-        # access), so opening the page stays fast.
-        self._apply_file_filter_rows()
+        # Cheap filter pass only (rows + counts + header state): the tree
+        # model build is deferred until the file checks section is used
+        # (first access), so opening the page stays fast.
+        rows = self._apply_file_filter_rows()
+        # A metadata refresh can swap the inventory after the tree was
+        # built: rebuild it from the current rows instead of leaving the
+        # previous file list on screen (dv-7b79).
+        if getattr(self, "_file_tree_built", False):
+            self._rebuild_file_tree(rows)
+            self._update_expand_btn()
 
     def _set_file_row(
         self, row: int, path: str, size: int, fmt: str, scan: str, downloaded: bool = False
@@ -467,12 +473,8 @@ class FilesSection(DetailState):
         self._apply_file_filter_internal()
 
     def _apply_file_filter_internal(self) -> None:
-        rows, all_rows = self._filter_file_rows()
-        self._file_tree_rows = rows
-        self._set_file_footer_counts(rows, all_rows)
+        rows = self._apply_file_filter_rows()
         self._rebuild_file_tree(rows)
-        self._update_file_checks_summary()
-        self._refresh_download_state()
         self._update_expand_btn()
 
     def _row_matches_search(self, row: Any, filt: str, by_path: dict[str, Any]) -> bool:
@@ -549,17 +551,21 @@ class FilesSection(DetailState):
             t("detail.files.total_size", size=_human_size(total)) if total else ""
         )
 
-    def _apply_file_filter_rows(self) -> None:
-        """Cheap filter pass: filter the rows and refresh the counts.
+    def _apply_file_filter_rows(self) -> list[Any]:
+        """Cheap pass: filter rows, refresh counts, and keep header state in step.
 
-        The row population (counts, filters) stays on the populate path;
-        the tree model build (build_tree_model plus the expand, column
-        fit, caret sync and height passes) is deferred until the file
-        checks section is used (first access).
+        Only the tree model build (build_tree_model plus the expand, column
+        fit, caret sync and height passes) is deferred until the file checks
+        section is used (first access). The summary and staged/download
+        button were part of the old full rebuild on the open path; they stay
+        here so opening a dataset shows their current state (dv-7b79).
         """
         rows, all_rows = self._filter_file_rows()
         self._file_tree_rows = rows
         self._set_file_footer_counts(rows, all_rows)
+        self._update_file_checks_summary()
+        self._refresh_download_state()
+        return rows
 
     def _rebuild_file_tree(self, rows: list[Any]) -> None:
         """Build the tree model from the filtered rows and fit it."""
@@ -616,7 +622,10 @@ class FilesSection(DetailState):
         then the rows exist but the tree model does not.
         """
         if not getattr(self, "_file_tree_built", False):
-            self._apply_file_filter_internal()
+            # The rows are already filtered (and the header state already
+            # refreshed) on the open path: only the tree build is deferred.
+            self._rebuild_file_tree(list(getattr(self, "_file_tree_rows", [])))
+            self._update_expand_btn()
 
     def _on_tree_expansion_changed(self, _index: QModelIndex | None = None) -> None:
         self._sync_tree_carets()

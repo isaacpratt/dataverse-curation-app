@@ -127,3 +127,38 @@ def test_refresh_files_placeholder_forces_the_tree_build(qapp, tmp_path, monkeyp
         assert any("a.csv" in t for t in _tree_texts(view))
     finally:
         view.deleteLater()
+
+
+def test_open_refreshes_download_state_without_building_the_tree(qapp, tmp_path, monkeypatch):
+    """Only the tree build is deferred: header state still refreshes at open (dv-7b79)."""
+    staged = tmp_path / "downloads" / PID.replace(":", "_").replace("/", "_") / "files"
+    staged.mkdir(parents=True, exist_ok=True)
+    (staged / "a.csv").write_text("a,b\n1,2\n")
+    (staged / "b.csv").write_text("a,b\n3,4\n")
+
+    view, calls = _build_view(qapp, tmp_path, monkeypatch, INVENTORY)
+    try:
+        assert not calls
+        assert view._dl_btn.text() == "Verify Files"
+        assert view._staged_total == 2
+        assert view._file_tree_built is False
+    finally:
+        view.deleteLater()
+
+
+def test_inventory_refresh_rebuilds_an_already_built_tree(qapp, tmp_path, monkeypatch):
+    """A refresh that swaps the inventory updates a tree already built (dv-7b79)."""
+    view, calls = _build_view(qapp, tmp_path, monkeypatch, INVENTORY)
+    try:
+        view._ensure_file_tree_built()
+        assert any("a.csv" in t for t in _tree_texts(view))
+        before = len(calls)
+
+        view._inventory = [{"path": "b.csv", "size_bytes": 20, "mimeType": "text/csv"}]
+        view._populate_from_inventory()
+        texts = _tree_texts(view)
+        assert any("b.csv" in t for t in texts)
+        assert not any("a.csv" in t for t in texts)
+        assert len(calls) > before
+    finally:
+        view.deleteLater()
