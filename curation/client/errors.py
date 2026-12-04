@@ -1,15 +1,11 @@
 """Exception types shared across the client stack.
 
-Control-flow signals, not failures: retry loops catch _RetryOriginal,
-callers catch DownloadCancelled / GuestbookRequired.
+Control-flow signals, not failures: callers catch DownloadCancelled /
+GuestbookRequired.
 """
 
 from curation.client.http import _error_message
 from curation.client.refusals import refusal_code
-
-
-class _RetryOriginal(Exception):  # noqa: N818 - internal control-flow signal, never crosses the API surface
-    """Internal: throttled original-format download should retry the loop."""
 
 
 class DownloadCancelled(Exception):  # noqa: N818 - public API name; renaming breaks existing callers

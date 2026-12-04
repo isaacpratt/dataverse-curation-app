@@ -17,8 +17,8 @@ def test_hash_file_shared_by_staging_and_client(tmp_path: Path) -> None:
     target.write_bytes(b"abc" * 1000)
     expected = hash_file(target, "sha256")
     assert not hasattr(DownloadManager, "_hash_file"), "staging still has its own hash helper"
-    assert _DownloadsMixin.hash_file(target, "sha256") == expected
-    assert hash_file(target, "sha1") == _DownloadsMixin.hash_file(target, "sha1")
+    assert not hasattr(_DownloadsMixin, "hash_file"), "client still has its own hash helper"
+    assert hash_file(target, "sha1") != expected
 
 
 def test_base_url_key_shared_by_rulesets_and_cache() -> None:

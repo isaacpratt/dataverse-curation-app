@@ -1,40 +1,18 @@
 """Dataverse client package - the Native/Search API client.
 
-Public surface: ``curation.client`` re-exports everything the app and the
-tests import; the implementation is split across focused modules. Layout:
+Public surface: the names below are what the app and its tests import.
+Everything else lives in a focused submodule and is imported from there:
 
 - ``curation.client.constants`` - retry/backoff pools, stream chunk, state tokens
-- ``curation.client.errors``    - _RetryOriginal, DownloadCancelled, GuestbookRequired
-- ``curation.client.http``      - small HTTP helpers (_error_message, _throttle_delay)
+- ``curation.client.errors``    - DownloadCancelled, GuestbookRequired
+- ``curation.client.http``      - redirect-safe GET, retry policy, error messages
 - ``curation.client.parsers``   - pure payload parsers/normalizers (no network)
 - ``curation.client.caches``    - identity/labels/metadatablock caches (memory + disk)
 - ``curation.client.client``    - DataverseClient: session, retries, downloads, guestbook
 """
 
-from curation.client.access import (
-    _ACCESS_STATE_METADATA_ONLY,
-    _ACCESS_STATE_READABLE,
-    _ACCESS_STATE_RESTRICTED,
-    _log_enrichment_refusal,
-    _mark_readable,
-    _mark_restricted,
-    _set_access,
-    size_unavailable,
-)
+from curation.client.access import size_unavailable
 from curation.client.caches import (
-    _ALLOWED_LABELS_CACHE,
-    _ALLOWED_LABELS_FILE,
-    _ALLOWED_LABELS_LOCK,
-    _ME_CACHE,
-    _ME_LOCK,
-    _METADATABLOCKS_FILE,
-    _METADATABLOCKS_LOCK,
-    _METADATABLOCKS_MEMO,
-    _ROLE_CACHE,
-    _allowed_labels_disk_key,
-    _me_cache_key,
-    _metadatablocks_disk_key,
-    allowed_labels_cache_key,
     get_cached_allowed_labels,
     get_cached_metadata_fields,
     read_allowed_labels_cache,
@@ -45,37 +23,9 @@ from curation.client.caches import (
     write_metadata_fields_cache,
 )
 from curation.client.client import DataverseClient
-from curation.client.constants import (
-    _RETRYABLE_NETWORK,
-    _RETRYABLE_STATUS,
-    _STREAM_CHUNK,
-    _VERSION_DRAFT,
-    _VERSION_LATEST,
-    _VERSION_PUBLISHED,
-    STATE_IN_REVIEW,
-)
-from curation.client.errors import (
-    DownloadCancelled,
-    GuestbookRequired,
-    _RetryOriginal,
-    _with_refusal,
-)
-from curation.client.http import (
-    _error_message,
-    _throttle_delay,
-)
+from curation.client.constants import STATE_IN_REVIEW
+from curation.client.errors import DownloadCancelled, GuestbookRequired
 from curation.client.parsers import (
-    _CURATION_NONE_VALUES,
-    _DATE_RE,
-    REVIEW_SUBMIT_TYPES,
-    _clean_curation_value,
-    _extract_contact,
-    _field_value,
-    _scan_restriction_dates,
-    _summarize_file_entry,
-    _summarize_version_data,
-    _version_files_data,
-    _version_last_update,
     extract_file_restrictions,
     extract_title,
     is_draft_dataset,
@@ -95,7 +45,6 @@ from curation.client.parsers import (
     top_level_collection,
 )
 from curation.client.refusals import (
-    _refusal,
     expected_api_reason,
     probe_skip_reason,
     refusal_code,
@@ -103,52 +52,10 @@ from curation.client.refusals import (
 )
 
 __all__ = [
-    "REVIEW_SUBMIT_TYPES",
     "STATE_IN_REVIEW",
-    "_ACCESS_STATE_METADATA_ONLY",
-    "_ACCESS_STATE_READABLE",
-    "_ACCESS_STATE_RESTRICTED",
-    "_ALLOWED_LABELS_CACHE",
-    "_ALLOWED_LABELS_FILE",
-    "_ALLOWED_LABELS_LOCK",
-    "_CURATION_NONE_VALUES",
-    "_DATE_RE",
-    "_METADATABLOCKS_FILE",
-    "_METADATABLOCKS_LOCK",
-    "_METADATABLOCKS_MEMO",
-    "_ME_CACHE",
-    "_ME_LOCK",
-    "_RETRYABLE_NETWORK",
-    "_RETRYABLE_STATUS",
-    "_ROLE_CACHE",
-    "_STREAM_CHUNK",
-    "_VERSION_DRAFT",
-    "_VERSION_LATEST",
-    "_VERSION_PUBLISHED",
     "DataverseClient",
     "DownloadCancelled",
     "GuestbookRequired",
-    "_RetryOriginal",
-    "_allowed_labels_disk_key",
-    "_clean_curation_value",
-    "_error_message",
-    "_extract_contact",
-    "_field_value",
-    "_log_enrichment_refusal",
-    "_mark_readable",
-    "_mark_restricted",
-    "_me_cache_key",
-    "_metadatablocks_disk_key",
-    "_refusal",
-    "_scan_restriction_dates",
-    "_set_access",
-    "_summarize_file_entry",
-    "_summarize_version_data",
-    "_throttle_delay",
-    "_version_files_data",
-    "_version_last_update",
-    "_with_refusal",
-    "allowed_labels_cache_key",
     "expected_api_reason",
     "extract_file_restrictions",
     "extract_title",

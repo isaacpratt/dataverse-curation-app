@@ -11,7 +11,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import requests
 
@@ -24,9 +24,14 @@ from curation.client.caches import (
     set_cached_allowed_labels,
     set_cached_metadata_fields,
 )
-from curation.client.constants import _RETRYABLE_NETWORK
+from curation.client.constants import _RETRY_ATTEMPTS, _RETRYABLE_NETWORK
 from curation.client.downloads import _DownloadsMixin
-from curation.client.http import _error_message, _throttle_delay
+from curation.client.http import (
+    _backoff_seconds,
+    _error_message,
+    _get_following_redirects,
+    _retry_wait,
+)
 from curation.client.parsers import (
     _version_files_data,
     locks_indicate_review,
@@ -45,6 +50,9 @@ from curation.client.parsers import (
 )
 from curation.client.refusals import expected_api_reason, refusal_code
 from curation.config import normalise_base_url
+
+_T = TypeVar("_T")
+_UNREAD = object()
 
 
 class DataverseClient(_DownloadsMixin):
@@ -127,42 +135,42 @@ class DataverseClient(_DownloadsMixin):
     def _api(self, path: str) -> str:
         return f"{self._base_url}{path}"
 
-    def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+    def _get(
+        self,
+        path: str,
+        params: dict[str, str] | None = None,
+        *,
+        accept: str = "application/json",
+        read: Callable[[requests.Response], tuple[_T, str]],
+    ) -> _T:
+        """One retry/backoff/logging path for every GET.
+
+        ``read`` turns a successful response into ``(value, log summary)``;
+        callers supply only that and their Accept header. Redirects go
+        through ``_get_following_redirects``, which keeps the API key
+        on-origin.
+        """
         from curation.applog import log_response
 
+        headers = {"Accept": accept}
+        if self._api_token:
+            headers["X-Dataverse-key"] = self._api_token
         last_exc: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(_RETRY_ATTEMPTS):
             try:
                 start = time.monotonic()
-                response = self._session.get(
+                response = _get_following_redirects(
+                    self._session,
                     self._api(path),
                     params=params,
-                    headers=self._headers(),
+                    headers=headers,
                     timeout=self._timeout,
                 )
                 elapsed_ms = int((time.monotonic() - start) * 1000)
                 summary = ""
-                body: dict[str, Any] | None = None
+                value: _T | object = _UNREAD
                 if response.ok:
-                    try:
-                        body = response.json()
-                    except ValueError:
-                        # Non-JSON 200 (e.g. HTML error page): surface body
-                        # snippet instead of raw JSONDecodeError.
-                        get_app_log().error(
-                            f"GET {response.url} → {response.status_code}: "
-                            f"non-JSON response: {response.text[:300]}"
-                        )
-                        response.raise_for_status()
-                        raise RuntimeError(
-                            f"GET {path} returned non-JSON response ({response.status_code})"
-                        ) from None
-                    if path == "/api/search" and isinstance(body, dict):
-                        try:
-                            n = len(body.get("data", {}).get("items", []))
-                        except Exception:
-                            n = 0
-                        summary = f"{n} item(s)" if n else ""
+                    value, summary = read(response)
                 status = response.status_code
                 # Some endpoints answer 4xx by design (a draft this account
                 # may not read, a dataset with no published version). The
@@ -186,26 +194,26 @@ class DataverseClient(_DownloadsMixin):
                     else:
                         get_app_log().error(f"GET {response.url} → {status}: {body_text}")
                 response.raise_for_status()
-                # Reuse already-parsed body when available.
-                if body is not None:
-                    return body
-                parsed: dict[str, Any] = response.json()
-                return parsed
+                if value is _UNREAD:
+                    raise RuntimeError(f"GET {path} returned no readable response")
+                return cast(_T, value)
             except requests.HTTPError as exc:
-                delay = _throttle_delay(exc)
-                if delay is not None and attempt < 2:
-                    wait = delay or 1.5 * (attempt + 1)
+                wait = _retry_wait(exc, attempt)
+                if wait is not None and attempt < _RETRY_ATTEMPTS - 1:
                     get_app_log().error(
-                        f"GET {path} throttled, retrying in {wait:.1f}s (attempt {attempt + 1}/3)"
+                        f"GET {path} transient HTTP error, retrying in "
+                        f"{wait:.1f}s (attempt {attempt + 1}/{_RETRY_ATTEMPTS})"
                     )
                     time.sleep(wait)
                     continue
                 raise
             except _RETRYABLE_NETWORK as exc:
                 last_exc = exc
-                get_app_log().error(f"GET {path} network error (attempt {attempt + 1}/3): {exc}")
-                if attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
+                get_app_log().error(
+                    f"GET {path} network error (attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
+                )
+                if attempt < _RETRY_ATTEMPTS - 1:
+                    time.sleep(_backoff_seconds(attempt))
                     continue
                 raise requests.ConnectionError(
                     f"{exc} — the remote host closed the connection. "
@@ -217,78 +225,46 @@ class DataverseClient(_DownloadsMixin):
                 raise
         assert last_exc is not None
         raise last_exc  # pragma: no cover
+
+    def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+        """GET a JSON payload through the shared retry/logging path."""
+
+        def _read(response: requests.Response) -> tuple[dict[str, Any], str]:
+            try:
+                body: dict[str, Any] = response.json()
+            except ValueError:
+                # Non-JSON 200 (e.g. HTML error page): surface body snippet
+                # instead of raw JSONDecodeError.
+                get_app_log().error(
+                    f"GET {response.url} → {response.status_code}: "
+                    f"non-JSON response: {response.text[:300]}"
+                )
+                raise RuntimeError(
+                    f"GET {path} returned non-JSON response ({response.status_code})"
+                ) from None
+            summary = ""
+            if path == "/api/search" and isinstance(body, dict):
+                try:
+                    n = len(body.get("data", {}).get("items", []))
+                except Exception:
+                    n = 0
+                summary = f"{n} item(s)" if n else ""
+            return body, summary
+
+        return self._get(path, params, read=_read)
 
     def _get_text(self, path: str, params: dict[str, str] | None = None) -> str:
-        """GET returning raw text (for non-JSON endpoints like the CSV report).
+        """GET raw text through the shared retry/logging path.
 
-        Same retry/logging contract as _get_json, except the Accept header
-        advertises text/csv: the CSV report endpoint answers 406 when asked
-        for application/json. HTTP errors propagate so callers can
-        distinguish 403 (no permission) from other failures.
+        The Accept header advertises text/csv: the CSV report endpoint
+        answers 406 when asked for application/json. HTTP errors propagate
+        so callers can distinguish 403 (no permission) from other failures.
         """
-        from curation.applog import log_response
 
-        headers = {"Accept": "text/csv, */*"}
-        if self._api_token:
-            headers["X-Dataverse-key"] = self._api_token
-        last_exc: Exception | None = None
-        for attempt in range(3):
-            try:
-                start = time.monotonic()
-                response = self._session.get(
-                    self._api(path),
-                    params=params,
-                    headers=headers,
-                    timeout=self._timeout,
-                )
-                elapsed_ms = int((time.monotonic() - start) * 1000)
-                summary = ""
-                if response.ok:
-                    summary = f"{len(response.content)} byte(s)"
-                status = response.status_code
-                reason = expected_api_reason(path, status, response.text)
-                log_response(
-                    "GET",
-                    str(response.url),
-                    status,
-                    elapsed_ms,
-                    summary,
-                    context=reason,
-                )
-                if not response.ok:
-                    body = response.text[:300]
-                    if reason:
-                        get_app_log().expected(f"GET {response.url} → {status}: {body} — {reason}")
-                    else:
-                        get_app_log().error(f"GET {response.url} → {status}: {body}")
-                response.raise_for_status()
-                return str(response.text)
-            except requests.HTTPError as exc:
-                delay = _throttle_delay(exc)
-                if delay is not None and attempt < 2:
-                    wait = delay or 1.5 * (attempt + 1)
-                    get_app_log().error(
-                        f"GET {path} throttled, retrying in {wait:.1f}s (attempt {attempt + 1}/3)"
-                    )
-                    time.sleep(wait)
-                    continue
-                raise
-            except _RETRYABLE_NETWORK as exc:
-                last_exc = exc
-                get_app_log().error(f"GET {path} network error (attempt {attempt + 1}/3): {exc}")
-                if attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-                raise requests.ConnectionError(
-                    f"{exc} — the remote host closed the connection. "
-                    "Try again; if it persists check your VPN/proxy or that "
-                    f"{self._base_url} is reachable."
-                ) from exc
-            except Exception as exc:
-                get_app_log().error(f"GET {path} failed: {exc}")
-                raise
-        assert last_exc is not None
-        raise last_exc  # pragma: no cover
+        def _read(response: requests.Response) -> tuple[str, str]:
+            return str(response.text), f"{len(response.content)} byte(s)"
+
+        return self._get(path, params, accept="text/csv, */*", read=_read)
 
     # -- discovery -----------------------------------------------------------
 
@@ -368,13 +344,6 @@ class DataverseClient(_DownloadsMixin):
                 }
             )
         return datasets, total_count
-
-    def _search_fallback(
-        self, subtree: str = "", per_page: int = 100, start: int = 0
-    ) -> list[dict[str, Any]]:
-        """One Search API page as rows only (compat wrapper)."""
-        rows, _total = self._search_page(subtree, per_page, start)
-        return rows
 
     def list_draft_datasets(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
         self,
@@ -521,11 +490,6 @@ class DataverseClient(_DownloadsMixin):
             ConnectionResetError,
         ):
             return False
-
-    def list_datasets_in_review(self, subtree: str = "") -> list[dict[str, Any]]:
-        """Drafts from the crawl, kept only when locked IN_REVIEW."""
-        drafts = self.list_draft_datasets(subtree)
-        return [d for d in drafts if self.dataset_in_review(d["persistent_id"])]
 
     # -- authenticated identity --------------------------------------------
     # GET /api/users/:me answers for ANY valid token with the caller's
@@ -812,38 +776,6 @@ class DataverseClient(_DownloadsMixin):
             )
         except Exception:
             pass
-        return labels
-
-    def discover_curation_labels(
-        self, persistent_ids: list[str], sample_size: int = 5
-    ) -> list[str]:
-        """Union of allowed labels across a sample of datasets.
-
-        Allowed labels can vary per collection/dataset, so probe the first
-        few datasets until at least one reports a non-empty set. Order of
-        first appearance is preserved.
-        """
-        labels: list[str] = []
-        for pid in (persistent_ids or [])[: max(1, sample_size)]:
-            try:
-                for label in self.get_allowed_curation_labels(pid):
-                    if label not in labels:
-                        labels.append(label)
-            except Exception:
-                continue
-            if labels:
-                break
-        if not labels:
-            # Fall back to sampling the rest if the head had none configured
-            for pid in (persistent_ids or [])[max(1, sample_size) :]:
-                try:
-                    for label in self.get_allowed_curation_labels(pid):
-                        if label not in labels:
-                            labels.append(label)
-                except Exception:
-                    continue
-                if labels:
-                    break
         return labels
 
     def fetch_allowed_labels_shared(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
@@ -1209,31 +1141,6 @@ class DataverseClient(_DownloadsMixin):
             return True
         except Exception as exc:
             get_app_log().error(f"PUT {path} label={label!r} failed: {exc}")
-            return False
-
-    def delete_curation_label(self, identifier: str) -> bool:
-        """Remove the curation label from a draft dataset. Returns True on success."""
-        from curation.applog import log_response
-
-        path, params = self._curation_paths(identifier, "curationStatus")
-        try:
-            start = time.monotonic()
-            response = self._session.delete(
-                self._api(path),
-                params=params,
-                headers=self._headers(),
-                timeout=self._timeout,
-            )
-            elapsed_ms = int((time.monotonic() - start) * 1000)
-            log_response("DELETE", str(response.url), response.status_code, elapsed_ms, "")
-            if not response.ok:
-                get_app_log().error(
-                    f"DELETE {response.url} → {response.status_code}: {response.text[:300]}"
-                )
-            response.raise_for_status()
-            return True
-        except Exception as exc:
-            get_app_log().error(f"DELETE {path} failed: {exc}")
             return False
 
     # -- metadata ------------------------------------------------------------
