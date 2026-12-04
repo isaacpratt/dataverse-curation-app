@@ -477,3 +477,56 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         scroll.close()
         scroll.deleteLater()
         qapp.processEvents()
+
+
+def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
+    """With the viewport top above the first row, toggling must not scroll.
+
+    No row straddles the viewport top, so there is no anchor to restore:
+    collapsing (and expanding again) must leave the scrollbar alone.
+    """
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    sections = [
+        _section(
+            f"s{index}",
+            field=f"Field {index}",
+            message=(
+                "A paragraph long enough to wrap over several lines when the "
+                "letter is narrow, so the column has real height. " * 4
+            ),
+        )
+        for index in range(14)
+    ]
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    try:
+        composer.set_data(
+            sections,
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        scroll.setWidget(composer)
+        scroll.resize(900, 520)
+        scroll.show()
+        for _ in range(5):
+            qapp.processEvents()
+        bar = scroll.verticalScrollBar()
+        # Natural top: the first row starts below the viewport top.
+        assert composer._scroll_anchor() is None, "no row may straddle the viewport top"
+        value = bar.value()
+        composer.set_collapsed(True)
+        QTest.qWait(400)
+        assert bar.value() == value, f"collapse moved the scroll from {value} to {bar.value()}"
+        composer.set_collapsed(False)
+        QTest.qWait(400)
+        assert bar.value() == value, f"expand moved the scroll from {value} to {bar.value()}"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()

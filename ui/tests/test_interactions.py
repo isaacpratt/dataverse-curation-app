@@ -49,6 +49,40 @@ def test_tab_focus_paints_keyboard_only_focus(qapp, qtbot):
     )
 
 
+def test_input_focus_paints_keyboard_only_focus(qapp, qtbot):
+    """Tab shows the focus ring on an input; a mouse click never does."""
+    from PySide6.QtWidgets import QLineEdit, QVBoxLayout, QWidget
+
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    first = QLineEdit("First")
+    second = QLineEdit("Second")
+    layout.addWidget(first)
+    layout.addWidget(second)
+    qtbot.addWidget(host)
+    host.show()
+    for _ in range(5):
+        qapp.processEvents()
+
+    qtbot.mouseClick(first, Qt.MouseButton.LeftButton)
+    qtbot.wait(50)
+    assert first.hasFocus(), "the click should focus the first input"
+    assert first.property("focusVisible") in (None, "false"), (
+        "a mouse click must never paint the keyboard focus tint"
+    )
+
+    qtbot.keyClick(first, Qt.Key.Key_Tab)
+    qtbot.wait(50)
+    assert second.hasFocus(), "Tab should move focus to the next input"
+    assert second.property("focusVisible") == "true", "keyboard arrival paints the focus tint"
+
+    qtbot.mouseClick(second, Qt.MouseButton.LeftButton)
+    qtbot.wait(50)
+    assert second.property("focusVisible") in (None, "false"), (
+        "a mouse click must drop the keyboard focus tint"
+    )
+
+
 def test_header_click_sorts_the_column(qapp, qtbot):
     """Clicking a header section toggles its sort order."""
     from ui.widgets import AppTable

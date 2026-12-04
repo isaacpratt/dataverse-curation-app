@@ -197,18 +197,19 @@ class DetailState(QWidget):
     _file_tree: AppTree
     _file_filter: QLineEdit
     _scan_filter: QComboBox
-    _file_reset_btn: AppButton
     _open_folder_btn: AppButton
     _expand_btn: AppButton
     _file_footer_left: ElidedLabel
     _file_footer_right: QLabel
     _file_checks_data: dict[str, list[dict[str, Any]]]
     _all_file_rows: list[tuple[str, int, str, str]]
+    #: The rows the file tree is currently built from (the last filtered rows).
+    _file_tree_rows: list[Any]
+    #: Whether the file manifest tree model has been built.
+    _file_tree_built: bool
     _staged_files: list[Path]
     _staged_names_cache: set[str]
     _staged_paths_cache: set[str]
-    #: The button that writes a variable-dictionary draft for a tabular file.
-    _dictionary_btn: AppButton
     #: The card that previews a file's contents.
     _preview_card: PreviewCard | None
 

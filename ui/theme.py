@@ -1699,10 +1699,12 @@ def input_qss(
         f"padding: 7px 10px; font-size: {font_size}px; {stack}"
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
         f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
-        f"{selector}:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
         # The placeholder is text: it carries its own colour instead of
         # inheriting the platform's (a pale grey that fails 4.5:1).
-        f"{selector}::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }}"
+        f"{selector}::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }} "
+        # Keyboard focus only (dv-mv52): the shared outline ring, drawn
+        # just inside the control edge.
+        f'{selector}[focusVisible="true"] {{ outline: 2px solid {role("ACCENT_FOCUS_RING", theme)}; outline-offset: -2px; }}'
     )
 
 
@@ -1874,19 +1876,12 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
        (dv-y72w). */
     selection-color: {role("TEXT_PRIMARY", theme)};
 }}
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
-    border: 1px solid {role("ACCENT_FOCUS_RING", theme)};
-}}
 /* The placeholder is text, so it carries its own colour: the platform
    default is a pale grey that does not clear 4.5:1 on a white field. */
 QLineEdit::placeholder-text, QTextEdit::placeholder-text,
 QPlainTextEdit::placeholder-text {{
     color: {role("TEXT_PLACEHOLDER", theme)};
 }}
-/* Keyboard focus (Tab/arrow navigation) paints a border ring on the
-   control's edge — not a colour/text change (dv-7ogc). focusVisible is set
-   only when focus arrives from the keyboard (theme._install_interaction_
-   tracking); mouse clicks set no ring. */
 QTabBar[focusVisible="true"]::tab:selected {{
     background: {role("ACCENT_FOCUS_TINT", theme)};
     color: {role("TEXT_PRIMARY", theme)};
@@ -1896,9 +1891,20 @@ QTabBar[focusVisible="true"]::tab:selected {{
 QPushButton[focusVisible="true"] {{
     border: 2px solid {role("ACCENT_FOCUS_RING", theme)};
 }}
+/* Keyboard focus (Tab/arrow navigation) paints the focus ring on the
+   control's edge — not a colour/text change (dv-7ogc). focusVisible is set
+   only when focus arrives from the keyboard (theme._install_interaction_
+   tracking); mouse clicks set no ring. */
 /* Other controls (inputs, tables, trees, scroll areas) keep the outline ring,
-   drawn just inside the edge (dv-ka0v). */
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+   drawn just inside the edge (dv-ka0v). Inputs join the same focusVisible
+   arm as the buttons: a mouse click never paints the ring (dv-mv52). */
+QLineEdit[focusVisible="true"],
+QTextEdit[focusVisible="true"],
+QPlainTextEdit[focusVisible="true"],
+QComboBox[focusVisible="true"],
+QLineEdit#SearchField[focusVisible="true"],
+QCheckBox[focusVisible="true"],
+QRadioButton[focusVisible="true"],
 QHeaderView[focusVisible="true"],
 QTreeView[focusVisible="true"],
 QTreeWidget[focusVisible="true"],
@@ -1916,9 +1922,6 @@ QLineEdit#SearchField {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_CONTROL", theme)};
     border-radius: {RADIUS_LG};
-}}
-QLineEdit#SearchField:focus {{
-    border: 1px solid {role("ACCENT_FOCUS_RING", theme)};
 }}
 
 /* ComboBox drop-down: fully owner-drawn button so no native edge, groove
@@ -2233,15 +2236,8 @@ QTabWidget::pane {{
     border-radius: 0px;
     background: transparent;
 }}
-QTabBar::tab {{
-    background: transparent;
-    color: {role("TEXT_MUTED", theme)};
-    padding: 8px 14px;
-    border: 1px solid transparent;
-    border-bottom: 2px solid transparent;
-    font-size: {FONT_SMALL}px;
-    font-weight: 600;
-}}
+/* The tab buttons carry the standard button face (dv-w89n). */
+{button_qss("secondary", selector="QTabBar::tab", theme=theme)}
 QTabBar::tab:selected {{
     color: {role("ACCENT_PRIMARY", theme)};
     border-bottom: 2px solid {role("ACCENT_PRIMARY", theme)};

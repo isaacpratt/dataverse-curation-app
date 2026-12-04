@@ -54,12 +54,14 @@ from ui.widgets import (
     StatusWidget,
     WorkflowRail,
     WrapRow,
+    ancestor_named,
     make_action_button,
     make_badge,
     make_body_label,
     make_multiline_input,
     make_page_heading,
     set_icon,
+    set_scroll_lane,
     set_sheet,
 )
 from ui.workers import (
@@ -237,15 +239,7 @@ class DatasetDetailView(
         main_scroll = QScrollArea()
         main_scroll.setWidgetResizable(True)
         main_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        main_scroll.setObjectName("DetailMainScroll")
-        # The lane follows the surface behind the scroll area, so no white
-        # strip runs down the window edge beside the cards (dv-hrb0, dv-nvt4).
-        set_sheet(
-            main_scroll,
-            "scrollbar_surface",
-            "QScrollArea#DetailMainScroll",
-            "SURFACE_PAGE",
-        )
+        set_scroll_lane(main_scroll, "DetailMainScroll")
         self._scroll = main_scroll
         canvas = QWidget()
         canvas.setObjectName("Canvas")
@@ -267,6 +261,7 @@ class DatasetDetailView(
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_scroll.setMinimumWidth(280)
         side_scroll.setMaximumWidth(400)
+        set_scroll_lane(side_scroll, "DetailSideScroll")
         # The host owns the left/right air around the card. It folds with
         # the scroll area so no empty gutter remains at narrow widths.
         side_host = QWidget()
@@ -568,6 +563,8 @@ class DatasetDetailView(
 
         self._side_tabs = QTabWidget()
         self._side_tabs.setObjectName("DetailSideTabs")
+        # The tab strip is the sidebar's header; it matches the nav bar height (dv-w89n).
+        self._side_tabs.tabBar().setFixedHeight(48)
 
         # In-app file preview (dv-koz): shows the head of the file the
         # curator clicked in the manifest; degrades to Missing-library
@@ -905,7 +902,7 @@ class DatasetDetailView(
             pass
 
     def _goto_section(self, attr: str) -> None:
-        """Scroll so the section's top sits at the main column's top (+ margin)."""
+        """Scroll so the section's card top sits at the main column's top."""
         try:
             if getattr(self, "_in_response", False):
                 self._show_review_page()
@@ -914,7 +911,7 @@ class DatasetDetailView(
         self._goto_section_attr(getattr(self, attr, None))
 
     def _goto_section_attr(self, widget: Any) -> None:
-        """Scroll one widget's top to the main column's top (+ margin)."""
+        """Scroll so the target section's card top is at the main column's top."""
         try:
             from PySide6.QtCore import QPoint
 
@@ -924,8 +921,9 @@ class DatasetDetailView(
                 if widget is not None and self._scroll is not None:
                     self._scroll.ensureWidgetVisible(widget, 0, 0)
                 return
-            y = widget.mapTo(canvas, QPoint(0, 0)).y()
-            bar.setValue(max(0, y - 12))
+            target = ancestor_named(widget, "Card") or widget
+            y = target.mapTo(canvas, QPoint(0, 0)).y()
+            bar.setValue(max(0, y))
         except Exception:
             pass
 

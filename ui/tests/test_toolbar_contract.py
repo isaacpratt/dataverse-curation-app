@@ -1,9 +1,8 @@
-"""Card contract: the title row carries only title + (i) + summary.
+"""Card contract: each card's title row carries its title + (i) + summary.
 
-Every other control - search fields, filter combos, reset buttons and
-actions - lives on the tools row below it. The regression this guards is
-real: the File Manifest's Open folder / Expand all and the queue's
-Columns / Refresh had drifted back into the title row.
+Since dv-k5k the dataset cards also carry their tools - search fields,
+filter combos and action buttons - on the same header row. The
+regression this guards is controls drifting back into the title row.
 """
 
 from typing import Any, cast
@@ -153,12 +152,57 @@ def test_file_manifest_actions_live_on_the_header_row(detail):
         detail._dl_btn,
         detail._open_folder_btn,
         detail._expand_btn,
-        detail._dictionary_btn,
-        detail._file_reset_btn,
     ):
         assert _layout_holds_deep(title_row, widget), (
             f"{type(widget).__name__} must live on the File Manifest header row"
         )
+    # dv-tc4j: the Draft dictionary and Reset buttons are gone from the
+    # File checks header (and from the view).
+    assert not hasattr(detail, "_dictionary_btn")
+    assert not hasattr(detail, "_file_reset_btn")
+
+
+def test_section_title_insets_match(detail):
+    """dv-elzo: the Dataset checks and File checks titles share one inset.
+
+    The File checks card used to override the card top-bar layout
+    (margins (8, 12, 8, 12), spacing 8) so its title sat 8px inward;
+    both cards must now use the make_card defaults.
+    """
+    meta_card = detail._meta_card
+    file_card = detail._file_card
+    meta_top = meta_card.findChild(QFrame, "CardTopBar")
+    file_top = file_card.findChild(QFrame, "CardTopBar")
+    assert meta_top is not None, "Dataset checks card has no top bar"
+    assert file_top is not None, "File checks card has no top bar"
+    meta_lay = meta_top.layout()
+    file_lay = file_top.layout()
+    meta_m = meta_lay.contentsMargins()
+    file_m = file_lay.contentsMargins()
+    meta_margins = (
+        meta_m.left(),
+        meta_m.top(),
+        meta_m.right(),
+        meta_m.bottom(),
+    )
+    file_margins = (
+        file_m.left(),
+        file_m.top(),
+        file_m.right(),
+        file_m.bottom(),
+    )
+    # Same top-bar margins (make_card default: 16, 12, 16, 12).
+    assert meta_margins == file_margins
+    assert meta_margins == (16, 12, 16, 12)
+    assert meta_lay.spacing() == 12
+    assert file_lay.spacing() == 12
+    meta_title = meta_card.findChild(QLabel, "CardTitle")
+    file_title = file_card.findChild(QLabel, "CardTitle")
+    assert meta_title is not None
+    assert file_title is not None
+    # Same left inset: the two titles start at the same offset in their
+    # top bars.
+    assert file_title.geometry().left() == meta_title.geometry().left()
 
 
 def test_metadata_title_row_keeps_title_tip_summary_and_menus(detail):

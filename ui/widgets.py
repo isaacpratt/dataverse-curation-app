@@ -176,6 +176,33 @@ def set_sheet(widget: QWidget, name: str, *args: object, **kwargs: object) -> No
     _register(widget, name, *args, **kwargs)
 
 
+def set_scroll_lane(widget: QWidget, object_name: str) -> None:
+    """Name a scroll area and give it the page-coloured scrollbar lane.
+
+    One call for every scroll area (main, side, response): the name
+    scopes the lane rules and the sheet follows the surface behind
+    the scroll area (dv-gzi3).
+    """
+    widget.setObjectName(object_name)
+    set_sheet(
+        widget,
+        "scrollbar_surface",
+        f"QScrollArea#{object_name}",
+        "SURFACE_PAGE",
+    )
+
+
+def ancestor_named(widget: QWidget, object_name: str) -> QWidget | None:
+    """Return the nearest ancestor of ``widget`` with the objectName.
+
+    ``widget`` itself counts; None when no ancestor carries it.
+    """
+    probe: QWidget | None = widget
+    while probe is not None and probe.objectName() != object_name:
+        probe = probe.parentWidget()
+    return probe
+
+
 def _reapply_card(card: QWidget) -> None:
     """Repaint a card and its top bar (one face, two widgets)."""
     theme = _active_theme()
@@ -204,8 +231,11 @@ def _search_field_qss() -> str:
         f"padding-left: 12px; font-size: {FONT_BODY}px; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
         f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
-        f"QLineEdit#SearchField:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
-        f"QLineEdit#SearchField::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }}"
+        f"QLineEdit#SearchField::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }} "
+        # Keyboard focus only (dv-mv52): the shared outline ring, drawn
+        # just inside the control edge.
+        f'QLineEdit#SearchField[focusVisible="true"] {{ outline: 2px solid '
+        f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: -2px; }}"
     )
 
 
@@ -343,6 +373,9 @@ _REBUILDERS: dict[str, Any] = {
     "text_label": lambda w, color, object_name: w.setStyleSheet(
         _text_label_qss(color, object_name)
     ),
+    # The one-QLabel severity legend (dv-fzwl): the spans are rebuilt
+    # from the word/role pairs on a live theme switch.
+    "severity_legend": lambda w, words: w.setText(severity_legend_text(words)),
     "info_tip": lambda w: w.setStyleSheet(
         "QToolButton#InfoTip { background: transparent; border: none; "
         "border-radius: 16px; padding: 0; }"
@@ -566,6 +599,7 @@ __all__ = [
     "ToggleSwitch",
     "WorkflowRail",
     "add_info_tip",
+    "ancestor_named",
     "fit_tree_height",
     "flush_list_style",
     "flush_table_style",
@@ -595,13 +629,16 @@ __all__ = [
     "make_reset_columns_button",
     "make_search_field",
     "make_section_heading",
+    "make_severity_legend",
     "make_small_body_label",
     "make_split_chip",
     "make_value_list",
     "set_chip_room_limited",
     "set_flush_table_style",
     "set_icon",
+    "set_scroll_lane",
     "set_sheet",
+    "severity_legend_text",
     "tree_style",
 ]
 
@@ -2218,6 +2255,36 @@ def make_text_label(
     if tip:
         lbl.setToolTip(tip)
     return lbl
+
+
+def severity_legend_text(words: Sequence[tuple[str, str]]) -> str:
+    """Build the rich-text text for a one-QLabel severity legend (dv-fzwl).
+
+    ``words`` is a sequence of ``(word, role)`` pairs; each word becomes
+    a span coloured through the live role table, so the view writes no
+    raw hex and a theme switch repaints the label.
+    """
+    spans: list[str] = []
+    for word, role_name in words:
+        spans.append(f"<span style='color:{role(role_name)}'>{word}</span>")
+    return " · ".join(spans)
+
+
+def make_severity_legend(words: Sequence[tuple[str, str]]) -> QLabel:
+    """Build the one-QLabel severity legend (dv-fzwl).
+
+    The label wears the ordinary body text token (no badge chrome) and
+    stays selectable by mouse (dv-2e7). The word colours are rich-text
+    spans; the label is registered for the "severity_legend" rebuild so
+    a live theme switch repaints the spans.
+    """
+    legend = QLabel()
+    legend.setObjectName("BodySM")
+    legend.setTextFormat(Qt.TextFormat.RichText)
+    legend.setText(severity_legend_text(words))
+    legend.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    _register(legend, "severity_legend", tuple(words))
+    return legend
 
 
 def make_field_label(text: str = "", *, wrap: bool = True) -> QLabel:

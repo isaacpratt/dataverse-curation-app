@@ -430,10 +430,13 @@ def test_dataset_scrollbar_lanes_are_page_coloured(qapp, tmp_path):
     try:
         response_scroll = view._response_page.findChild(QScrollArea, "DetailResponseScroll")
         assert response_scroll is not None
-        for scroll in (view._scroll, response_scroll):
+        for scroll in (view._scroll, view._side_scroll, response_scroll):
             sheet = scroll.styleSheet()
             assert role("SURFACE_PAGE") in sheet
             assert "QScrollBar" in sheet
+        # The sidebar scroll is named and scoped like the main one (dv-gzi3).
+        assert view._side_scroll.objectName() == "DetailSideScroll"
+        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in view._side_scroll.styleSheet()
     finally:
         view.close()
         view.deleteLater()
@@ -451,6 +454,32 @@ def test_scrollbar_lane_follows_the_surface_behind_it():
             assert "QScrollArea#X QScrollBar:horizontal" in sheet
 
 
+def test_sidebar_tab_strip_has_the_nav_bar_height_and_button_face(qapp, tmp_path):
+    """The sidebar header is 48px and its tabs wear the standard button face (dv-w89n)."""
+    from ui.theme import RADIUS_LG, button_qss, global_qss
+
+    view = _view(qapp, tmp_path)
+    try:
+        tab_bar = view._side_tabs.tabBar()
+        assert tab_bar is not None
+        assert tab_bar.height() == 48, tab_bar.height()
+        sheet = global_qss("light")
+        # The tab buttons carry the standard button face, not the
+        # transparent/padding-only rule.
+        standard = button_qss("secondary", selector="QTabBar::tab", theme="light")
+        assert standard in sheet
+        start = sheet.find("QTabBar::tab {")
+        end = sheet.find("}", start)
+        tab_rule = sheet[start : end + 1]
+        assert "padding: 8px 14px" not in tab_rule
+        # The first/last tab corner rules survive (dv-f9ii).
+        assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
+        assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
+    finally:
+        view.close()
+        view.deleteLater()
+
+
 def test_rail_tabs_share_the_nav_button_face(qapp, tmp_path):
     """One builder for the rail tabs and the top nav (dv-9njt)."""
     from ui.theme import button_qss, workflow_step_qss
@@ -463,11 +492,30 @@ def test_rail_tabs_share_the_nav_button_face(qapp, tmp_path):
 
 def test_focus_ring_is_drawn_inside_the_control_edge():
     """A positive outline offset put the ring around the text (dv-ka0v)."""
-    from ui.theme import global_qss
+    from ui.theme import global_qss, input_qss
 
     sheet = global_qss("light")
     assert "outline-offset: -2px;" in sheet
     assert "outline-offset: 2px;" not in sheet
+    # Inputs join the same keyboard-only focusVisible arm (dv-mv52).
+    for selector in (
+        'QLineEdit[focusVisible="true"]',
+        'QTextEdit[focusVisible="true"]',
+        'QPlainTextEdit[focusVisible="true"]',
+        'QComboBox[focusVisible="true"]',
+        'QLineEdit#SearchField[focusVisible="true"]',
+        'QCheckBox[focusVisible="true"]',
+    ):
+        assert selector in sheet, selector
+    assert "QLineEdit:focus" not in sheet
+    assert "QLineEdit#SearchField:focus" not in sheet
+    # The widget-level input sheets carry the same rule: a widget sheet
+    # replaces the application sheet for that widget.
+    from ui.widgets import _search_field_qss
+
+    for local in (input_qss("QLineEdit"), _search_field_qss()):
+        assert "outline-offset: -2px;" in local
+        assert ":focus {{" not in local
 
 
 def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
@@ -516,6 +564,45 @@ def test_log_page_is_a_standard_card(qapp):
         assert top.isAncestorOf(page._search)
         assert top.isAncestorOf(page._live_btn)
         assert card.isAncestorOf(page._view)
+    finally:
+        page.close()
+        page.deleteLater()
+
+
+def test_log_card_header_wears_the_shared_tint(qapp):
+    """The Log card header band wears the shared tint (dv-q4lc)."""
+    from PySide6.QtWidgets import QFrame
+
+    from ui import theme
+    from ui.log_panel import LogPage
+    from ui.theme import role
+
+    page = LogPage()
+    try:
+        top = page._card.findChild(QFrame, "CardTopBar")
+        assert top is not None
+        sheet = top.styleSheet()
+        assert role("SURFACE_TINT") in sheet, sheet
+        assert "border-bottom: 1px solid" in sheet, sheet
+        # The band override is registered for a live theme switch.
+        specs = getattr(top, theme.RETHEME_ATTR, None) or []
+        assert any(s[0] == "band" for s in specs), specs
+        page.show()
+        for _ in range(5):
+            qapp.processEvents()
+        original = theme.ACTIVE_THEME
+        try:
+            theme.set_active_theme("dark")
+            theme.apply_theme(qapp, "dark", retheme=True)
+            for _ in range(5):
+                qapp.processEvents()
+            dark_surface = role("SURFACE_TINT", "dark")
+            dark_border = role("BORDER_SUBTLE", "dark")
+            assert dark_surface in top.styleSheet(), top.styleSheet()
+            assert f"border-bottom: 1px solid {dark_border}" in top.styleSheet(), top.styleSheet()
+        finally:
+            theme.set_active_theme(original)
+            theme.apply_theme(qapp, original, retheme=True)
     finally:
         page.close()
         page.deleteLater()

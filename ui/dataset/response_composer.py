@@ -65,6 +65,10 @@ _ARROW_ROLE: dict[str, str] = {
     "recommended": "ACCENT_TERTIARY",
 }
 
+#: Bound on the collapse re-anchor loop; the loop also stops on its own
+#: once the row positions stop changing.
+_SETTLE_ATTEMPTS = 40
+
 
 class ArrowOverlay(QWidget):
     """Mouse-transparent layer drawing one line per linked finding."""
@@ -662,7 +666,9 @@ class ResponseComposer(QWidget):
         Hiding the right column reflows the letter and shortens the page, so
         the scroll area keeps its pixel value and the viewport lands lower in
         the new document. The row that was at the top of the viewport is
-        restored to the same place (dv-m2t8).
+        restored to the same place (dv-m2t8). When no row straddles the
+        viewport top, there is nothing to re-anchor and the scroll position
+        is left alone (dv-eyav).
         """
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
@@ -677,17 +683,33 @@ class ResponseComposer(QWidget):
             # Hiding the column widens the letter, which rewraps every
             # AutoText and changes row heights over several event-loop turns.
             # A single singleShot(0) lands before that settles, so re-anchor
-            # for a few frames until the layout stops moving (dv-8l9j).
+            # for as long as the row positions keep moving (dv-8l9j).
             self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
             generation = self._scroll_generation
-            QTimer.singleShot(0, lambda: self._settle_anchor(anchor, generation, 10))
+            QTimer.singleShot(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
 
-    def _settle_anchor(self, anchor: tuple[Any, QWidget], generation: int, attempts: int) -> None:
-        """Re-apply the scroll anchor until the reflow settles (dv-8l9j)."""
+    def _settle_anchor(
+        self,
+        anchor: tuple[Any, QWidget],
+        generation: int,
+        attempts: int,
+        previous: tuple[tuple[int, int], ...] | None = None,
+    ) -> None:
+        """Re-apply the scroll anchor until the reflow settles (dv-8l9j).
+
+        The loop stops on its own once two consecutive polls show the same
+        row positions, so a longer (multi-turn) reflow is followed rather
+        than cut off at a fixed attempt count.
+        """
         if generation != getattr(self, "_scroll_generation", 0) or attempts <= 0:
             return
+        positions = self._row_positions()
+        if previous is not None and positions == previous:
+            return
         self._restore_scroll(anchor)
-        QTimer.singleShot(16, lambda: self._settle_anchor(anchor, generation, attempts - 1))
+        QTimer.singleShot(
+            16, lambda: self._settle_anchor(anchor, generation, attempts - 1, positions)
+        )
 
     def _scroll_area(self) -> QScrollArea | None:
         """Return the page scroll area this composer lives in, if any."""
@@ -702,7 +724,10 @@ class ResponseComposer(QWidget):
         """(scrollbar, row) for the row at the top of the viewport.
 
         Everything is measured in the viewport's coordinates: it is the one
-        widget both the rows and the viewport top can be mapped into.
+        widget both the rows and the viewport top can be mapped into. Only a
+        row that straddles the viewport top (``y <= 0 <= y + height``) can
+        be re-anchored at it; a row that starts below the top is not an
+        anchor, or restoring would scroll the view down to it (dv-eyav).
         """
         area = self._scroll_area()
         if area is None:
@@ -715,14 +740,19 @@ class ResponseComposer(QWidget):
             if not row.isVisible() or not viewport.isAncestorOf(row):
                 continue
             y = row.mapTo(viewport, QPoint(0, 0)).y()
-            if y + row.height() <= 0:
+            if y > 0 or y + row.height() <= 0:
                 continue
             if best is None or y < best_y:
                 best, best_y = (bar, row), y
         return best
 
     def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
-        """Put the anchored row back at the top of the viewport."""
+        """Put the anchored row back at the top of the viewport.
+
+        A row that starts below the viewport top is not at the top, and
+        scrolling the view down to force it there would move the view down
+        (dv-eyav), so the view is left alone for such a row.
+        """
         bar, row = anchor
         try:
             area = self._scroll_area()
@@ -730,10 +760,33 @@ class ResponseComposer(QWidget):
             if viewport is None or not viewport.isAncestorOf(row):
                 return
             y = row.mapTo(viewport, QPoint(0, 0)).y()
+            if y > 0:
+                return
             if y:
                 bar.setValue(max(0, bar.value() + y))
         except Exception:
             pass
+
+    def _row_positions(self) -> tuple[tuple[int, int], ...]:
+        """Per-row ``(y in content coordinates, height)``.
+
+        A row's viewport y shifts with the scrollbar value, so the
+        scroll-independent position is ``y_viewport + scrollbar value``.
+        The settle loop compares these to see whether the reflow
+        (AutoText re-wraps) has settled.
+        """
+        area = self._scroll_area()
+        if area is None:
+            return ()
+        viewport = area.viewport()
+        bar = area.verticalScrollBar()
+        positions: list[tuple[int, int]] = []
+        for row in self._rows.values():
+            if not row.isVisible() or not viewport.isAncestorOf(row):
+                continue
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            positions.append((y + bar.value(), row.height()))
+        return tuple(positions)
 
     def is_collapsed(self) -> bool:
         return self._collapsed

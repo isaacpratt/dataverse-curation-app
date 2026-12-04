@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QPushButton,
     QVBoxLayout,
 )
@@ -52,14 +51,9 @@ class FilesSection(DetailState):
         )
         _body_unused.setContentsMargins(0, 0, 0, 0)
         _body_unused.setSpacing(0)
-        # The Fraunces title is wider than the old Inter one; tighten this
-        # header so the tools row still fits the 960px floor (no sideways
-        # scroll) without dropping a control or shortening a title.
-        header_lay.setContentsMargins(8, 12, 8, 12)
-        header_lay.setSpacing(8)
         # The title bar carries the title + (i) and every tool (2026-11-24):
-        # search, status filter, Verify files, Open folder, Collapse all,
-        # Draft dict and Reset all live on the card header row.
+        # search, status filter, Verify files, Open folder, Collapse all
+        # live on the card header row.
         self._open_folder_btn = make_action_button(
             t("detail.files.open_folder"), kind="cell", size="sm"
         )
@@ -119,7 +113,8 @@ class FilesSection(DetailState):
         self._scan_filter.setMaximumWidth(120)
         tools_lay.addWidget(self._scan_filter)
         # The action buttons keep their labels but take the compact cell face
-        # (0 8px padding, small text) so all five fit beside the filters.
+        # (0 8px padding, small text) so the remaining buttons fit beside
+        # the filters.
         self._tools_wrap = WrapRow()
         tools_lay.addWidget(self._tools_wrap)
         # Verify files button (created by the page, passed in)
@@ -128,20 +123,6 @@ class FilesSection(DetailState):
         # Open folder / Collapse all
         self._tools_wrap.add(self._open_folder_btn)
         self._tools_wrap.add(self._expand_btn)
-        # Variable-dictionary draft (dv-tfy): one CSV per tabular file from
-        # the variable metadata the coverage check fetched.
-        self._dictionary_btn = make_action_button(
-            t("detail.dictionary.action"), kind="cell", size="sm"
-        )
-        self._dictionary_btn.setToolTip(t("detail.dictionary.tip"))
-        self._dictionary_btn.clicked.connect(self._on_draft_dictionary)
-        self._tools_wrap.add(self._dictionary_btn)
-        # Reset button - standard action button (dv-3d0.5), not a ghost icon.
-        self._file_reset_btn = make_action_button(t("common.reset"), kind="cell", size="sm")
-        self._file_reset_btn.setToolTip(t("detail.files.reset_columns_tip"))
-        self._file_reset_btn.setAccessibleName(t("detail.files.reset_columns_a11y"))
-        self._file_reset_btn.clicked.connect(self._on_reset_file_view)
-        self._tools_wrap.add(self._file_reset_btn)
         # The tools row IS the card header's trailing content: reparent the
         # widgets into the header layout (a layout can only have one parent).
         header_lay.addLayout(tools_lay)
@@ -171,6 +152,11 @@ class FilesSection(DetailState):
         # Compat alias: old code paths referenced _file_table; keep a None
         # placeholder so stray attribute access fails loudly, not silently.
         self._file_table = None
+        # The manifest tree is built lazily (dv-dmmc): rows are populated
+        # first (counts, filters), and the tree model is built on first
+        # use of the file checks section.
+        self._file_tree_rows: list[Any] = []
+        self._file_tree_built: bool = False
 
         # Footer: showing X of Y + total size
         footer = QFrame()
@@ -266,6 +252,11 @@ class FilesSection(DetailState):
             self._file_footer_left.setText(t("detail.files.no_files_hint"))
             self._file_checks_summary.setText("")
             self._file_footer_right.setText("")
+        # This refresh is a use of the file checks section: when rows
+        # exist but the deferred tree has not been built yet, build it
+        # now. The zero-file placeholder above is left as is.
+        if not getattr(self, "_file_tree_built", False) and getattr(self, "_all_file_rows", None):
+            self._ensure_file_tree_built()
         self._refresh_curation_preview()
         self._refresh_workflow()
 
@@ -304,7 +295,10 @@ class FilesSection(DetailState):
             pass
 
     def _populate_from_inventory(self) -> None:
-        total = 0
+        # Repopulate from the current inventory: a later refresh (for
+        # example the file checks section refresh after the open path
+        # already populated the rows) must not duplicate them.
+        self._all_file_rows = []
         for e in self._inventory if isinstance(self._inventory, list) else []:
             if not isinstance(e, dict):
                 continue
@@ -312,11 +306,13 @@ class FilesSection(DetailState):
             if not inv_path:
                 continue
             display, size, fmt = _manifest_display_for_entry(e)
-            total += size
             # Row 4th element keeps the inventory (.tab) path so tooltips can
             # name the server derivative behind a displayed original.
             self._all_file_rows.append((display, size, fmt, inv_path))
-        self._apply_file_filter_internal()
+        # Cheap filter pass only (rows + counts): the tree model build
+        # is deferred until the file checks section is used (first
+        # access), so opening the page stays fast.
+        self._apply_file_filter_rows()
 
     def _set_file_row(
         self, row: int, path: str, size: int, fmt: str, scan: str, downloaded: bool = False
@@ -470,9 +466,38 @@ class FilesSection(DetailState):
     def _on_file_filter(self, text: str) -> None:
         self._apply_file_filter_internal()
 
-    def _apply_file_filter_internal(self) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+    def _apply_file_filter_internal(self) -> None:
+        rows, all_rows = self._filter_file_rows()
+        self._file_tree_rows = rows
+        self._set_file_footer_counts(rows, all_rows)
+        self._rebuild_file_tree(rows)
+        self._update_file_checks_summary()
+        self._refresh_download_state()
+        self._update_expand_btn()
+
+    def _row_matches_search(self, row: Any, filt: str, by_path: dict[str, Any]) -> bool:
+        """Whether one row survives the search-text filter."""
+        if not filt:
+            return True
+        path = row[0]
+        if filt not in path.lower():
+            # Keep a file if one of its check messages matches.
+            entry = by_path.get(path)
+            hay = " ".join(
+                (c.check_id + " " + c.message).lower() for c in (entry.checks if entry else [])
+            )
+            if filt not in hay:
+                return False
+        return True
+
+    def _filter_file_rows(self) -> tuple[list[Any], list[Any]]:
+        """Filter the file rows by the search text and the status filter.
+
+        Returns (rows, all_rows): the rows that survive the filter and
+        the full row list (for the counts).
+        """
         from engine.status import classify
-        from ui.checks_tree import build_tree_model, matches_status_filter
+        from ui.checks_tree import matches_status_filter
 
         filt = (self._file_filter.text() or "").lower().strip()
         try:
@@ -503,18 +528,43 @@ class FilesSection(DetailState):
 
         rows = []
         for r in all_rows:
-            path = r[0]
-            if filt and filt not in path.lower():
-                # Keep a file if one of its check messages matches.
-                entry = by_path.get(path)
-                hay = " ".join(
-                    (c.check_id + " " + c.message).lower() for c in (entry.checks if entry else [])
-                )
-                if filt not in hay:
-                    continue
-            if not matches_status_filter(_scan_text(path), _row_badges(path), status_filt):
+            if not self._row_matches_search(r, filt, by_path):
+                continue
+            if not matches_status_filter(_scan_text(r[0]), _row_badges(r[0]), status_filt):
                 continue
             rows.append(r)
+        return rows, all_rows
+
+    def _set_file_footer_counts(self, rows: list[Any], all_rows: list[Any]) -> None:
+        """Refresh the footer counts from the rows and the total."""
+        total = sum(r[1] for r in all_rows)
+        self._file_footer_left.setText(
+            t(
+                "detail.files.showing",
+                shown=len(rows),
+                total=len(all_rows),
+            )
+        )
+        self._file_footer_right.setText(
+            t("detail.files.total_size", size=_human_size(total)) if total else ""
+        )
+
+    def _apply_file_filter_rows(self) -> None:
+        """Cheap filter pass: filter the rows and refresh the counts.
+
+        The row population (counts, filters) stays on the populate path;
+        the tree model build (build_tree_model plus the expand, column
+        fit, caret sync and height passes) is deferred until the file
+        checks section is used (first access).
+        """
+        rows, all_rows = self._filter_file_rows()
+        self._file_tree_rows = rows
+        self._set_file_footer_counts(rows, all_rows)
+
+    def _rebuild_file_tree(self, rows: list[Any]) -> None:
+        """Build the tree model from the filtered rows and fit it."""
+        from ui.checks_tree import build_tree_model
+
         model = build_tree_model(
             rows,
             self._report,
@@ -553,23 +603,20 @@ class FilesSection(DetailState):
                 self._sync_tree_carets()
             except Exception:
                 pass
-        total = sum(r[1] for r in all_rows)
-        self._file_footer_left.setText(
-            t(
-                "detail.files.showing",
-                shown=len(rows),
-                total=len(all_rows),
-            )
-        )
-        self._file_footer_right.setText(
-            t("detail.files.total_size", size=_human_size(total)) if total else ""
-        )
-        self._update_file_checks_summary()
-        self._refresh_download_state()
-        self._update_expand_btn()
+        # The tree now exists: remember that the view has been used.
+        self._file_tree_built = True
         # Re-apply the saved layout (the user's widths win over the fit).
         self._track_table_widths("dataset_files", self._file_tree.header())
         self._fit_file_tree_height()
+
+    def _ensure_file_tree_built(self) -> None:
+        """Build the manifest tree model if it has not been built yet.
+
+        The tree is built on first use of the file checks section; until
+        then the rows exist but the tree model does not.
+        """
+        if not getattr(self, "_file_tree_built", False):
+            self._apply_file_filter_internal()
 
     def _on_tree_expansion_changed(self, _index: QModelIndex | None = None) -> None:
         self._sync_tree_carets()
@@ -629,6 +676,9 @@ class FilesSection(DetailState):
     def _on_toggle_expand_all(self) -> None:
         """Expand every node when any is collapsed; otherwise collapse all."""
         try:
+            # Using the expand/collapse control is a use of the file
+            # checks view: build the deferred tree first, if needed.
+            self._ensure_file_tree_built()
             if self._tree_has_collapsed():
                 self._file_tree.expandAll()
             else:
@@ -639,117 +689,10 @@ class FilesSection(DetailState):
         except Exception:
             pass
 
-    def _on_reset_file_view(self) -> None:
-        try:
-            self._reset_table_view("dataset_files", self._file_tree.header())
-            self._apply_file_filter_internal()
-        except Exception:
-            pass
-
     def _on_file_selected(self, row: int, _col: int) -> None:
         # Legacy table slot (pre-tree). Kept so old signal wiring fails
         # loudly in one place instead of scattered AttributeErrors.
         return None
-
-    def _on_draft_dictionary(self) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        """Write a variable-dictionary draft CSV for one tabular file (dv-tfy)."""
-        from PySide6.QtWidgets import QFileDialog
-
-        from engine.checks.varmeta_check import write_dictionary_draft
-
-        variables_by_path: dict[str, dict[str, Any]] = {}
-        if self._report is not None:
-            for check in getattr(self._report, "dataset_checks", []) or []:
-                if getattr(check, "check_id", "") != "metadata.var_coverage":
-                    continue
-                vmap = (getattr(check, "details", {}) or {}).get("variables")
-                if isinstance(vmap, dict):
-                    variables_by_path = {
-                        str(path): vars_
-                        for path, vars_ in vmap.items()
-                        if isinstance(vars_, dict) and vars_
-                    }
-                break
-        # No report yet (or the check skipped the fetch): ask Dataverse
-        # directly for the tabular files, best effort, capped like the worker.
-        if not variables_by_path and self._client is not None and isinstance(self._inventory, list):
-            for entry in self._inventory[:50]:
-                if not isinstance(entry, dict) or not entry.get("tabular"):
-                    continue
-                if not entry.get("id"):
-                    continue
-                try:
-                    meta = self._client.get_variable_metadata(str(entry["id"]))
-                except Exception:
-                    meta = None
-                if isinstance(meta, dict) and meta:
-                    path = str(entry.get("path") or entry.get("label") or "")
-                    variables_by_path[path] = meta
-        options = sorted(variables_by_path)
-        if not options:
-            dialogs.show_info(
-                self,
-                t("detail.dictionary.action"),
-                t("detail.dictionary.none"),
-            )
-            return
-        chosen = options[0]
-        if len(options) > 1:
-            chosen, ok = QInputDialog.getItem(
-                self,
-                t("detail.dictionary.pick_title"),
-                t("detail.dictionary.pick_label"),
-                options,
-                0,
-                False,
-            )
-            if not ok or not chosen:
-                return
-        variables = variables_by_path.get(chosen) or {}
-        if not variables:
-            dialogs.show_info(
-                self,
-                t("detail.dictionary.action"),
-                t("detail.dictionary.none"),
-            )
-            return
-        try:
-            self._dl_mgr.reports_dir(self._pid).mkdir(parents=True, exist_ok=True)
-            start = str(
-                self._dl_mgr.reports_dir(self._pid)
-                / (f"{Path(chosen).stem or 'variables'}-dictionary.csv")
-            )
-            path, _ = QFileDialog.getSaveFileName(
-                self,
-                t("detail.dictionary.save_title"),
-                start,
-                t("detail.dictionary.csv_filter"),
-                options=QFileDialog.Option.DontUseNativeDialog,
-            )
-        except Exception as exc:
-            dialogs.show_critical(
-                self,
-                t("detail.dictionary.action"),
-                t("detail.dictionary.failed", exc=exc),
-            )
-            return
-        if not path:
-            return
-        try:
-            out = write_dictionary_draft(Path(path), variables)
-        except Exception as exc:
-            dialogs.show_warning(
-                self,
-                t("detail.dictionary.action"),
-                t("detail.dictionary.failed", exc=exc),
-            )
-            return
-        self._set_status(t("detail.dictionary.saved", path=str(out)), tone="success")
-        self._log_action(
-            "dictionary_drafted",
-            t("detail.dictionary.saved_log", name=out.name),
-            {"path": str(out), "file": chosen, "variables": len(variables)},
-        )
 
     def _build_preview_card(self) -> "PreviewCard":
         """Sidebar file preview (dv-koz): the head of the clicked manifest file."""

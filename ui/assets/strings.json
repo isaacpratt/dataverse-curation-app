@@ -37,7 +37,6 @@
     "discard": "Discard",
     "revert": "Revert",
     "delete": "Delete",
-    "reset": "Reset",
     "refresh": "Refresh",
     "browse": "Browse…",
     "about_named": "About {name}",
@@ -162,14 +161,10 @@
   },
   "log": {
     "title": "Dataverse Communication Log",
-    "err_tip": "ERROR lines and failing responses (4xx/5xx) render in red text",
-    "warn_tip": "WARN/WARNING lines render in amber text",
     "expected_chip": "Expected",
-    "expected_tip": "EXPECTED lines are the server's documented answer for that request — for example a draft this account may not read. The raw call and response are kept; only the tone is muted.",
     "err_chip": "Error",
     "warn_chip": "Warning",
     "plain_chip": "Info · Debug",
-    "plain_tip": "Everything else keeps the default text colour; base URLs, API paths, methods, status codes and DOIs keep their accents",
     "search": "Search log…",
     "live": "Live",
     "paused": "Paused",
@@ -962,18 +957,6 @@
       "summary_suffix": " · {resolved} of {total} findings resolved",
       "tree_note": "Disposition: {label}"
     },
-    "dictionary": {
-      "action": "Draft dictionary",
-      "tip": "Write a CSV variable-dictionary draft (name, label, type) for a tabular file from its Dataverse variable metadata, for the depositor to complete.",
-      "pick_title": "Draft variable dictionary",
-      "pick_label": "Tabular file to draft:",
-      "none": "No tabular files with variable metadata — load metadata from Dataverse first.",
-      "save_title": "Save variable-dictionary draft",
-      "csv_filter": "CSV (*.csv)",
-      "saved": "Variable-dictionary draft written to {path}",
-      "saved_log": "Variable-dictionary draft {name}",
-      "failed": "Could not write the variable-dictionary draft:\n{exc}"
-    },
     "sensitivity": {
       "gate_title": "Sensitivity review incomplete",
       "gate_body": "This collection's ruleset requires the sensitivity & ethics review to be signed off before approval. {answered} of {total} questions have a disposition — record one above, then commit again.",
@@ -1054,7 +1037,6 @@
       "action_response_exported": "Response draft exported",
       "action_disposition": "Disposition updated",
       "action_sensitivity": "Sensitivity review updated",
-      "action_dictionary": "Variable-dictionary draft exported",
       "action_follow_up_opened": "Follow-up opened (revisions requested)",
       "action_follow_up_closed": "Follow-up closed",
       "action_record": "Curation record exported",
@@ -1113,9 +1095,7 @@
       "total_size": "Total Size: {size}",
       "staged_tip": "{staged} of {total} file(s) already staged — only missing files will be fetched after approval",
       "open_folder_nothing": "Nothing downloaded yet — download the dataset first.",
-      "could_not_open": "Could not open {path}:\n{exc}",
-      "reset_columns_a11y": "Reset file checks columns",
-      "reset_columns_tip": "Reset columns, sort and widths to default"
+      "could_not_open": "Could not open {path}:\n{exc}"
     },
     "decision": {
       "option_approve": "Approve & Publish",

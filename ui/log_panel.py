@@ -27,7 +27,7 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QHBoxLayout,
+    QFrame,
     QVBoxLayout,
     QWidget,
 )
@@ -39,11 +39,10 @@ from ui.theme import role
 from ui.widgets import (
     make_action_button,
     make_card,
-    make_page_heading,
     make_plain_text_view,
     make_refresh_button,
     make_search_field,
-    make_text_label,
+    make_severity_legend,
     set_icon,
     set_sheet,
 )
@@ -64,28 +63,38 @@ class LogPage(QWidget):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
 
-        # Shared page-heading contract (HeadlineLG theme token) — the title
-        # sits on its own row like Settings/Review configuration/About, and
-        # the controls live in the card's header bar below it (dv-4f26).
-        title, _subtitle = make_page_heading(t("log.title"))
-        layout.addWidget(title)
-
-        card, body, _card_title, header = make_card("")
+        # The card carries the page heading: its title is the page title
+        # (one HeadlineLG token per page), and the controls live in the
+        # card's header bar below it (dv-z9f5).
+        card, body, card_title, header = make_card(t("log.title"))
         self._card = card
-        # Severity legend: ordinary text, not badges (dv-wp1). Colour is
-        # the only decoration - no uppercase, tracking, weight or pill -
-        # so the row reads as the key it is, matching the lnav-style log
-        # where severity lives in the words' colour alone.
-        legend = QHBoxLayout()
-        legend.setSpacing(14)
-        for text, colour, tip in (
-            (t("log.err_chip"), "TEXT_DANGER", t("log.err_tip")),
-            (t("log.warn_chip"), "STATE_WARNING_GRAPHIC", t("log.warn_tip")),
-            (t("log.expected_chip"), "TEXT_MUTED", t("log.expected_tip")),
-            (t("log.plain_chip"), "TEXT_MUTED", t("log.plain_tip")),
-        ):
-            legend.addWidget(make_text_label(text, color=colour, tip=tip, selectable=True))
-        header.addLayout(legend)
+        # The card title keeps the one HeadlineLG token for this page.
+        card_title.setObjectName("HeadlineLG")
+        # The card header band wears the shared tint, not a raw hex,
+        # and stays in step with a live theme switch (dv-q4lc).
+        top = card.findChild(QFrame, "CardTopBar")
+        if top is not None:
+            set_sheet(
+                top,
+                "band",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#CardTopBar",
+                edge="bottom",
+            )
+        # Severity legend: one QLabel with rich-text spans, one colour
+        # per severity (dv-fzwl). Ordinary text, not badges (dv-wp1):
+        # colour is the only decoration - no uppercase, tracking, weight
+        # or pill - so the row reads as the key it is.
+        legend = make_severity_legend(
+            (
+                (t("log.err_chip"), "STATE_ERROR_GRAPHIC"),
+                (t("log.warn_chip"), "STATE_WARNING_GRAPHIC"),
+                (t("log.expected_chip"), "TEXT_MUTED"),
+                (t("log.plain_chip"), "TEXT_MUTED"),
+            )
+        )
+        header.addWidget(legend)
         header.addStretch(1)
         # Search box: filter visible lines (case-insensitive substring).
         # Standard search field — same 36px box + 13px text as the
