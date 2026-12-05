@@ -479,13 +479,12 @@ class DashboardView(QWidget):
     # non-virtual fallback and the historical paint-window benchmark.
     _MAX_PAINTED_ROWS = 2000
 
-    # Virtual queue prototype (dv-udoj): a QAbstractTableModel + QTableView
-    # that paints only the visible rows. It won the 25k-row benchmark (see
-    # tools/perf/bench_virtual_queue.py) but is not the default yet: the
-    # existing dashboard tests and probes are coupled to QTableWidget
-    # internals, so adoption needs a parity pass first. Set
-    # DOCENT_VIRTUAL_QUEUE=1 to try it.
-    USE_VIRTUAL_QUEUE = False
+    # Virtual queue (dv-udoj): a QAbstractTableModel + QTableView that paints
+    # only the visible rows. It won the 25k-row benchmark (see
+    # tools/perf/bench_virtual_queue.py), so it is the default and there is no
+    # paint cap on this path. Set DOCENT_VIRTUAL_QUEUE=0 to roll back to the
+    # old capped QTableWidget.
+    USE_VIRTUAL_QUEUE = True
 
     def _use_virtual_queue(self) -> bool:
         """Whether the virtual queue prototype is active (dv-udoj)."""
@@ -506,7 +505,8 @@ class DashboardView(QWidget):
                 row_height=40,
                 text_fn=lambda ds, key: self._cell_text(ds, key),
                 sort_fn=lambda ds, key: self._cell_sort_key(ds, key),
-                tip_fn=lambda ds, key: self._cell_text(ds, key),
+                tip_fn=lambda ds, key: self._cell_tooltip(ds, key),
+                fg_fn=lambda ds, key: self._cell_foreground(ds, key),
             )
         return AppTable(
             [h for _k, h, _v in COLUMNS],
@@ -2208,6 +2208,42 @@ class DashboardView(QWidget):
             item.setToolTip(_access_tooltip(ds))
         else:
             item.setToolTip(t("dashboard.table.size_unknown"))
+
+    def _cell_tooltip(self, ds: dict[str, Any], key: str) -> str:
+        """Tooltip for one virtual cell (mirrors the QTableWidget path).
+
+        The access column carries the refusal reason; the size column names
+        where the value came from, or why it is unavailable (dv-zhf).
+        """
+        text_val = self._cell_text(ds, key)
+        if key == "access":
+            tip = _access_tooltip(ds)
+            return tip or text_val
+        if key == "total_size_bytes":
+            if text_val != t("dashboard.display_state.unknown"):
+                if ds.get("size_enriched"):
+                    return t("dashboard.table.size_enriched", value=text_val)
+                if ds.get("size_from_cache"):
+                    return t("dashboard.table.size_cached", value=text_val)
+                return text_val
+            if ds.get("size_pending"):
+                return t("dashboard.table.size_pending")
+            if size_unavailable(ds):
+                return _access_tooltip(ds)
+            return t("dashboard.table.size_unknown")
+        return text_val
+
+    def _cell_foreground(self, ds: dict[str, Any], key: str) -> QBrush | None:
+        """Dim the size cell when nothing was readable (dv-zhf)."""
+        if key != "total_size_bytes":
+            return None
+        if ds.get("size_pending"):
+            return None
+        if self._cell_text(ds, key) == t("dashboard.display_state.unknown") and size_unavailable(
+            ds
+        ):
+            return QBrush(QColor(TEXT_MUTED))
+        return None
 
     def _paint_rows(self, paint_rows: list[dict[str, Any]]) -> None:
         """Rebuild the capped visible slice (filtering itself is uncapped)."""

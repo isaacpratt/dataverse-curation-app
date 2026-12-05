@@ -42,9 +42,10 @@ class QueueTableModel(QAbstractTableModel):
     """A flat table model over a list of queue-row dicts.
 
     ``columns`` is the dashboard's ``(key, header, value)`` shape; only the
-    key and header are used. ``text_fn`` / ``sort_fn`` / ``tip_fn`` map a row
-    and key to the painted text, the sort key and the tooltip, so the view
-    layer keeps ownership of formatting (the model stays Qt-only glue).
+    key and header are used. ``text_fn`` / ``sort_fn`` / ``tip_fn`` /
+    ``fg_fn`` map a row and key to the painted text, the sort key, the
+    tooltip and the foreground brush, so the view layer keeps ownership of
+    formatting (the model stays Qt-only glue).
     """
 
     def __init__(
@@ -55,6 +56,7 @@ class QueueTableModel(QAbstractTableModel):
         text_fn: Any = None,
         sort_fn: Any = None,
         tip_fn: Any = None,
+        fg_fn: Any = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -63,6 +65,7 @@ class QueueTableModel(QAbstractTableModel):
         self._text_fn = text_fn
         self._sort_fn = sort_fn
         self._tip_fn = tip_fn
+        self._fg_fn = fg_fn
 
     # -- shape ------------------------------------------------------------
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _NO_INDEX) -> int:
@@ -95,6 +98,8 @@ class QueueTableModel(QAbstractTableModel):
             return self._text(row, key) if self._text_fn else row.get(key, "")
         if role == Qt.ItemDataRole.UserRole:
             return self._sort(row, key) if self._sort_fn else row.get(key, "")
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return self._fg_fn(row, key) if self._fg_fn is not None else None
         return None
 
     def headerData(
@@ -155,13 +160,16 @@ class VirtualQueueTable(QTableView):
         text_fn: Any = None,
         sort_fn: Any = None,
         tip_fn: Any = None,
+        fg_fn: Any = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._model = QueueTableModel(
-            columns, text_fn=text_fn, sort_fn=sort_fn, tip_fn=tip_fn, parent=self
+            columns, text_fn=text_fn, sort_fn=sort_fn, tip_fn=tip_fn, fg_fn=fg_fn, parent=self
         )
         self.setModel(self._model)
+        # AppTable parity: the content-fit latch (dv-81l).
+        self._auto_fit = True
         # The kit header draws the sort arrow itself (matches AppTable).
         self.setHorizontalHeader(SortArrowHeaderView(Qt.Orientation.Horizontal, self))
         hdr = self.horizontalHeader()
@@ -216,10 +224,10 @@ class VirtualQueueTable(QTableView):
         self.resizeColumnsToContents()
 
     def disable_auto_fit(self) -> None:
-        pass
+        self._auto_fit = False
 
     def enable_auto_fit(self) -> None:
-        pass
+        self._auto_fit = True
 
     def _on_section_resized(self, *_args: Any) -> None:
         self.user_layout_changed.emit()

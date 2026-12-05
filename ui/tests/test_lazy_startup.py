@@ -97,16 +97,18 @@ def test_dashboard_background_load_paints_cache_once(tmp_path):
             ],
         }
         dash._restoring = True
-        assert dash._table.rowCount() == 0
+        from ui.tests._queue import row_count
+
+        assert row_count(dash) == 0
 
         dash.start_background_load()
         assert dash._cache_loaded is True
-        assert dash._table.rowCount() == 1
+        assert row_count(dash) == 1
         assert dash._status_lbl.text().endswith(": 1/1 datasets shown")
 
         # Second call must not repaint or duplicate rows.
         dash.start_background_load()
-        assert dash._table.rowCount() == 1
+        assert row_count(dash) == 1
     finally:
         dash.deleteLater()
 
@@ -117,4 +119,6 @@ def test_main_window_background_load_is_safe(lazy_win):
     assert win._dashboard._startup_started is True
     assert win._dashboard._cache_loaded is False  # nothing cached in tmp_path
     win.start_background_load()  # idempotent
-    assert win._dashboard._table.rowCount() == 0
+    from ui.tests._queue import row_count
+
+    assert row_count(win._dashboard) == 0

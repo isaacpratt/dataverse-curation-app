@@ -27,11 +27,12 @@ def _dashboard(tmp_path: Any):
 def _paint(dash: Any, rows: Any):
     """Paint the rows into the queue and return the Size cells."""
     from ui.dashboard import COLUMNS
+    from ui.tests._queue import cell, row_count
 
     dash._all_datasets = list(rows)
     dash._apply_filter()
     col = [key for key, _h, _v in COLUMNS].index("total_size_bytes")
-    return [dash._table.item(r, col) for r in range(dash._table.rowCount())]
+    return [cell(dash, r, col) for r in range(row_count(dash))]
 
 
 def _refused(pid: Any = "doi:10.5072/FK2/DENIED"):
