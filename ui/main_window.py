@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QColor,
     QEnterEvent,
     QIcon,
+    QKeyEvent,
     QKeySequence,
     QMouseEvent,
     QPainter,
@@ -602,11 +603,6 @@ class MainWindow(QMainWindow):
                     QKeySequence("Ctrl+K", QKeySequence.SequenceFormat.PortableText),
                     self,
                     self.open_command_palette,
-                ),
-                QShortcut(
-                    QKeySequence("?", QKeySequence.SequenceFormat.PortableText),
-                    self,
-                    self.show_shortcut_overlay,
                 ),
             ]
         except Exception:
@@ -1276,6 +1272,28 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self) -> None:
         self._show_pane("settings")
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Open the shortcut map on "?" - unless a text field is being typed in.
+
+        A QShortcut would fire before the focused widget sees the key, so
+        typing a question mark in the response letter would open the map
+        instead. Key events reach here only when no child handled them,
+        which is exactly "the curator is not typing".
+        """
+        try:
+            modifiers = event.modifiers()
+            typing_modifier = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+            if event.key() == Qt.Key.Key_Question and not (modifiers & typing_modifier):
+                self.show_shortcut_overlay()
+                event.accept()
+                return
+        except Exception:
+            pass
+        try:
+            super().keyPressEvent(event)
+        except Exception:
+            pass
 
     def _on_configuration_changed(self) -> None:
         # A different server or account invalidates the last open dataset
