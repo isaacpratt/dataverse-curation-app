@@ -532,6 +532,21 @@ class AppState:
             "details": details,
         }
 
+    def list_action_datasets(self, action: str) -> set[str]:
+        """Every dataset that has at least one action of this type.
+
+        One query, so "which datasets still need a decision" costs a single
+        round trip no matter how long the queue is (dv-lv0m).
+        """
+        try:
+            cur = self._conn.execute(
+                "SELECT DISTINCT dataset_id FROM curation_actions WHERE action = ?",
+                (str(action or ""),),
+            )
+            return {str(row["dataset_id"]) for row in cur.fetchall() if row["dataset_id"]}
+        except Exception:
+            return set()
+
 
 def open_state(workspace: Path) -> AppState:
     """Open <workspace>/state.db (creating dirs as needed)."""

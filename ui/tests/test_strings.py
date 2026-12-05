@@ -317,6 +317,9 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "not executed": "needle matched against an engine check description",
         "DatasetReport | None": "quoted forward-reference return annotation (TYPE_CHECKING import)",
     },
+    "ui/main_window.py": {
+        "Ctrl+,": "key chord shown by the command map (the catalogue spells it out in prose)",
+    },
     "ui/gallery.py": {
         "gallery: could not persist theme view ": "Log line prefix for a failed config save",
     },

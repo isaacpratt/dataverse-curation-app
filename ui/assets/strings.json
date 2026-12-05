@@ -428,9 +428,9 @@
       "close_a11y": "Close window"
     },
     "no_dataset": "No dataset open",
-  "restore": {
-    "unavailable": "Your last dataset is no longer available, so here is the queue."
-  },
+    "restore": {
+      "unavailable": "Your last dataset is no longer available, so here is the queue."
+    },
     "chip_open": "{label}\n{pid}\nClick to open",
     "chip_close": "Close {label}",
     "warnings": {
@@ -438,6 +438,32 @@
       "dashboard_refresh": "Could not refresh dashboard:\n{exc}",
       "review_title": "Review configuration",
       "review_open": "Could not open review configuration:\n{exc}"
+    }
+  },
+  "command": {
+    "palette": {
+      "title": "Command palette",
+      "placeholder": "Search commands…",
+      "empty": "No matching commands",
+      "hint": "↑↓ to move · Enter to run · Esc to close"
+    },
+    "shortcuts": {
+      "title": "Keyboard shortcuts",
+      "hint": "Press ? at any time to see this map."
+    },
+    "group": {
+      "app": "Application",
+      "dataset": "This dataset",
+      "review": "Review loop",
+      "recent": "Recent datasets"
+    },
+    "label": {
+      "next_unreviewed": "Next unreviewed dataset",
+      "previous_unreviewed": "Previous unreviewed dataset"
+    },
+    "note": {
+      "queue_empty": "The queue is empty.",
+      "nothing_unreviewed": "Every dataset in this view has a decision."
     }
   },
   "ring": {

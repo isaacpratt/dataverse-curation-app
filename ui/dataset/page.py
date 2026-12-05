@@ -1,11 +1,10 @@
 """The dataset detail page: the facade that assembles the sections.
 
 The page owns the layout (the top bar, the stacked review and response
-pages, the scrolling main column and the sticky sidebar) and nothing
-else; every section's behaviour lives in its own module next door.
+pages, the scrolling main column and the sticky sidebar); every section's
+behaviour lives in its own module next door.
 """
 
-from pathlib import Path
 from typing import Any, cast
 
 from PySide6.QtCore import (
@@ -31,6 +30,7 @@ from curation.download_manager import DownloadManager
 from curation.metadata_check import DEFAULT_PROFILE
 from ui.dataset.actions_section import ActionsSection
 from ui.dataset.checks_section import ChecksSection
+from ui.dataset.commands_section import CommandsSection
 from ui.dataset.files_section import FilesSection
 from ui.dataset.header_section import HeaderSection
 from ui.dataset.helpers import _format_metadata
@@ -38,6 +38,7 @@ from ui.dataset.log_rail import LogRail
 from ui.dataset.metadata_load import MetadataLoadSection
 from ui.dataset.metadata_section import MetadataSection
 from ui.dataset.response_section import ResponseSection
+from ui.dataset.restore_section import RestoreSection
 from ui.dataset.state import DetailState
 from ui.dataset.versions_section import VersionsSection
 from ui.dataset.workflow_section import WorkflowSection
@@ -82,7 +83,9 @@ class DatasetDetailView(
     VersionsSection,
     LogRail,
     ResponseSection,
+    RestoreSection,
     ActionsSection,
+    CommandsSection,
     HeaderSection,
     DetailState,
 ):
@@ -116,9 +119,9 @@ class DatasetDetailView(
         self._config = config
         self._pid = persistent_id
         self._title = title or persistent_id
-        # What the dashboard already knew about this dataset (the search
-        # payload's state and access facts). It saves the detail view from
-        # asking for versions that cannot exist.
+        # What the dashboard already knew about this dataset (its state and
+        # access facts): it saves the detail view asking for versions that
+        # cannot exist.
         self._dataset_hint: dict[str, Any] = dataset_hint if isinstance(dataset_hint, dict) else {}
         self._report = None
         self._inventory: list[dict[str, Any]] = cached_inventory or []
@@ -153,8 +156,8 @@ class DatasetDetailView(
         # Pressing Run checks with nothing staged starts a download first;
         # this flag resumes the check pass when that download finishes.
         self._run_after_download: bool = False
-        # Response pane state: full rule results (with rule_id/level/pending),
-        # assembled sections, and whether the draft has manual edits.
+        # Response pane state: full rule results, assembled sections, and
+        # whether the draft has manual edits.
         self._completeness_full: list[Any] = []
         self._ruleset: dict[str, Any] = {}
         self._response_sections: list[Any] = []
@@ -174,9 +177,9 @@ class DatasetDetailView(
 
         self._client = DataverseClient(config.dataverse.base_url, config.dataverse.api_token)
         self._dl_mgr = DownloadManager(self._client, config.app.workspace)
-        # Auto-cached checks report: saved into the dataset's workspace
-        # folder after every run and re-loaded here so results survive
-        # re-opening the dataset (no re-run needed; re-run refreshes it).
+        # Auto-cached checks report: saved into the dataset's workspace folder
+        # after every run and re-loaded here so results survive re-opening
+        # the dataset (no re-run needed; re-run refreshes it).
         self._report = self._load_cached_report()
         # Scoped to self: a bare `background` rule would act subtree-wide
         # and override app-level backgrounds (tables, lists, scrollbars).
@@ -198,7 +201,6 @@ class DatasetDetailView(
             ),
         )
         self.setAutoFillBackground(False)
-
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -953,9 +955,9 @@ class DatasetDetailView(
     def _install_shortcuts(self) -> None:
         """Power-path accelerators for the per-dataset loop.
 
-        Scoped to this view (WidgetWithChildrenShortcut): the chords fire
-        only while focus is inside the detail view, never from the dashboard
-        or a pane. Consistent with the app-level shortcuts in main_window.py.
+        Scoped to this view (WidgetWithChildrenShortcut): the chords fire only
+        while focus is inside the detail view; the app-level chords live in
+        main_window.py.
         """
         from PySide6.QtGui import QKeySequence, QShortcut
 
@@ -989,62 +991,10 @@ class DatasetDetailView(
         The auto-load timer is bound to this view, but the view may be
         replaced before the timer fires: the pending callback would then
         start a worker on a view that is about to be destroyed, and
-        destroying a view with a running QThread child aborts the
-        process (dv-n1d).
+        destroying a view with a running QThread child aborts the process
+        (dv-n1d).
         """
         try:
             self._auto_load_timer.stop()
         except Exception:
             pass
-
-    # -- restore (dv-y9ev) -------------------------------------------------
-
-    def restore_location(self, page: str, section: str = "") -> bool:
-        """Reopen the page (review/response) and section the curator left.
-
-        Returns True when a page was restored. An unknown section is
-        ignored rather than guessed at: the page is the durable part of the
-        record, the section is a convenience.
-        """
-        try:
-            if str(page or "review") == "response":
-                self._show_response_page()
-                return True
-            self._show_review_page()
-        except Exception:
-            return False
-        # A section only means something on the review page: the response
-        # page is its own destination (and _goto_section would come back).
-        key = str(section or "")
-        if key and key != "response":
-            try:
-                if key == "file_checks":
-                    self._goto_section("_file_checks_heading")
-                else:  # dataset_checks (and anything unknown)
-                    self._goto_section("_dataset_checks_heading")
-            except Exception:
-                pass
-        return True
-
-
-def cached_dataset_title(config: Config, persistent_id: str) -> str | None:
-    """Title of a dataset whose metadata this workspace already holds.
-
-    Reads the disk cache through ``DownloadManager``'s path rules (the one
-    owner of the workspace layout) and the pure title parser: no client, no
-    network. Returns None when nothing is cached for the pid, which is how
-    the launch restore tells "still here" from "no longer resolves"
-    (dv-y9ev).
-    """
-    try:
-        from curation.download_manager import DownloadManager
-
-        manager = DownloadManager(None, Path(config.app.workspace))
-        metadata, _inventory, _curation = manager.load_metadata(persistent_id)
-        if not isinstance(metadata, dict):
-            return None
-        from curation.client import extract_title
-
-        return str(extract_title(metadata) or "").strip() or persistent_id
-    except Exception:
-        return None

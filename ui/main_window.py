@@ -16,6 +16,7 @@ from __future__ import annotations
 # ctypes at module level: only struct *layouts* live here (no handles), so
 # this is safe on every platform; all real Win32 calls stay Windows-gated.
 import ctypes
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
@@ -55,6 +56,7 @@ from PySide6.QtWidgets import (
 )
 
 from curation.config import Config
+from ui.commands import Command, CommandRegistry
 from ui.dashboard import DashboardView
 from ui.dialogs import show_warning
 from ui.i18n import t
@@ -577,6 +579,8 @@ class MainWindow(QMainWindow):
 
         # Keyboard shortcuts previously on menu actions. Keep refs so Qt
         # does not garbage-collect them (required on some bindings).
+        # The list is the app-level half of the shortcut map (dv-khjy): the
+        # palette and the ? overlay are built from the same commands.
         try:
             self._shortcuts = [
                 QShortcut(
@@ -593,6 +597,16 @@ class MainWindow(QMainWindow):
                     QKeySequence("Alt+Left", QKeySequence.SequenceFormat.PortableText),
                     self,
                     self._show_dashboard,
+                ),
+                QShortcut(
+                    QKeySequence("Ctrl+K", QKeySequence.SequenceFormat.PortableText),
+                    self,
+                    self.open_command_palette,
+                ),
+                QShortcut(
+                    QKeySequence("?", QKeySequence.SequenceFormat.PortableText),
+                    self,
+                    self.show_shortcut_overlay,
                 ),
             ]
         except Exception:
@@ -703,6 +717,196 @@ class MainWindow(QMainWindow):
         )
         scroll.setWidget(pane)
         return scroll
+
+    # -- command palette and shortcut map (dv-lv0m, dv-khjy) --------------
+
+    def command_registry(self) -> CommandRegistry:
+        """Every action the palette and the shortcut map can run right now.
+
+        Built fresh on each open: the recent datasets and the detail page's
+        commands change with where the curator is, and a stale list is how a
+        palette starts lying.
+        """
+        registry = CommandRegistry()
+        registry.extend(self._app_commands())
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            try:
+                registry.extend(detail.commands())
+            except Exception:
+                pass
+        return registry
+
+    def _app_commands(self) -> list[Command]:
+        """Return the commands that do not depend on an open dataset."""
+        app = t("command.group.app")
+        review = t("command.group.review")
+        recent = t("command.group.recent")
+        commands = [
+            Command(
+                "cmd.palette",
+                t("command.palette.title"),
+                app,
+                self.open_command_palette,
+                "Ctrl+K",
+            ),
+            Command(
+                "cmd.settings",
+                t("main.nav.settings"),
+                app,
+                self._open_settings,
+                "Ctrl+,",
+            ),
+            Command(
+                "cmd.review_config",
+                t("review.title"),
+                app,
+                self._show_review_config,
+            ),
+            Command("cmd.log", t("main.nav.log"), app, self._show_log, "Ctrl+L"),
+            Command(
+                "cmd.dashboard",
+                t("main.nav.dashboard"),
+                app,
+                self._show_dashboard,
+                "Alt+Left",
+            ),
+            Command(
+                "cmd.shortcuts",
+                t("command.shortcuts.title"),
+                app,
+                self.show_shortcut_overlay,
+                "?",
+            ),
+        ]
+        if getattr(self, "_detail", None) is not None:
+            commands.append(
+                Command(
+                    "cmd.next_unreviewed",
+                    t("command.label.next_unreviewed"),
+                    review,
+                    self._next_unreviewed,
+                )
+            )
+            commands.append(
+                Command(
+                    "cmd.previous_unreviewed",
+                    t("command.label.previous_unreviewed"),
+                    review,
+                    self._previous_unreviewed,
+                )
+            )
+        for index, (pid, title) in enumerate(list(getattr(self, "_open_pids", []) or [])):
+            label = str(title or pid).strip() or pid
+            commands.append(
+                Command(
+                    f"cmd.recent.{index}",
+                    label,
+                    recent,
+                    self._open_recent(pid, label),
+                    tip=pid,
+                )
+            )
+        return commands
+
+    def _open_recent(self, pid: str, title: str) -> Callable[[], None]:
+        """Return a closure that reopens one recent dataset (never a lambda)."""
+
+        def _open() -> None:
+            self._open_dataset(pid, title)
+
+        return _open
+
+    def open_command_palette(self) -> None:
+        """Show the searchable action list (Ctrl+K)."""
+        from ui.command_palette import build_command_palette
+
+        # The palette runs each command's own handler; keep a reference so
+        # the dialog (and its registry) outlives this call.
+        palette = build_command_palette(self.command_registry(), self)
+        self._palette = palette
+        palette.show()
+
+    def show_shortcut_overlay(self) -> None:
+        """Show the shortcut map (?) - the palette's own list of chords."""
+        from ui.command_palette import build_shortcut_overlay
+
+        overlay = build_shortcut_overlay(self.command_registry(), self)
+        self._shortcuts_overlay = overlay
+        overlay.show()
+
+    def _run_command(self, command_id: str) -> None:
+        """Run one palette entry through the registry it came from."""
+        command = self.command_registry().find(command_id)
+        if command is None:
+            return
+        try:
+            command.handler()
+        except Exception:
+            pass
+
+    # -- the review loop (dv-lv0m) ----------------------------------------
+
+    def _reviewed_pids(self) -> set[str]:
+        """Datasets that already carry a committed decision."""
+        from curation.storage import open_state
+
+        try:
+            return open_state(Path(self._config.app.workspace)).list_action_datasets("decision")
+        except Exception:
+            return set()
+
+    def _queue_pids(self) -> list[str]:
+        """Return the queue in the order the curator sees it."""
+        out: list[str] = []
+        try:
+            for row in getattr(self._dashboard, "_datasets", None) or []:
+                if isinstance(row, dict):
+                    pid = str(row.get("persistent_id") or "")
+                    if pid:
+                        out.append(pid)
+        except Exception:
+            pass
+        return out
+
+    def _step_unreviewed(self, step: int) -> None:
+        """Open the next/previous dataset in the queue without a decision."""
+        pids = self._queue_pids()
+        if not pids:
+            self._dashboard.show_note(t("command.note.queue_empty"))
+            return
+        reviewed = self._reviewed_pids()
+        current = ""
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            current = str(getattr(detail, "_pid", "") or "")
+        start = 0
+        if current in pids:
+            start = (pids.index(current) + step) % len(pids)
+        ordered = [pids[(start + i * step) % len(pids)] for i in range(len(pids))]
+        for pid in ordered:
+            if pid not in reviewed:
+                self._open_dataset(pid, self._title_for(pid))
+                return
+        self._dashboard.show_note(t("command.note.nothing_unreviewed"))
+
+    def _title_for(self, pid: str) -> str:
+        row = None
+        try:
+            row = self._dashboard.dataset_row(pid)
+        except Exception:
+            row = None
+        if isinstance(row, dict):
+            return str(row.get("title") or "").strip() or pid
+        return pid
+
+    def _next_unreviewed(self) -> None:
+        """Open the next dataset in the queue that still needs a decision."""
+        self._step_unreviewed(1)
+
+    def _previous_unreviewed(self) -> None:
+        """Open the previous dataset in the queue that still needs a decision."""
+        self._step_unreviewed(-1)
 
     # -- lazy pages -----------------------------------------------------
     #

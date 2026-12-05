@@ -433,6 +433,18 @@ class DetailState(QWidget):
         """Open the approval gate and stage the dataset bundle."""
         raise NotImplementedError
 
+    def _on_open_folder(self) -> None:
+        """Reveal the staged folder in the system file manager."""
+        raise NotImplementedError
+
+    def _on_commit(self) -> None:
+        """Write the chosen decision to Dataverse and the dataset log."""
+        raise NotImplementedError
+
+    def _on_export_record(self) -> None:
+        """Write the dated curation-record bundle."""
+        raise NotImplementedError
+
     def _refresh_metadata_button(self) -> None:
         """Load vs Reload Metadata on the Dataset checks section header."""
         raise NotImplementedError
