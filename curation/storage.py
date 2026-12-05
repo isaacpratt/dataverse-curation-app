@@ -13,6 +13,12 @@ Tables (initial schema):
   curation_actions is read today; datasets/files/check_results are
   reserved for future use).
 
+Two JSON files sit beside the database:
+- ``ui_prefs.json`` - small UI preferences (one key per setting);
+- ``last_view.json`` - the last open dataset (instance, pid, page, section),
+  keyed by instance + token fingerprint so a different account or server
+  never reopens a dataset it cannot read (dv-y9ev).
+
 Stored under <workspace>/state.db. The API token never touches the database.
 """
 
@@ -944,3 +950,128 @@ def restore_table_state(
         return True
     except Exception:
         return False
+
+
+# -- last open dataset (dv-y9ev) --------------------------------------
+#
+# The record is deliberately small and self-describing: the instance it
+# belongs to, the account fingerprint, the dataset and where inside it the
+# curator was. Restore compares the instance and the fingerprint first, so
+# pointing the app at another server (or another account) can never reopen
+# a dataset the current token may not read.
+
+_LAST_VIEW_NAME = "last_view.json"
+
+_LAST_VIEW_VERSION = 1
+
+#: Pages the detail view can be on. Anything else restores as "review".
+LAST_VIEW_PAGES = ("review", "response")
+
+
+def instance_key(base_url: str) -> str:
+    """Return the normalized instance identity (scheme+host+path, lower-cased)."""
+    try:
+        return (base_url or "").rstrip("/").lower()
+    except Exception:
+        return ""
+
+
+def token_fingerprint(api_token: str) -> str:
+    """Short, stable fingerprint of an API token - never the token itself.
+
+    The same construction the client caches use (sha256, truncated), so a
+    persisted record and an in-memory cache key describe the same account.
+    """
+    import hashlib
+
+    try:
+        return hashlib.sha256((api_token or "").encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        return ""
+
+
+def _last_view_path(workspace: Path) -> Path:
+    return Path(workspace) / _LAST_VIEW_NAME
+
+
+def read_last_view(workspace: Path) -> dict[str, Any] | None:
+    """Return the raw persisted record, or None (never raises).
+
+    Callers that need the instance/token guard use :func:`last_view_for`.
+    """
+    try:
+        raw = json.loads(_last_view_path(workspace).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    pid = str(raw.get("pid") or "").strip()
+    if not pid:
+        return None
+    page = str(raw.get("page") or "review")
+    return {
+        "v": int(raw.get("v") or _LAST_VIEW_VERSION),
+        "base_url": str(raw.get("base_url") or ""),
+        "token_fp": str(raw.get("token_fp") or ""),
+        "pid": pid,
+        "title": str(raw.get("title") or ""),
+        "page": page if page in LAST_VIEW_PAGES else "review",
+        "section": str(raw.get("section") or ""),
+        "updated_at": str(raw.get("updated_at") or ""),
+    }
+
+
+def last_view_for(workspace: Path, base_url: str, api_token: str) -> dict[str, Any] | None:
+    """Return the last view when it belongs to this instance AND this account.
+
+    Returns None for a different server, a different token, a corrupt or
+    missing file - the caller then starts at the dashboard (dv-y9ev).
+    """
+    record = read_last_view(workspace)
+    if record is None:
+        return None
+    if record["base_url"] != instance_key(base_url):
+        return None
+    if record["token_fp"] != token_fingerprint(api_token):
+        return None
+    return record
+
+
+def write_last_view(
+    workspace: Path,
+    base_url: str,
+    api_token: str,
+    persistent_id: str,
+    page: str = "review",
+    section: str = "",
+    title: str = "",
+) -> None:
+    """Persist where the curator is (best-effort, never raises)."""
+    pid = str(persistent_id or "").strip()
+    if not pid:
+        return
+    try:
+        page_name = str(page or "review")
+        if page_name not in LAST_VIEW_PAGES:
+            page_name = "review"
+        payload: dict[str, Any] = {
+            "v": _LAST_VIEW_VERSION,
+            "base_url": instance_key(base_url),
+            "token_fp": token_fingerprint(api_token),
+            "pid": pid,
+            "title": str(title or ""),
+            "page": page_name,
+            "section": str(section or ""),
+            "updated_at": _utcnow_iso(),
+        }
+        _atomic_write_json(_last_view_path(workspace), payload)
+    except Exception:
+        pass
+
+
+def clear_last_view(workspace: Path) -> None:
+    """Forget the last view (best-effort, never raises)."""
+    try:
+        _last_view_path(workspace).unlink()
+    except Exception:
+        pass

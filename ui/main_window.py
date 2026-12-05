@@ -16,6 +16,7 @@ from __future__ import annotations
 # ctypes at module level: only struct *layouts* live here (no handles), so
 # this is safe on every platform; all real Win32 calls stay Windows-gated.
 import ctypes
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from PySide6.QtCore import (
@@ -422,6 +423,8 @@ class MainWindow(QMainWindow):
         self._config = config
         self._metadata_cache: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
         self._open_pids: list[tuple[str, str]] = []
+        # One restore attempt per window (dv-y9ev).
+        self._last_view_restored = False
         self.setWindowTitle(t("main.window_title"))
         # Window-level icon so the Windows taskbar always shows the 16x16
         # mark (main.py also sets it on QApplication; dialogs inherit).
@@ -756,6 +759,11 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+        # The cached queue is in place now, so the last open dataset can be
+        # resolved against it (dv-y9ev). A miss is quiet: the dashboard is
+        # where the curator already is.
+        self.restore_last_view()
+
         # The Settings module pulls in curation.client/requests on first
         # import (~400ms). Warm it while the dashboard paints so clicking
         # Settings never pays that cost (dv-sfkb).
@@ -766,6 +774,129 @@ class MainWindow(QMainWindow):
                 pass
 
         QTimer.singleShot(0, _warm_settings)
+
+    # -- last open dataset (dv-y9ev) --------------------------------------
+
+    def _last_view_record(self) -> dict[str, Any] | None:
+        """Return the persisted last view when it belongs to this instance+token."""
+        from curation.storage import last_view_for
+
+        try:
+            workspace = Path(self._config.app.workspace)
+            base_url = str(getattr(self._config.dataverse, "base_url", "") or "")
+            token = str(getattr(self._config.dataverse, "api_token", "") or "")
+            return last_view_for(workspace, base_url, token)
+        except Exception:
+            return None
+
+    def _remember_last_view(self, persistent_id: str, page: str, section: str) -> None:
+        """Persist where the curator is (best-effort, never raises)."""
+        from curation.storage import write_last_view
+
+        try:
+            title = ""
+            detail = getattr(self, "_detail", None)
+            if detail is not None and getattr(detail, "_pid", None) == persistent_id:
+                title = str(getattr(detail, "_title", "") or "")
+            write_last_view(
+                Path(self._config.app.workspace),
+                str(getattr(self._config.dataverse, "base_url", "") or ""),
+                str(getattr(self._config.dataverse, "api_token", "") or ""),
+                persistent_id,
+                page,
+                section,
+                title,
+            )
+        except Exception:
+            pass
+
+    def _forget_last_view(self, persistent_id: str = "") -> None:
+        """Drop the record when it is stale or the curator left the dataset."""
+        from curation.storage import clear_last_view, read_last_view
+
+        try:
+            if persistent_id:
+                record = read_last_view(Path(self._config.app.workspace))
+                if record is not None and record.get("pid") != persistent_id:
+                    return
+            clear_last_view(Path(self._config.app.workspace))
+        except Exception:
+            pass
+
+    def _resolve_last_view(self, persistent_id: str) -> tuple[str, dict[str, Any] | None] | None:
+        """(title, queue row) when the dataset still resolves, else None.
+
+        Resolution is local only: the crawled queue first (the row carries
+        the title and the state the header wants), then the metadata this
+        workspace already holds. Nothing here touches the network.
+        """
+        try:
+            row = self._dashboard.dataset_row(persistent_id)
+            if isinstance(row, dict):
+                title = str(row.get("title") or "").strip() or persistent_id
+                return title, row
+        except Exception:
+            pass
+        cached: str | None = None
+        try:
+            from ui.dataset import cached_dataset_title
+
+            cached = cached_dataset_title(self._config, persistent_id)
+        except Exception:
+            cached = None
+        if cached:
+            return str(cached), None
+        return None
+
+    def restore_last_view(self) -> bool:
+        """Reopen the last (dataset, page, section) when it still resolves.
+
+        Returns True when a dataset was reopened. A record from another
+        instance or account is ignored, and a pid that no longer resolves
+        is dropped with one quiet line in the dashboard's status pill
+        (dv-y9ev).
+        """
+        if getattr(self, "_last_view_restored", False):
+            return False
+        self._last_view_restored = True
+        record = self._last_view_record()
+        if record is None:
+            return False
+        pid = str(record.get("pid") or "")
+        resolved = self._resolve_last_view(pid)
+        if resolved is None:
+            self._forget_last_view(pid)
+            try:
+                self._dashboard.show_note(t("main.restore.unavailable"))
+            except Exception:
+                pass
+            return False
+        title, row = resolved
+        try:
+            self._open_dataset(pid, title, row)
+        except Exception:
+            return False
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            try:
+                detail.restore_location(
+                    str(record.get("page") or "review"), str(record.get("section") or "")
+                )
+            except Exception:
+                pass
+            self._remember_last_view(
+                pid,
+                str(record.get("page") or "review"),
+                str(record.get("section") or ""),
+            )
+        return True
+
+    def _on_detail_location(self, page: str, section: str) -> None:
+        """Remember where the detail page moved, for the next launch."""
+        detail = getattr(self, "_detail", None)
+        pid = getattr(detail, "_pid", None) if detail is not None else None
+        if pid:
+            self._remember_last_view(str(pid), page, section)
 
     # -- slots ----------------------------------------------------------
 
@@ -943,6 +1074,10 @@ class MainWindow(QMainWindow):
         self._show_pane("settings")
 
     def _on_configuration_changed(self) -> None:
+        # A different server or account invalidates the last open dataset
+        # (dv-y9ev): the record is keyed, so a mismatch is never restored,
+        # and dropping it keeps a later switch back from reopening a stale pid.
+        self._forget_last_view_on_config_change()
         try:
             self._dashboard.reload()
         except Exception as exc:
@@ -953,7 +1088,23 @@ class MainWindow(QMainWindow):
             )
 
     def _on_settings_saved(self) -> None:
+        self._forget_last_view_on_config_change()
         self._show_pane(None)
+
+    def _forget_last_view_on_config_change(self) -> None:
+        """Drop the last view when the instance or the token changed."""
+        from curation.storage import clear_last_view, last_view_for, read_last_view
+
+        try:
+            workspace = Path(self._config.app.workspace)
+            if read_last_view(workspace) is None:
+                return
+            base_url = str(getattr(self._config.dataverse, "base_url", "") or "")
+            token = str(getattr(self._config.dataverse, "api_token", "") or "")
+            if last_view_for(workspace, base_url, token) is None:
+                clear_last_view(workspace)
+        except Exception:
+            pass
 
     def _open_dataset(
         self, persistent_id: str, title: str, row: dict[str, Any] | None = None
@@ -1006,6 +1157,8 @@ class MainWindow(QMainWindow):
         self._detail.backRequested.connect(self._show_dashboard)
         self._detail.metadataLoaded.connect(self._cache_metadata)
         self._detail.titleChanged.connect(self._on_detail_title)
+        # Where the curator is inside the dataset outlives the launch (dv-y9ev).
+        self._detail.locationChanged.connect(self._on_detail_location)
         self._stack.addWidget(self._detail)
         # Swap pages with painting suspended: the new page's first frame would
         # otherwise show the default palette for a moment (the "flash" when
@@ -1021,6 +1174,9 @@ class MainWindow(QMainWindow):
         # Rebuild chips AFTER _detail is set so the active one highlights
         self._rebuild_chips()
         self._style_nav_for_detail(True)
+        # A dataset the curator opened is where the next launch resumes
+        # (dv-y9ev). The page/section refine it as they change.
+        self._remember_last_view(persistent_id, "review", "")
 
     def _on_detail_title(self, pid: str, title: str) -> None:
         for i, (p, _t) in enumerate(self._open_pids):
@@ -1189,6 +1345,8 @@ class MainWindow(QMainWindow):
             elif getattr(self, "_pane_return", None) == "detail":
                 self._pane_return = "dashboard"
             self._style_nav_for_detail(False)
+            # The curator closed this dataset: do not reopen it next launch.
+            self._forget_last_view(pid)
         self._rebuild_chips()
 
     def _style_nav_for_detail(self, in_detail: bool) -> None:
@@ -1207,6 +1365,11 @@ class MainWindow(QMainWindow):
         if not self._can_leave_settings():
             self._refresh_nav_state()
             return
+        # Leaving the dataset on purpose is a decision about the next launch
+        # too: start at the queue (dv-y9ev).
+        detail = getattr(self, "_detail", None)
+        if detail is not None and self._stack.currentWidget() is detail:
+            self._forget_last_view(str(getattr(detail, "_pid", "") or ""))
         self._stack.setCurrentWidget(self._dashboard)
         self._pane_return = None
         self._style_nav_for_detail(False)

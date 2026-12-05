@@ -871,6 +871,37 @@ class DashboardView(QWidget):
         except Exception:
             return ""
 
+    # -- small public surface used by the app shell ------------------------
+
+    def dataset_row(self, persistent_id: str) -> dict[str, Any] | None:
+        """Return the crawled row for one pid, or None (never raises).
+
+        The launch restore uses it to tell a dataset the queue still knows
+        from one that has gone (dv-y9ev).
+        """
+        try:
+            pid = str(persistent_id or "")
+            if not pid:
+                return None
+            for row in getattr(self, "_all_datasets", []) or []:
+                if isinstance(row, dict) and str(row.get("persistent_id") or "") == pid:
+                    return row
+        except Exception:
+            pass
+        return None
+
+    def show_note(self, text: str) -> None:
+        """Show one quiet line in the status pill (never raises).
+
+        The pill's message half is the app's "nothing to report" surface:
+        a restore that fell back, an empty review loop. It is a note, not a
+        dialog - the queue stays where it is.
+        """
+        try:
+            self._progress.setText(str(text or ""))
+        except Exception:
+            pass
+
     def _sync_status_bar(self) -> None:
         """Status bar reads `<base>[/<alias>]: <shown>/<total> datasets shown`.
 

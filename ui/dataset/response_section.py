@@ -86,6 +86,7 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        self._emit_location("review")
 
     def _show_response_page(self) -> None:
         # The swap is one painted frame: without the suspend the stack shows
@@ -106,6 +107,18 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        self._emit_location("response")
+
+    def _emit_location(self, page: str, section: str = "") -> None:
+        """Announce (page, section) so the app can remember it (dv-y9ev).
+
+        Never raises: a section that cannot announce itself must not break
+        navigation.
+        """
+        try:
+            self.locationChanged.emit(str(page), str(section or ""))
+        except Exception:
+            pass
 
     def _refresh_response(self, force: bool = False) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
         """Rebuild findings + draft (skips overwriting manual edits unless forced)."""

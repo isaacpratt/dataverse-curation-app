@@ -428,6 +428,9 @@
       "close_a11y": "Close window"
     },
     "no_dataset": "No dataset open",
+  "restore": {
+    "unavailable": "Your last dataset is no longer available, so here is the queue."
+  },
     "chip_open": "{label}\n{pid}\nClick to open",
     "chip_close": "Close {label}",
     "warnings": {

@@ -45,6 +45,10 @@ class WorkflowSection(DetailState):
             self._rail.set_active_step(str(key))
         except Exception:
             pass
+        # Remember the section as well as the page (dv-y9ev): the rail is
+        # the curator's "where was I" for the next launch.
+        if str(key) != "response":
+            self._emit_location("review", str(key))
 
     def _refresh_workflow(self) -> None:
         """Refresh the verdict and follow-up banners (the rail is fixed).

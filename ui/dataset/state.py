@@ -67,6 +67,9 @@ class DetailState(QWidget):
     metadataLoaded = Signal(str, dict, list)
     # emitted when the real title is known (header/metadata), so TopNav chips show titles
     titleChanged = Signal(str, str)
+    #: (page, section) the curator is looking at, so the app can remember
+    #: where to reopen this dataset next launch (dv-y9ev).
+    locationChanged = Signal(str, str)
 
     # -- the dataset --------------------------------------------------------
     _config: Config
@@ -377,6 +380,10 @@ class DetailState(QWidget):
 
     def _refresh_response(self, force: bool = False) -> None:
         """Rebuild the findings list and the draft."""
+        raise NotImplementedError
+
+    def _emit_location(self, page: str, section: str = "") -> None:
+        """Announce (page, section) so the app can remember where to return."""
         raise NotImplementedError
 
     def _staged_dir_or_none(self) -> Path | None:
