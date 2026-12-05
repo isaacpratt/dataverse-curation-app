@@ -46,7 +46,14 @@ from curation.client import DataverseClient
 from curation.config import Config
 from curation.download_manager import DownloadManager
 from ui.table_layout import TableLayout
-from ui.widgets import AppButton, AppTree, ElidedLabel, StatusWidget, WorkflowRail
+from ui.widgets import (
+    AppButton,
+    AppTree,
+    ElidedLabel,
+    StatusWidget,
+    TimerOwnerMixin,
+    WorkflowRail,
+)
 from ui.workers import CheckWorker, DownloadPreflightWorker, DownloadWorker, MetadataWorker
 
 if TYPE_CHECKING:
@@ -57,7 +64,7 @@ if TYPE_CHECKING:
     from ui.preview import PreviewCard
 
 
-class DetailState(QWidget):
+class DetailState(TimerOwnerMixin, QWidget):
     """The attributes and the cross-section calls the detail page shares."""
 
     # -- the page's signals ------------------------------------------------

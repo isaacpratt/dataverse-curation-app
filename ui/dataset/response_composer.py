@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -46,6 +46,7 @@ from ui.dataset.response_findings import (
 from ui.i18n import t
 from ui.theme import FONT_SMALL, role
 from ui.widgets import (
+    TimerOwnerMixin,
     ToggleSwitch,
     add_info_tip,
     make_action_button,
@@ -173,7 +174,7 @@ class ArrowOverlay(QWidget):
         painter.setOpacity(1.0)
 
 
-class ResponseComposer(QWidget):
+class ResponseComposer(TimerOwnerMixin, QWidget):
     """The Response page's working area: letter on the left, findings right.
 
     Signals:
@@ -702,7 +703,7 @@ class ResponseComposer(QWidget):
             # for as long as the row positions keep moving (dv-8l9j).
             self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
             generation = self._scroll_generation
-            QTimer.singleShot(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
+            self._owned_timer(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
 
     def _settle_anchor(
         self,
@@ -723,7 +724,7 @@ class ResponseComposer(QWidget):
         if previous is not None and positions == previous:
             return
         self._restore_scroll(anchor)
-        QTimer.singleShot(
+        self._owned_timer(
             16, lambda: self._settle_anchor(anchor, generation, attempts - 1, positions)
         )
 
@@ -846,7 +847,7 @@ class ResponseComposer(QWidget):
         self._arrows.set_links(links)
 
     def schedule_arrows(self) -> None:
-        QTimer.singleShot(0, self._sync_arrows)
+        self._owned_timer(0, self._sync_arrows)
 
     def _sync_arrows(self) -> None:
         self._update_arrow_links()

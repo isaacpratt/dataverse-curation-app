@@ -34,6 +34,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QCloseEvent,
     QColor,
     QEnterEvent,
     QFocusEvent,
@@ -655,6 +656,52 @@ BUTTON_HEIGHTS: dict[str, int] = {"sm": 32, "md": 36, "lg": 40}
 CHIP_HEIGHT: int = BUTTON_HEIGHTS["md"]
 
 
+class TimerOwnerMixin:
+    """Widget-owned single-shot timers (dv-qwr8).
+
+    ``QTimer.singleShot(0, self._method)`` keeps a functor, not a Qt
+    connection: the timer is not a child of the widget, so it can still
+    fire after the widget is gone and call a method on a dead object.
+    ``_owned_timer`` parents the timer to the widget and remembers it, and
+    ``closeEvent`` stops every one of them, so a closable page or section
+    cannot be called into after it closes.
+
+    Use it for a widget that can die. An app-lifetime object (the main
+    window, the dashboard) or a static callback does not need it.
+    """
+
+    def _owned_timer(self, delay: int, callback: Callable[[], None]) -> QTimer:
+        """Start a single-shot timer owned by this widget."""
+        timers = getattr(self, "_owned_timers", None)
+        if timers is None:
+            timers = []
+            self._owned_timers = timers
+        # Every user of the mixin is a QWidget; the cast keeps mypy happy
+        # without making the mixin a second QObject base.
+        timer = QTimer(cast("QObject", self))
+        timer.setSingleShot(True)
+        timer.timeout.connect(callback)
+        timers.append(timer)
+        timer.start(int(delay))
+        return timer
+
+    def _stop_owned_timers(self) -> None:
+        """Stop every owned timer (never raises)."""
+        for timer in list(getattr(self, "_owned_timers", []) or []):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Stop the owned timers before the widget closes."""
+        self._stop_owned_timers()
+        try:
+            super().closeEvent(event)  # type: ignore[misc]
+        except Exception:
+            pass
+
+
 def human_size(n: int) -> str:
     """Human-readable size with B/KB/MB/GB/TB (dv-005, single helper).
 
@@ -895,7 +942,7 @@ class SelectionDelegate(QStyledItemDelegate):
         super().paint(painter, option, index)
 
 
-class AppTable(QTableWidget):
+class AppTable(TimerOwnerMixin, QTableWidget):
     """Build a standard table (sortable columns, row selection, no grid).
 
     Hidden vertical header and Ctrl+C copy support. headers: ordered column
@@ -993,8 +1040,8 @@ class AppTable(QTableWidget):
         """
         super().showEvent(event)
         if self._auto_fit and not self._fitted and self.rowCount() > 0:
-            QTimer.singleShot(0, self._fit_after_show)
-        QTimer.singleShot(0, self.refresh_cell_geometry)
+            self._owned_timer(0, self._fit_after_show)
+        self._owned_timer(0, self.refresh_cell_geometry)
 
     def _fit_after_show(self) -> None:
         if self._auto_fit and not self._fitted and self.isVisible():
@@ -1114,7 +1161,7 @@ class AppTable(QTableWidget):
             retries = int(getattr(self, "_fit_retries", 0))
             if retries < 10:
                 self._fit_retries = retries + 1
-                QTimer.singleShot(16, self.fit_columns_to_content)
+                self._owned_timer(16, self.fit_columns_to_content)
             return
         self._fit_retries = 0
         # Qt caches per-column size hints from the last layout pass. Rows

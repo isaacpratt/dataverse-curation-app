@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -249,8 +249,8 @@ class HeaderSection(DetailState):
         The summary counts are computed and painted synchronously — they are
         the first thing a curator reads. The row *bodies* (icons, labels,
         disposition combos, evidence drawers) are built after the first paint
-        on a ``QTimer.singleShot(0, …)`` so a slow machine gets its first
-        frame without waiting for every row (dv-vhvm). A generation token
+        on a widget-owned timer so a slow machine gets its first frame
+        without waiting for every row (dv-vhvm, dv-qwr8). A generation token
         drops a pending build when a newer refresh supersedes it.
         """
         try:
@@ -474,15 +474,16 @@ class HeaderSection(DetailState):
         """Run the row builders after the next event-loop turn (dv-vhvm).
 
         The summary is already on screen; the bodies fill in one turn later.
-        A generation token makes a stale pending build a no-op when a newer
-        refresh has already cleared the body.
+        Two guards keep a stale build harmless: a generation token (a newer
+        refresh has already cleared the body) and an owned timer (the page
+        may be gone before the turn arrives, dv-qwr8).
         """
         token = int(getattr(self, "_auto_build_token", 0)) + 1
         self._auto_build_token = token
         if not builders:
             self._run_auto_rows(builders, token)
             return
-        QTimer.singleShot(0, lambda: self._run_auto_rows(builders, token))
+        self._owned_timer(0, lambda: self._run_auto_rows(builders, token))
 
     def _run_auto_rows(self, builders: list[Callable[[], None]], token: int) -> None:
         """Build the deferred rows, then apply the filter and a11y pass."""

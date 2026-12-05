@@ -166,9 +166,8 @@ class DatasetDetailView(
         self._response_save_timer: QTimer | None = None
         # The first metadata load is deferred by a beat (so the view is on
         # screen before the network calls start). It must belong to THIS
-        # view: `QTimer.singleShot` keeps a functor, not a connection, so
-        # it would still fire after the view was destroyed — calling a
-        # method on a deleted QObject aborts the process (dv-n1d).
+        # view: a functor keeps firing after the view was destroyed, which
+        # aborts the process (dv-n1d, dv-qwr8).
         self._auto_load_timer = QTimer(self)
         self._auto_load_timer.setSingleShot(True)
         self._auto_load_timer.timeout.connect(self._on_load_metadata)
@@ -177,8 +176,7 @@ class DatasetDetailView(
         self._client = DataverseClient(config.dataverse.base_url, config.dataverse.api_token)
         self._dl_mgr = DownloadManager(self._client, config.app.workspace)
         # Auto-cached checks report: saved into the dataset's workspace folder
-        # after every run and re-loaded here so results survive re-opening
-        # the dataset (no re-run needed; re-run refreshes it).
+        # after every run and re-loaded here so results survive re-opening.
         self._report = self._load_cached_report()
         # Scoped to self: a bare `background` rule would act subtree-wide
         # and override app-level backgrounds (tables, lists, scrollbars).
@@ -998,3 +996,5 @@ class DatasetDetailView(
             self._auto_load_timer.stop()
         except Exception:
             pass
+        # The deferred section timers belong to this view too (dv-qwr8).
+        self._stop_owned_timers()
