@@ -24,7 +24,8 @@
       "export_record_help": "also write a dated curation-record folder beside the report",
       "record_written": "Curation record written to {path}",
       "config_warning": "config warning: {exc} — using defaults",
-      "gallery_help": "open the component gallery (every kit component on one page)"
+      "gallery_help": "open the component gallery (every kit component on one page)",
+      "doctor_help": "check config, API token, workspace and format libraries, then exit"
     }
   },
   "common": {

@@ -193,6 +193,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=t("app.cli.gallery_help"),
     )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help=t("app.cli.doctor_help"),
+    )
     parser.add_argument("dataset_dir", nargs="?", help=t("app.cli.dataset_dir_help"))
     parser.add_argument("--out", default="curation_report.json", help=t("app.cli.out_help"))
     parser.add_argument(
@@ -229,6 +234,15 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; c
     parser = build_parser()
     args = parser.parse_args(argv)
     mark("args parsed")
+
+    if args.doctor:
+        # Qt-free on purpose: a broken install can be diagnosed without a
+        # display or a working GUI stack.
+        from curation.doctor import format_report, run_doctor
+
+        doctor_report = run_doctor(Path(args.config), args.dataverse)
+        print(format_report(doctor_report))
+        return doctor_report.exit_code
 
     if args.headless:
         if not args.dataset_dir:
