@@ -26,6 +26,7 @@ from curation.client.caches import (
 )
 from curation.client.constants import _RETRY_ATTEMPTS, _RETRYABLE_NETWORK
 from curation.client.downloads import _DownloadsMixin
+from curation.client.errors import annotate_refusal
 from curation.client.http import (
     _backoff_seconds,
     _error_message,
@@ -48,7 +49,7 @@ from curation.client.parsers import (
     parse_version_compare,
     search_item_state,
 )
-from curation.client.refusals import expected_api_reason, refusal_code
+from curation.client.refusals import classify_refusal, expected_api_reason
 from curation.config import normalise_base_url
 
 _T = TypeVar("_T")
@@ -198,6 +199,7 @@ class DataverseClient(_DownloadsMixin):
                     raise RuntimeError(f"GET {path} returned no readable response")
                 return cast(_T, value)
             except requests.HTTPError as exc:
+                annotate_refusal(exc, path)
                 wait = _retry_wait(exc, attempt)
                 if wait is not None and attempt < _RETRY_ATTEMPTS - 1:
                     get_app_log().error(
@@ -373,6 +375,10 @@ class DataverseClient(_DownloadsMixin):
         seen: dict[str, int] = {}
         total_expected: int | None = None
         pages_total: int | None = None
+        total_dupes = 0
+        total_shadows = 0
+        documents_received = 0
+        total_shrank = False
         hit_page_cap = False
         page = 0
         while page < max_pages:
@@ -385,7 +391,8 @@ class DataverseClient(_DownloadsMixin):
             page += 1
             start = (page - 1) * per_page
             batch, total_count = self._search_page(subtree, per_page, start)
-            if total_count is not None and total_expected is None:
+            if total_count is not None and (total_expected is None or total_count < total_expected):
+                total_shrank = total_expected is not None
                 total_expected = total_count
                 try:
                     pages_total = max(1, -(-total_expected // per_page))
@@ -394,8 +401,9 @@ class DataverseClient(_DownloadsMixin):
             if not batch:
                 get_app_log().info(f"Search page {page} (start={start}): empty — stopping")
                 break
+            documents_received += len(batch)
             new = 0
-            dupes = 0
+            page_shadows = 0
             for d in batch:
                 pid = d["persistent_id"]
                 if pid not in seen:
@@ -403,23 +411,19 @@ class DataverseClient(_DownloadsMixin):
                     all_datasets.append(d)
                     new += 1
                 else:
-                    # The same dataset twice in the index (a published doc
-                    # and a draft doc for it). The search total counts
-                    # documents, not datasets — these are not missing rows.
-                    dupes += 1
-                if (
-                    d.get("has_draft")
-                    and pid in seen
-                    and not all_datasets[seen[pid]].get("has_draft")
-                ):
-                    # Same dataset surfaced twice (published doc shadows the
-                    # draft doc): keep the draft row so in-progress versions
-                    # stay visible to draft filtering.
-                    all_datasets[seen[pid]] = d
-                    new += 1
+                    # Search totals count documents, not datasets. Accumulate
+                    # every merged document across the whole crawl.
+                    total_dupes += 1
+                    if d.get("has_draft") and not all_datasets[seen[pid]].get("has_draft"):
+                        # A draft replaces its published row in place: it is a
+                        # shadow, not a newly collected dataset.
+                        all_datasets[seen[pid]] = d
+                        page_shadows += 1
+                        total_shadows += 1
+            shadow_note = f", {page_shadows} draft shadow(s)" if page_shadows else ""
             get_app_log().info(
                 f"Search page {page} (start={start}): {len(batch)} item(s), "
-                f"{new} new, cumulative {len(all_datasets)}"
+                f"{new} new{shadow_note}, cumulative {len(all_datasets)}"
             )
             if progress is not None:
                 try:
@@ -430,45 +434,51 @@ class DataverseClient(_DownloadsMixin):
                 # Short page: the corpus is exhausted (or the server
                 # clamped per_page). Ground truth — stop here.
                 break
-            if total_expected is not None and len(all_datasets) >= total_expected:
-                # Reached the advertised total: the plan is done. The
-                # short-page rule above covers a corpus that grew.
+            if total_expected is not None and documents_received >= total_expected:
+                # Compare documents to documents. Comparing unique datasets to
+                # the document total would run one page too far after a dupe.
                 break
-            if page == max_pages:
+            if page == max_pages and (
+                total_expected is None or documents_received < total_expected
+            ):
+                # Only TRUNCATED when another page was actually required.
                 hit_page_cap = True
         if hit_page_cap:
             get_app_log().error(
                 f"Search hit the {max_pages}-page runaway guard — results are "
                 "TRUNCATED. Narrow the collection/subtree and refresh."
             )
-        # Reconcile what we got against what the server advertised.
+        # Reconcile unique datasets against the server's document total.
         if total_expected is not None and len(all_datasets) != total_expected:
             gap = total_expected - len(all_datasets)
             if gap > 0:
-                if dupes >= gap:
-                    # The search index counts documents, not datasets: one
-                    # dataset can be listed twice (its published doc and its
-                    # draft doc). Those were merged — nothing is missing.
+                if total_dupes >= gap:
                     get_app_log().info(
                         f"Search collected {len(all_datasets)} of {total_expected} "
-                        f"dataset(s) — {dupes} duplicate document(s) for the same "
+                        f"dataset(s) — {total_dupes} duplicate document(s) for the same "
                         "dataset (published and draft) were merged; nothing is missing"
                     )
-                else:
+                elif not hit_page_cap:
                     get_app_log().error(
                         f"Search collected {len(all_datasets)} of {total_expected} "
                         f"dataset(s) — {gap} missing (the index changed during the "
                         "crawl, or the server clamps page size). Narrow the "
                         "collection and refresh if rows are missing."
                     )
+            elif total_shrank:
+                get_app_log().info(
+                    f"Search collected {len(all_datasets)} dataset(s) after the "
+                    f"server's total shrank to {total_expected} during the crawl"
+                )
             else:
                 get_app_log().info(
                     f"Search collected {len(all_datasets)} dataset(s) — "
                     f"{abs(gap)} more than the advertised total of "
                     f"{total_expected} (the index grew during the crawl)"
                 )
+        shadow_summary = f"; {total_shadows} draft shadow(s) replaced" if total_shadows else ""
         get_app_log().info(
-            f"Search complete: {len(all_datasets)} dataset(s)"
+            f"Search complete: {len(all_datasets)} dataset(s){shadow_summary}"
             f"{' (TRUNCATED — see above)' if hit_page_cap else ''}"
         )
         return all_datasets
@@ -483,8 +493,16 @@ class DataverseClient(_DownloadsMixin):
             else:
                 payload = self._get_json(f"/api/datasets/{identifier}/locks")
             return locks_indicate_review(payload.get("data", []))
+        except requests.HTTPError as exc:
+            resp = getattr(exc, "response", None)
+            status = resp.status_code if resp is not None else 0
+            if status in (401, 403):
+                # An unreadable lock endpoint is not evidence that the dataset
+                # is out of review. Keep the status and refusal on the error.
+                annotate_refusal(exc, "/api/datasets/:persistentId/locks", decorate=True)
+                raise
+            return False
         except (
-            requests.HTTPError,
             requests.exceptions.ConnectionError,
             requests.exceptions.ChunkedEncodingError,
             ConnectionResetError,
@@ -667,10 +685,13 @@ class DataverseClient(_DownloadsMixin):
                 if refusal is not None:
                     try:
                         body = str(resp.text or "")
+                        info = classify_refusal(path, resp.status_code, body)
                         refusal.update(
                             {
                                 "status": int(resp.status_code),
-                                "code": refusal_code(path, resp.status_code, body),
+                                "code": info.code,
+                                "reason": info.reason,
+                                "action": info.action,
                                 "detail": _error_message(resp),
                             }
                         )
@@ -793,7 +814,7 @@ class DataverseClient(_DownloadsMixin):
         session — never frozen to disk. See last_allowed_probe_answered().
         """
         try:
-            cached = get_cached_allowed_labels(self._base_url, collection)
+            cached = get_cached_allowed_labels(self._base_url, collection, self._api_token)
         except Exception:
             cached = None
         if cached is not None:
@@ -806,6 +827,7 @@ class DataverseClient(_DownloadsMixin):
             except Exception:
                 pass
             return list(cached)
+        self._last_fetch_answered = False
         labels: list[str] = []
         try:
             attempts = max(1, int(max_attempts or 1))
@@ -848,10 +870,11 @@ class DataverseClient(_DownloadsMixin):
             )
         except Exception:
             pass
-        try:
-            set_cached_allowed_labels(self._base_url, collection, labels)
-        except Exception:
-            pass
+        if answered:
+            try:
+                set_cached_allowed_labels(self._base_url, collection, labels, self._api_token)
+            except Exception:
+                pass
         return labels
 
     def last_allowed_probe_answered(self) -> bool:
@@ -869,66 +892,46 @@ class DataverseClient(_DownloadsMixin):
     # -- metadata blocks (field catalog) ------------------------------------
 
     def get_metadatablock_names(self) -> list[str]:
-        """Block names from GET /api/metadatablocks ([] when unavailable)."""
-        try:
-            payload = self._get_json("/api/metadatablocks")
-        except Exception:
-            return []
+        """Block names from GET /api/metadatablocks.
+
+        HTTP failures propagate: a denied catalog is not an empty catalog.
+        """
+        payload = self._get_json("/api/metadatablocks")
         return parse_metadatablock_names(payload)
 
     def get_metadatablock_display_names(self) -> dict[str, str]:
-        """{block name: display name} from GET /api/metadatablocks ({} on miss)."""
-        try:
-            payload = self._get_json("/api/metadatablocks")
-        except Exception:
-            return {}
+        """{block name: display name}, with HTTP failures preserved."""
+        payload = self._get_json("/api/metadatablocks")
         return parse_metadatablock_display_names(payload)
 
     def get_metadatablock_fields(self, block: str) -> list[dict[str, Any]]:
-        """[{block, field, label}] for one block ([] when unavailable)."""
-        try:
-            payload = self._get_json(f"/api/metadatablocks/{block}")
-        except Exception:
-            return []
+        """[{block, field, label}] for one block, with failures preserved."""
+        payload = self._get_json(f"/api/metadatablocks/{block}")
         return parse_metadatablock_fields(payload)
 
     def fetch_metadata_field_catalog(self) -> list[dict[str, Any]]:
-        """Full field catalog across blocks (memory/disk cache first).
+        """Full field catalog across blocks (fresh memory/disk cache first).
 
-        One /api/metadatablocks call plus one per block on miss; cached per
-        instance, so the Review-configuration page costs zero calls on
-        repeat opens. Each field carries block_label (the block's display
-        name) alongside block/field/label. Empty results are NOT served
-        from memory — [] means the fetch failed, so the next call retries
-        instead of freezing an empty catalog in the process. Never raises.
+        One /api/metadatablocks call plus one per block on miss. A successful
+        empty catalog is cacheable and distinct from a failed fetch: any HTTP
+        or transport error propagates before the memory slot is stamped, so a
+        previous good slot remains intact and the worker cannot persist [].
         """
         try:
             cached = get_cached_metadata_fields(self._base_url)
         except Exception:
             cached = None
-        if cached:
+        if cached is not None:
             return list(cached)
-        fields: list[dict[str, str]] = []
-        try:
-            labels = self.get_metadatablock_display_names()
-        except Exception:
-            labels = {}
-        try:
-            names = list(labels) if labels else self.get_metadatablock_names()
-            for block in names:
-                try:
-                    for entry in self.get_metadatablock_fields(block):
-                        if isinstance(entry, dict) and entry.get("field"):
-                            entry["block_label"] = labels.get(block, "")
-                            fields.append(entry)
-                except Exception:
-                    continue
-        except Exception:
-            fields = []
-        try:
-            set_cached_metadata_fields(self._base_url, fields)
-        except Exception:
-            pass
+        labels = self.get_metadatablock_display_names()
+        names = list(labels) if labels else self.get_metadatablock_names()
+        fields: list[dict[str, Any]] = []
+        for block in names:
+            for entry in self.get_metadatablock_fields(block):
+                if isinstance(entry, dict) and entry.get("field"):
+                    entry["block_label"] = labels.get(block, "")
+                    fields.append(entry)
+        set_cached_metadata_fields(self._base_url, fields)
         return fields
 
     def list_curation_states(self) -> list[dict[str, Any]] | None:
@@ -1139,9 +1142,13 @@ class DataverseClient(_DownloadsMixin):
                 )
             response.raise_for_status()
             return True
+        except requests.HTTPError as exc:
+            annotate_refusal(exc, path, decorate=True)
+            get_app_log().error(f"PUT {path} label={label!r} failed: {exc}")
+            raise
         except Exception as exc:
             get_app_log().error(f"PUT {path} label={label!r} failed: {exc}")
-            return False
+            raise
 
     # -- metadata ------------------------------------------------------------
 

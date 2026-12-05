@@ -167,6 +167,24 @@ def test_probe_locks_flags_review_and_reports(qapp: Any) -> None:
     assert cancelled._probe_locks(client, [{"persistent_id": "p1"}]) is None
 
 
+def test_probe_locks_surfaces_auth_refusal_on_access(qapp: Any) -> None:
+    import requests
+
+    worker, _ = _crawl()
+    response = requests.Response()
+    response.status_code = 401
+    denied = requests.HTTPError("401 unauthorized", response=response)
+    denied.refusal_code = "authentication_failed"  # type: ignore[attr-defined]
+    denied.refusal_action = "Replace the API token in Settings."  # type: ignore[attr-defined]
+    client = _Client(dataset_in_review=lambda pid: (_ for _ in ()).throw(denied))
+    datasets: list[dict[str, Any]] = [{"persistent_id": "p1"}]
+
+    assert worker._probe_locks(client, datasets) == 0
+    assert datasets[0]["access"]["reason"] == "authentication_failed"
+    assert datasets[0]["access"]["action"] == "Replace the API token in Settings."
+    assert datasets[0]["access"]["status"] == 401
+
+
 def test_identity_and_report_paths(qapp: Any) -> None:
     worker, seen = _crawl()
     report = [{"persistent_id": "p1", "title": "T", "label": "Approve"}]

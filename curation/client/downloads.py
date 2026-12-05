@@ -20,6 +20,7 @@ from curation.client.errors import (
     DownloadCancelled,
     GuestbookRequired,
     _with_refusal,
+    annotate_refusal,
 )
 from curation.client.http import (
     _backoff_seconds,
@@ -32,7 +33,7 @@ from curation.client.parsers import (
     _version_last_update,
     is_draft_dataset,
 )
-from curation.client.refusals import probe_skip_reason, version_probe_order
+from curation.client.refusals import classify_refusal, probe_skip_reason, version_probe_order
 
 
 class _DownloadsMixin:
@@ -421,11 +422,20 @@ class _DownloadsMixin:
                 get_app_log().info(f"Downloaded {received} bytes in {elapsed_ms} ms ({label})")
                 return received
             except requests.HTTPError as exc:
+                annotate_refusal(exc, url, decorate=True)
                 resp = getattr(exc, "response", None)
                 status = resp.status_code if resp is not None else 0
                 if status in (401, 403):
                     raise
                 if status in (400, 404):
+                    code = str(getattr(exc, "refusal_code", "") or "")
+                    if code not in (
+                        "download_not_found",
+                        "not_found",
+                        "no_published_version",
+                        "no_draft_version",
+                    ):
+                        raise
                     get_app_log().info(f"{prefix} failed ({status}), trying next")
                     return None
                 wait = _retry_wait(exc, attempt)
@@ -474,27 +484,36 @@ class _DownloadsMixin:
         """
 
         def _denied(response: Any) -> None:
+            info = classify_refusal(str(response.url), response.status_code, response.text)
             get_app_log().error(
-                f"Download {label} denied ({response.status_code}) — "
-                "check API token, not trying other versions"
+                f"Download {label} denied ({response.status_code}, {info.code}) — "
+                f"{info.reason} {info.action} Not trying other versions."
             )
 
         def _missing(response: Any) -> int | None:
             message = _error_message(response)
-            if "guestbook" in message.lower():
-                get_app_log().error(f"Download {label} blocked by a guestbook requirement")
-                raise GuestbookRequired(
-                    (message or "This dataset requires a Guestbook response.")
-                    + " Reload the dataset metadata so the download "
-                    "window can show the guestbook fields, then try again."
-                )
+            info = classify_refusal(url, response.status_code, response.text)
+            if info.code == "guestbook_required":
+                get_app_log().error(f"Download {label} blocked: {info.reason} {info.action}")
+                exc = GuestbookRequired(message or info.reason)
+                annotate_refusal(exc, str(response.url), response, decorate=True)
+                raise exc
+            if info.code not in (
+                "download_not_found",
+                "not_found",
+                "no_published_version",
+                "no_draft_version",
+            ):
+                # Terms, permission and malformed-request failures cannot be
+                # fixed by silently trying another version.
+                response.raise_for_status()
             self._last_download_error = (
-                f"{message or 'The dataset or version was not found.'} "
-                f"(HTTP {response.status_code})"
+                f"{message or info.reason} {info.action} "
+                f"(HTTP {response.status_code}; refusal: {info.code})"
             )
             get_app_log().info(
-                f"Download {label} not available ({response.status_code}): "
-                f"{message or 'no server message'}"
+                f"Download {label} not available ({response.status_code}, {info.code}): "
+                f"{message or info.reason} {info.action}"
             )
             return None
 
@@ -658,8 +677,9 @@ class _DownloadsMixin:
 
         Tabular ingests are served as generated .tab by default; passing
         ?format=original returns the depositor's upload (e.g. .sav). Raises
-        RuntimeError when unavailable so callers can skip the file.
-        `is_cancelled` is polled before each attempt and per chunk; a True
+        RuntimeError when the original is unavailable and the original
+        HTTPError (with response/status) for authentication or permission
+        failures. `is_cancelled` is polled before each attempt and per chunk; a True
         answer raises DownloadCancelled, which is never retried.
         """
         dest = Path(dest)
@@ -669,8 +689,12 @@ class _DownloadsMixin:
             dl_headers["X-Dataverse-key"] = self._api_token
 
         def _denied(response: Any) -> None:
-            raise RuntimeError(
-                f"original format unavailable for file {file_id} ({response.status_code})"
+            # Let the shared streamer raise the original HTTPError so its
+            # response/status and classified action survive per-file handling.
+            info = classify_refusal(str(response.url), response.status_code, response.text)
+            get_app_log().error(
+                f"Original download for file {file_id} refused "
+                f"({response.status_code}, {info.code}): {info.reason} {info.action}"
             )
 
         def _missing(response: Any) -> int | None:

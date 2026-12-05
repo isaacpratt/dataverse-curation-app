@@ -328,12 +328,24 @@ class CrawlWorker(QThread):
         total = len(datasets)
         in_review_n = 0
 
-        def _check_lock(ds: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        def _check_lock(
+            ds: dict[str, Any],
+        ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
+            refusal: dict[str, Any] = {}
             try:
                 flag = bool(client.dataset_in_review(ds.get("persistent_id", "")))
-            except Exception:
+            except Exception as exc:
                 flag = False
-            return ds, flag
+                status = int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
+                if status in (401, 403):
+                    refusal = {
+                        "state": "restricted",
+                        "reason": str(getattr(exc, "refusal_code", "") or "permission_denied"),
+                        "detail": str(getattr(exc, "refusal_detail", "") or ""),
+                        "action": str(getattr(exc, "refusal_action", "") or ""),
+                        "status": status,
+                    }
+            return ds, flag, refusal
 
         with ThreadPoolExecutor(max_workers=_POOL_SIZE) as pool:
             futures: list[Any] = [pool.submit(_check_lock, ds) for ds in datasets]
@@ -344,7 +356,11 @@ class CrawlWorker(QThread):
                     for f in futures:
                         f.cancel()
                     return None
-                ds, flag = fut.result()
+                ds, flag, refusal = fut.result()
+                if refusal:
+                    # An unreadable lock endpoint is not a negative review
+                    # result. Keep the row and show the classified auth error.
+                    ds["access"] = refusal
                 if flag:
                     ds["state"] = STATE_IN_REVIEW
                     in_review_n += 1
@@ -480,6 +496,7 @@ class CrawlWorker(QThread):
                         "state": "unreadable",
                         "reason": str(refusal.get("code") or "not_under_curation"),
                         "detail": str(refusal.get("detail") or ""),
+                        "action": str(refusal.get("action") or ""),
                         "status": int(refusal.get("status") or 0),
                     }
                 done_n += 1
@@ -514,7 +531,10 @@ class CrawlWorker(QThread):
                 for d in datasets
                 if d.get("persistent_id") and d.get("persistent_id") not in ordered
             ]
-            was_cached = get_cached_allowed_labels(self._base_url, self._subtree) is not None
+            was_cached = (
+                get_cached_allowed_labels(self._base_url, self._subtree, self._api_token)
+                is not None
+            )
             if was_cached:
                 self.progress.emit(t("workers.using_cached_labels"))
             else:
@@ -967,7 +987,9 @@ class MetadataBlocksWorker(QThread):
                 cached = read_metadata_fields_cache(self._workspace, self._base_url)
             except Exception:
                 cached = None
-            if cached:
+            if cached is not None:
+                # A successful empty catalog is a valid fresh cache hit; only
+                # None means unknown/stale. Fetch failures raise below.
                 self.finished.emit(cached)
                 return
             client = DataverseClient(self._base_url, self._api_token)
@@ -1048,6 +1070,7 @@ class MetadataWorker(QThread):
                         "state": "unreadable",
                         "reason": code,
                         "detail": str(getattr(exc, "refusal_detail", "") or ""),
+                        "action": str(getattr(exc, "refusal_action", "") or ""),
                         "status": int(
                             getattr(getattr(exc, "response", None), "status_code", 0) or 0
                         ),

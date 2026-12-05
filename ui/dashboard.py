@@ -205,13 +205,27 @@ def _access_text(ds: dict[str, Any]) -> str:
     return t(key) if key else t("dashboard.access.not_readable")
 
 
+def _access_action(ds: dict[str, Any]) -> str:
+    """Return the shared classifier's suggested next action for this row."""
+    for key in ("access", "curation_access"):
+        value = ds.get(key)
+        if isinstance(value, dict):
+            action = str(value.get("action") or "").strip()
+            if action:
+                return action
+    return ""
+
+
 def _access_tooltip(ds: dict[str, Any]) -> str:
-    """Why the account could not read everything (empty when it could)."""
+    """Why the account could not read everything, and what to do next."""
     reason, detail = _access_facts(ds)
     if not reason:
         return ""
     key = _ACCESS_TIP_KEYS.get(reason)
     text = t(key) if key else t("dashboard.access.tip_not_readable")
+    action = _access_action(ds)
+    if action:
+        text = f"{text}\n{action}"
     if detail:
         text = f"{text}\n{t('dashboard.access.server_said', detail=detail)}"
     return text
@@ -869,7 +883,10 @@ class DashboardView(QWidget):
 
             ws = Path(getattr(getattr(self._config, "app", None), "workspace", Path.home()))
             labels = read_allowed_labels_cache(
-                Path(ws), self._config.dataverse.base_url, self._current_collection()
+                Path(ws),
+                self._config.dataverse.base_url,
+                self._current_collection(),
+                self._config.dataverse.api_token,
             )
             # read_* warms memory on hit; on miss the crawl fetches once.
             self._curation_labels = list(labels) if labels is not None else []
@@ -1108,6 +1125,7 @@ class DashboardView(QWidget):
                 self._config.dataverse.base_url,
                 collection,
                 list(labels),
+                self._config.dataverse.api_token,
             )
         except Exception:
             pass

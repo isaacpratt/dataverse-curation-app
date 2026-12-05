@@ -94,7 +94,7 @@ def test_token_rejection_is_not_blamed_on_curation_scope():
     """A 400 'User with token ... not found' is a token problem, not scope (2026-11-24)."""
     body = json.dumps({"status": "ERROR", "message": "User with token abc123 not found."})
     assert expected_api_reason(_DRAFT_PATH, 400, body) == ""
-    assert refusal_code(_DRAFT_PATH, 400, body) == ""
+    assert refusal_code(_DRAFT_PATH, 400, body) == "authentication_failed"
 
 
 def test_published_version_refusal_is_classified_as_expected():

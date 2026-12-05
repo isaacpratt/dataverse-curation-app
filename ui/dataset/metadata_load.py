@@ -129,6 +129,7 @@ class MetadataLoadSection(DetailState):
         except Exception:
             refusal = {}
         not_readable = str((refusal or {}).get("reason") or "") == "draft_not_readable"
+        refusal_action = str((refusal or {}).get("action") or "").strip()
         if not inv_failed:
             try:
                 from curation.storage import write_size_entry
@@ -170,13 +171,19 @@ class MetadataLoadSection(DetailState):
                 self._set_status(t("detail.status.file_list_not_readable"))
                 self._file_tree.setModel(_btm([], None))
                 self._all_file_rows = []
-                self._file_footer_left.setText(t("detail.status.file_list_not_readable_footer"))
+                footer = t("detail.status.file_list_not_readable_footer")
+                self._file_footer_left.setText(
+                    f"{footer} {refusal_action}".strip() if refusal_action else footer
+                )
                 self._file_footer_right.setText("")
             else:
                 self._set_status(t("detail.status.file_list_failed"), tone="error")
                 self._file_tree.setModel(_btm([], None))
                 self._all_file_rows = []
-                self._file_footer_left.setText(t("detail.status.file_list_failed_footer"))
+                footer = t("detail.status.file_list_failed_footer")
+                self._file_footer_left.setText(
+                    f"{footer} {refusal_action}".strip() if refusal_action else footer
+                )
                 self._file_footer_right.setText("")
         elif self._inventory:
             self._populate_from_inventory()

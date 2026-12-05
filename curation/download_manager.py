@@ -24,6 +24,13 @@ _STAGE_LOCKS: dict[str, threading.Lock] = {}
 _STAGE_LOCKS_GUARD = threading.Lock()
 
 
+def _http_status(exc: BaseException) -> int:
+    try:
+        return int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
+    except Exception:
+        return 0
+
+
 def _stage_lock(persistent_id: str) -> threading.Lock:
     key = persistent_id.replace(":", "_").replace("/", "_").replace("\\", "_")
     with _STAGE_LOCKS_GUARD:
@@ -45,6 +52,12 @@ class DownloadManager:
     def __init__(self, client: Any, workspace: Path) -> None:
         self._client = client
         self._workspace = Path(workspace)
+        self._original_failures: list[dict[str, Any]] = []
+
+    @property
+    def original_failures(self) -> list[dict[str, Any]]:
+        """Per-file failures with the original exception and HTTP status intact."""
+        return list(self._original_failures)
 
     # -- paths ---------------------------------------------------------------
 
@@ -348,6 +361,10 @@ class DownloadManager:
                 from curation.applog import get_app_log
 
                 get_app_log().error(f"download_originals after bundle ({persistent_id}): {exc}")
+                if _http_status(exc) in (401, 403):
+                    # The bundle may be public while originals are restricted;
+                    # do not report the overall download as a silent success.
+                    raise
             return self.files_dir(persistent_id)
 
     def download_originals(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
@@ -361,12 +378,12 @@ class DownloadManager:
         """Fetch original uploads behind tabular .tab derivatives.
 
         Returns staged original paths. Skips files already staged with a
-        matching size. Never raises for per-file failures — they are
-        collected and ignored (the .tab remains available for checks).
-        The one exception is DownloadCancelled (curator cancelled): it
-        propagates immediately, the in-flight partial is removed, and
-        files already staged are kept. `max_workers>1` fetches originals
-        in parallel (I/O-bound).
+        matching size. Ordinary per-file failures are collected in
+        ``original_failures`` (the .tab remains available for checks).
+        DownloadCancelled and 401/403 propagate with their original exception:
+        cancellation is deliberate, and an auth failure must not look like a
+        successful download. The in-flight partial is removed and files already
+        staged are kept. `max_workers>1` fetches originals in parallel.
         """
         try:
             inv: Any = inventory if inventory is not None else self.inventory(persistent_id)
@@ -375,9 +392,11 @@ class DownloadManager:
         root = self.files_dir(persistent_id)
         if not isinstance(inv, list):
             return []
+        self._original_failures = []
 
         def _fetch_one(item: Any) -> str | None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
             dest: Path | None = None
+            file_id = ""
             try:
                 if is_cancelled and is_cancelled():
                     raise DownloadCancelled("originals")
@@ -422,7 +441,7 @@ class DownloadManager:
                 except OSError:
                     pass
                 raise
-            except Exception:
+            except Exception as exc:
                 try:
                     if dest is not None and dest.is_file():
                         try:
@@ -432,6 +451,26 @@ class DownloadManager:
                             pass
                 except Exception:
                     pass
+                failure = {
+                    "file_id": file_id,
+                    "path": str(dest or ""),
+                    "error": exc,
+                    "status": _http_status(exc),
+                    "code": str(getattr(exc, "refusal_code", "") or ""),
+                    "action": str(getattr(exc, "refusal_action", "") or ""),
+                }
+                self._original_failures.append(failure)
+                from curation.applog import get_app_log
+
+                get_app_log().error(
+                    f"Original-format download failed for file {file_id or 'unknown'} "
+                    f"(HTTP {failure['status'] or 'unknown'}, "
+                    f"{failure['code'] or 'unclassified'}): {exc}"
+                )
+                if _http_status(exc) in (401, 403):
+                    # Keep the original HTTPError/response visible to the
+                    # download worker instead of converting auth to a skip.
+                    raise
                 return None
 
         staged: list[str] = []

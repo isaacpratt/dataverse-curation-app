@@ -62,11 +62,13 @@ def test_access_tooltip_carries_the_reason_and_the_server_message(win):
             "state": "restricted",
             "reason": "draft_not_readable",
             "detail": "User @pratti is not permitted",
+            "action": "Ask the dataset administrator for curation access.",
             "status": 401,
         }
     )
     tip = _access_tooltip(row)
     assert t("dashboard.access.tip_draft_not_readable") in tip
+    assert "Ask the dataset administrator for curation access." in tip
     assert "User @pratti is not permitted" in tip
 
 

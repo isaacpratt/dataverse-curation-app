@@ -45,8 +45,11 @@ from curation.client.parsers import (
     top_level_collection,
 )
 from curation.client.refusals import (
+    Refusal,
+    classify_refusal,
     expected_api_reason,
     probe_skip_reason,
+    refusal_action,
     refusal_code,
     version_probe_order,
 )
@@ -56,6 +59,8 @@ __all__ = [
     "DataverseClient",
     "DownloadCancelled",
     "GuestbookRequired",
+    "Refusal",
+    "classify_refusal",
     "expected_api_reason",
     "extract_file_restrictions",
     "extract_title",
@@ -77,6 +82,7 @@ __all__ = [
     "probe_skip_reason",
     "read_allowed_labels_cache",
     "read_metadata_fields_cache",
+    "refusal_action",
     "refusal_code",
     "search_item_state",
     "set_cached_allowed_labels",

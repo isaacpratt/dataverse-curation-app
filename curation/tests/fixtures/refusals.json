@@ -1,0 +1,72 @@
+[
+  {
+    "name": "guestbook",
+    "path": "/api/access/dataset/:persistentId",
+    "status": 400,
+    "body": "{\"status\":\"ERROR\",\"message\":\"You may not download this file without the required Guestbook response.\"}",
+    "code": "guestbook_required",
+    "reason": "guestbook response",
+    "action": "guestbook fields",
+    "expected": true
+  },
+  {
+    "name": "terms",
+    "path": "/api/access/dataset/42",
+    "status": 400,
+    "body": "{\"status\":\"ERROR\",\"message\":\"You must accept the Terms of Access before download.\"}",
+    "code": "terms_required",
+    "reason": "terms",
+    "action": "accept its terms",
+    "expected": true
+  },
+  {
+    "name": "restricted file",
+    "path": "/api/access/datafile/99",
+    "status": 403,
+    "body": "{\"status\":\"ERROR\",\"message\":\"User @curator is not permitted to download this file.\"}",
+    "code": "restricted_file",
+    "reason": "restricted file",
+    "action": "Request file access",
+    "expected": false
+  },
+  {
+    "name": "token denied",
+    "path": "/api/datasets/42/curationStatus",
+    "status": 403,
+    "body": "{\"status\":\"ERROR\",\"message\":\"User with token abc is invalid.\"}",
+    "code": "authentication_failed",
+    "reason": "API token",
+    "action": "replace the Dataverse API token",
+    "expected": false
+  },
+  {
+    "name": "curation bad request",
+    "path": "/api/datasets/42/curationStatus",
+    "status": 400,
+    "body": "{\"status\":\"ERROR\",\"message\":\"Curation status is not available for this dataset.\"}",
+    "code": "not_under_curation",
+    "reason": "no curation status",
+    "action": "depositor",
+    "expected": true
+  },
+  {
+    "name": "permission denied",
+    "path": "/api/datasets/42",
+    "status": 403,
+    "body": "{\"status\":\"ERROR\",\"message\":\"User @curator is not permitted to perform requested action.\"}",
+    "code": "permission_denied",
+    "reason": "does not have permission",
+    "action": "administrator",
+    "expected": false
+  },
+  {
+    "name": "unknown refusal",
+    "path": "/api/unknown/internal",
+    "status": 400,
+    "body": "{\"status\":\"ERROR\",\"message\":\"secret stack trace at internal.example\"}",
+    "code": "bad_request",
+    "reason": "rejected the request",
+    "action": "code bad_request",
+    "expected": false
+  }
+]

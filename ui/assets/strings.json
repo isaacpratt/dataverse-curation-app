@@ -144,6 +144,9 @@
       "timeout": "The Dataverse server did not respond in time. It may be busy — try again in a moment.",
       "guestbook_rejected": "Dataverse rejected the guestbook answers. Fill in every required field (including any account field the server asks for), then try again.",
       "guestbook_missing": "This dataset requires a Guestbook response, but the download window did not have its fields. Reload the dataset metadata and try again — the download window will show the guestbook form.",
+      "terms_required": "Accept the dataset's terms of access in Dataverse, then try the download again.",
+      "restricted_file": "This file is restricted. Request access on the dataset's Dataverse page, then try again.",
+      "download_not_permitted": "This account cannot download the dataset. Request access from the dataset administrator, then try again.",
       "auth": "Dataverse rejected the request — the API token may be missing, expired, or lacking access. Update it in Settings (Ctrl+,), then try again.",
       "not_found": "The Dataverse URL or collection looks wrong (404). Check the Base URL and collection alias in Settings (Ctrl+,).",
       "ssl": "The secure connection to the Dataverse failed (certificate/SSL error). Check the Base URL, or ask IT about the server certificate."

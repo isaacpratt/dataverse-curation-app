@@ -332,6 +332,10 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "AppState | None": "quoted forward-reference return annotation (TYPE_CHECKING import)",
     },
     "ui/dialogs.py": {
+        "[refusal: terms_required]": "stable refusal code matched against raw exception text",
+        "[refusal: restricted_file]": "stable refusal code matched against raw exception text",
+        "[refusal: download_not_permitted]": "stable refusal code matched against raw exception text",
+        "[refusal: permission_denied]": "stable refusal code matched against raw exception text",
         "max retries exceeded": "needle matched against raw exception text",
         "failed to establish a new connection": "needle matched against raw exception text",
         "name or service not known": "needle matched against raw exception text",
