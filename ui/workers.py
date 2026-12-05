@@ -499,7 +499,9 @@ class CrawlWorker(QThread):
                         "action": str(refusal.get("action") or ""),
                         "status": int(refusal.get("status") or 0),
                     }
-                done_n += 1
+                # `done_n` already counts this future (enumerate start=1);
+                # incrementing again made progress exceed `total` and fired
+                # the every-10 emit at the wrong counts.
                 if done_n % 10 == 0 or done_n == total:
                     self.progress.emit(t("workers.reading_labels", done=done_n, total=total))
                     self._emit_fraction(phase_fraction(PHASE_LABELS, done_n, total))
@@ -648,6 +650,77 @@ class CrawlWorker(QThread):
             self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
 
 
+class DownloadPreflightWorker(QThread):
+    """Fetch everything the Download decision needs, off the GUI thread.
+
+    The Download button used to call ``inventory()``, ``verify()``,
+    ``get_guestbook()`` and ``get_current_user()`` synchronously, freezing
+    the window on a slow instance. This worker does those reads (and the
+    local missing-files/verify work) in the background and hands a plain
+    dict back; the approval dialog and its decisions stay on the GUI thread.
+    """
+
+    # {"inventory", "quote", "missing", "fully_staged", "problems",
+    #  "warnings", "guestbook", "account"}
+    finished = Signal(object)
+    error = Signal(str)
+
+    def __init__(
+        self,
+        manager: Any,
+        client: Any,
+        persistent_id: str,
+        guestbook_id: Any = None,
+        guestbook: dict[str, Any] | None = None,
+        account: dict[str, Any] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        register_worker(self)
+        self._manager = manager
+        self._client = client
+        self._pid = persistent_id
+        self._guestbook_id = guestbook_id
+        self._guestbook = guestbook
+        self._account = account or {}
+
+    def run(self) -> None:
+        import traceback
+
+        from curation.download_manager import DownloadManager
+
+        try:
+            inventory = self._manager.inventory(self._pid)
+            quote = DownloadManager.quote_from(inventory, self._pid)
+            missing = self._manager.missing_files(self._pid, inventory)
+            fully_staged = bool(inventory) and not missing
+            problems: list[str] = []
+            warnings: list[str] = []
+            if fully_staged:
+                # verify() hashes every staged file; never on the GUI thread.
+                _ok, problems, warnings = self._manager.verify(self._pid, inventory=inventory)
+            guestbook = self._guestbook
+            account = self._account
+            if not (isinstance(guestbook, dict) and guestbook.get("id")) and self._guestbook_id:
+                guestbook = self._client.get_guestbook(self._guestbook_id) or None
+                if not account:
+                    account = self._client.get_current_user()
+            self.finished.emit(
+                {
+                    "inventory": inventory,
+                    "quote": quote,
+                    "missing": missing,
+                    "fully_staged": fully_staged,
+                    "problems": problems,
+                    "warnings": warnings,
+                    "guestbook": guestbook,
+                    "account": account,
+                }
+            )
+        except Exception as exc:
+            self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
+
+
 class DownloadWorker(QThread):
     progress = Signal(int)
     finished = Signal(Path)
@@ -659,6 +732,9 @@ class DownloadWorker(QThread):
     # size is known up front, so this is determinate; a None target
     # (unknown size) leaves the ring indeterminate.
     progressFraction = Signal(float)
+    # Post-download checksum verification, run on this worker (never the GUI
+    # thread): (ok, problems, warnings). Emitted after `finished`.
+    verified = Signal(bool, list, list)
 
     def __init__(
         self,
@@ -688,7 +764,7 @@ class DownloadWorker(QThread):
     def _stop_requested(self) -> bool:
         return self._cancel_requested or self.isInterruptionRequested()
 
-    def run(self) -> None:
+    def run(self) -> None:  # noqa: C901 - one worker run with post-download verify
         import traceback
 
         from curation.client import DownloadCancelled
@@ -732,6 +808,21 @@ class DownloadWorker(QThread):
             except Exception:
                 pass
             self.finished.emit(staged)
+            # Verify the staged files against the inventory checksums on this
+            # worker thread. The inventory is served from the short-lived
+            # cache, so this usually costs no network call.
+            ok: bool = True
+            problems: list[str] = []
+            warnings: list[str] = []
+            try:
+                ok, problems, warnings = mgr.verify(self._pid)
+            except Exception as exc:
+                ok = False
+                problems = [t("detail.download.verify_failed", exc=exc)]
+            try:
+                self.verified.emit(ok, list(problems), list(warnings))
+            except Exception:
+                pass
         except DownloadCancelled:
             self.cancelled.emit()
         except Exception as exc:

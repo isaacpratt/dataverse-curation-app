@@ -255,6 +255,21 @@ def test_read_draft_statuses_and_refusal(qapp: Any) -> None:
     assert cancelled._read_draft_statuses(client, datasets[:1]) is None
 
 
+def test_read_draft_statuses_progress_is_monotonic_and_ends_at_total(qapp: Any) -> None:
+    import re
+
+    worker, seen = _crawl()
+    drafts = [{"persistent_id": f"p{i}", "state": "DRAFT"} for i in range(11)]
+    client = _Client(get_curation_status={"label": "Approve", "time": "t", "assigner": "a"})
+    assert worker._read_draft_statuses(client, drafts) == ([], 11)
+    # The every-10 emit and the final emit land on 10 and 11 — never 12.
+    done_values = [
+        int(match.group(1)) for msg in seen["progress"] if (match := re.search(r"(\d+)/11$", msg))
+    ]
+    assert done_values == [10, 11]
+    assert seen["fractions"] == sorted(seen["fractions"])
+
+
 def test_probe_allowed_labels_cached_and_pure(qapp: Any, monkeypatch: Any) -> None:
     import curation.client as client_module
 

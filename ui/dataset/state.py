@@ -47,7 +47,7 @@ from curation.config import Config
 from curation.download_manager import DownloadManager
 from ui.table_layout import TableLayout
 from ui.widgets import AppButton, AppTree, ElidedLabel, StatusWidget, WorkflowRail
-from ui.workers import CheckWorker, DownloadWorker, MetadataWorker
+from ui.workers import CheckWorker, DownloadPreflightWorker, DownloadWorker, MetadataWorker
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QShortcut
@@ -130,6 +130,7 @@ class DetailState(QWidget):
     # -- workers ------------------------------------------------------------
     _check_worker: CheckWorker | None
     _dl_worker: DownloadWorker | None
+    _dl_preflight_worker: DownloadPreflightWorker | None
     _meta_worker: MetadataWorker | None
 
     # -- the page frame -----------------------------------------------------

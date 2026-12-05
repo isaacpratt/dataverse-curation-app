@@ -427,9 +427,13 @@ def test_download_fully_staged_and_inventory_error(
     detail: Any, monkeypatch: Any, tmp_path: Path
 ) -> None:
     import ui.dialogs as dialogs
+    from ui.workers import DownloadPreflightWorker
 
     warnings: list[Any] = []
     monkeypatch.setattr(dialogs, "show_warning", lambda *a, **k: warnings.append(a))
+    # Run the preflight inline: the worker's signals are direct-connected, so
+    # its slots run before start() returns.
+    monkeypatch.setattr(DownloadPreflightWorker, "start", lambda self: self.run())
 
     class _Manager:
         def inventory(self, _pid: str) -> list[dict[str, Any]]:
@@ -438,7 +442,7 @@ def test_download_fully_staged_and_inventory_error(
         def missing_files(self, _pid: str, inv: Any = None) -> list[Any]:
             return []
 
-        def verify(self, _pid: str) -> tuple[bool, list[Any], list[Any]]:
+        def verify(self, _pid: str, inventory: Any = None) -> tuple[bool, list[Any], list[Any]]:
             return True, [], []
 
         def files_dir(self, _pid: str) -> Path:
@@ -448,15 +452,54 @@ def test_download_fully_staged_and_inventory_error(
     detail._on_download()
     assert t("detail.download.all_verified_skip", count=1) in detail._status_widget.text()
     assert detail._dl_worker is None
+    assert detail._dl_preflight_worker is None
 
     class _Broken:
         def inventory(self, _pid: str) -> list[dict[str, Any]]:
             raise RuntimeError("offline")
 
+    warnings.clear()
     detail._dl_mgr = _Broken()
     detail._on_download()
     assert warnings
     assert any("offline" in str(arg) for arg in warnings[0])
+
+
+def test_download_preflight_runs_off_the_gui_thread(detail: Any, qapp: Any, tmp_path: Path) -> None:
+    import threading
+    import time
+
+    main = threading.current_thread()
+    seen: dict[str, Any] = {}
+
+    class _SlowManager:
+        def inventory(self, _pid: str) -> list[dict[str, Any]]:
+            seen["thread"] = threading.current_thread()
+            time.sleep(0.3)
+            return [{"path": "a.csv", "size_bytes": 1}]
+
+        def missing_files(self, _pid: str, inv: Any = None) -> list[Any]:
+            return []
+
+        def verify(self, _pid: str, inventory: Any = None) -> tuple[bool, list[Any], list[Any]]:
+            return True, [], []
+
+        def files_dir(self, _pid: str) -> Path:
+            return tmp_path
+
+    detail._dl_mgr = _SlowManager()
+    started = time.monotonic()
+    detail._on_download()
+    elapsed = time.monotonic() - started
+    # The click returns at once; the slow read is on the worker thread.
+    assert elapsed < 0.2, elapsed
+    worker = detail._dl_preflight_worker
+    assert worker is not None
+    worker.wait(5000)
+    for _ in range(5):
+        qapp.processEvents()
+    assert seen["thread"] is not main
+    assert detail._dl_preflight_worker is None
 
 
 def test_set_disposition_persists(detail: Any) -> None:

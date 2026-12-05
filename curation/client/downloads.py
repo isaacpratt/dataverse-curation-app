@@ -260,6 +260,17 @@ class _DownloadsMixin:
 
         total = len(todo)
         done = 0
+
+        def _bump() -> None:
+            """Count one completed future exactly once (success or failure)."""
+            nonlocal done
+            done += 1
+            if progress is not None:
+                try:
+                    progress(done, total)
+                except Exception:
+                    pass
+
         try:
             with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
                 futures = {pool.submit(_fetch_one, ds): ds for ds in todo}
@@ -284,7 +295,9 @@ class _DownloadsMixin:
                             _mark_restricted(ds, exc)
                             _log_enrichment_refusal(ds, exc)
                             result["restricted"] += 1
-                            continue
+                        # A failed row still completes: count it so the
+                        # progress callback ends exactly at total.
+                        _bump()
                         continue
                     try:
                         (
@@ -321,13 +334,8 @@ class _DownloadsMixin:
                         _mark_readable(ds, used_version, str(ds.get("state") or ""))
                         result["enriched"] += 1
                     except Exception:
-                        continue
-                    done += 1
-                    if progress is not None:
-                        try:
-                            progress(done, total)
-                        except Exception:
-                            pass
+                        pass
+                    _bump()
         except Exception:
             pass
         return result

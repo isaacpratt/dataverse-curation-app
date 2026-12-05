@@ -66,6 +66,7 @@ from ui.widgets import (
 )
 from ui.workers import (
     CheckWorker,
+    DownloadPreflightWorker,
     DownloadWorker,
     MetadataWorker,
 )
@@ -146,6 +147,7 @@ class DatasetDetailView(
         self._decision_committed: bool = False
         self._check_worker: CheckWorker | None = None
         self._dl_worker: DownloadWorker | None = None
+        self._dl_preflight_worker: DownloadPreflightWorker | None = None
         self._meta_worker: MetadataWorker | None = None
         # Pressing Run checks with nothing staged starts a download first;
         # this flag resumes the check pass when that download finishes.
@@ -938,7 +940,7 @@ class DatasetDetailView(
     def take_running_workers(self) -> list[Any]:
         """QThreads still running (for the owner to adopt before teardown)."""
         out = []
-        for attr in ("_meta_worker", "_dl_worker", "_check_worker"):
+        for attr in ("_meta_worker", "_dl_preflight_worker", "_dl_worker", "_check_worker"):
             try:
                 worker = getattr(self, attr, None)
                 if worker is not None and worker.isRunning():

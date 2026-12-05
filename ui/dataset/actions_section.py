@@ -33,7 +33,7 @@ from ui.widgets import (
     make_multiline_input,
     set_sheet,
 )
-from ui.workers import DownloadWorker
+from ui.workers import DownloadPreflightWorker, DownloadWorker
 
 
 class ActionsSection(DetailState):
@@ -282,23 +282,55 @@ class ActionsSection(DetailState):
             dialogs.show_info(self, t("detail.decision.committed"), msg + tail)
 
     def _on_download(self) -> None:
-        try:
-            inventory = self._dl_mgr.inventory(self._pid)
-        except Exception as exc:
-            dialogs.show_warning(
-                self,
-                t("detail.download.title"),
-                t("detail.download.inventory_failed", exc=exc),
-            )
+        # The button owns no network call: inventory/verify/guestbook/user
+        # reads run on DownloadPreflightWorker, and the approval dialog and
+        # its decisions stay here on the GUI thread.
+        preflight = getattr(self, "_dl_preflight_worker", None)
+        if preflight is not None:
+            try:
+                if preflight.isRunning():
+                    return
+            except RuntimeError:
+                self._dl_preflight_worker = None
+        if self._dl_worker is not None:
             return
-        quote = DownloadManager.quote_from(inventory, self._pid)
-        # Skip the bundle entirely when everything is already staged.
         try:
-            missing = self._dl_mgr.missing_files(self._pid, inventory)
+            gb_id = self._metadata.get("guestbookId") if isinstance(self._metadata, dict) else None
         except Exception:
-            missing = [t("detail.download.inventory_check_failed")]
-        if inventory and not missing:
-            _ok, problems, warnings = self._dl_mgr.verify(self._pid)
+            gb_id = None
+        self._dl_btn.setEnabled(False)
+        self._set_status(t("detail.download.preparing"))
+        self._show_status_running(t("detail.download.preparing"))
+        worker = DownloadPreflightWorker(
+            self._dl_mgr,
+            self._client,
+            self._pid,
+            guestbook_id=gb_id,
+            guestbook=self._guestbook,
+            account=self._account,
+            parent=self,
+        )
+        self._dl_preflight_worker = worker
+        worker.finished.connect(self._on_download_preflight)
+        worker.error.connect(self._on_download_preflight_error)
+        worker.finished.connect(worker.deleteLater)
+        worker.error.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_download_preflight(self, result: dict[str, Any]) -> None:
+        self._dl_preflight_worker = None
+        if not isinstance(result, dict):
+            self._dl_btn.setEnabled(True)
+            self._set_status("")
+            return
+        inventory = result.get("inventory") or []
+        quote = DownloadManager.quote_from(inventory, self._pid)
+        problems = result.get("problems") or []
+        warnings = result.get("warnings") or []
+        guestbook = result.get("guestbook")
+        account = result.get("account") or {}
+        if result.get("fully_staged"):
+            # Everything is already staged and verified: skip the bundle.
             self._refresh_files_placeholder()
             self._check_btn.setEnabled(True)
             self._check_btn.setToolTip(t("detail.header.run_checks_tip_staged"))
@@ -311,6 +343,7 @@ class ActionsSection(DetailState):
                 t("detail.download.already_staged", count=len(inventory)),
                 {"skipped": True},
             )
+            self._dl_btn.setEnabled(True)
             if problems or warnings:
                 dialogs.show_warning(
                     self,
@@ -327,29 +360,11 @@ class ActionsSection(DetailState):
                     t("detail.download.all_verified_nothing", count=len(inventory)),
                 )
             return
-        # A guestbook must be answered inside the approval window. It is
-        # normally preloaded with the metadata; fall back to one small GET
-        # when this view came from cached metadata or a stale record.
-        guestbook = self._guestbook
-        if not (isinstance(guestbook, dict) and guestbook.get("id")):
-            guestbook = None
-            gb_id = self._metadata.get("guestbookId") if isinstance(self._metadata, dict) else None
-            if gb_id:
-                try:
-                    guestbook = self._client.get_guestbook(gb_id)
-                    self._guestbook = guestbook
-                    if not self._account:
-                        self._account = self._client.get_current_user()
-                except Exception as exc:
-                    dialogs.show_warning(
-                        self,
-                        t("detail.download.title"),
-                        t("detail.download.guestbook_failed", exc=exc),
-                    )
-                    return
+        # A guestbook must be answered inside the approval window.
         if isinstance(guestbook, dict) and guestbook.get("enabled") is False:
             guestbook = None
-        dlg = DownloadApprovalDialog(quote, self, guestbook=guestbook, account=self._account)
+        self._dl_btn.setEnabled(True)
+        dlg = DownloadApprovalDialog(quote, self, guestbook=guestbook, account=account)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         guestbook_response = dlg.guestbook_response() if guestbook else None
@@ -372,6 +387,7 @@ class ActionsSection(DetailState):
             )
         )
         self._dl_worker.finished.connect(self._on_download_finished)
+        self._dl_worker.verified.connect(self._on_download_verified)
         self._dl_worker.error.connect(self._on_download_error)
         self._dl_worker.cancelled.connect(self._on_download_cancelled)
         self._dl_worker.finished.connect(self._dl_worker.deleteLater)
@@ -381,22 +397,22 @@ class ActionsSection(DetailState):
         self._dl_cancel_btn.setVisible(True)
         self._dl_worker.start()
 
+    def _on_download_preflight_error(self, msg: str) -> None:
+        self._dl_preflight_worker = None
+        self._dl_btn.setEnabled(True)
+        self._set_status("")
+        # The worker's message carries a traceback; the first line is the
+        # exception text the curator needs.
+        exc_text = str(msg).split("\n", 1)[0]
+        dialogs.show_warning(
+            self,
+            t("detail.download.title"),
+            t("detail.download.inventory_failed", exc=exc_text),
+        )
+
     def _on_download_finished(self, staged: Path) -> None:
         self._dl_worker = None
         self._dl_btn.setEnabled(True)
-        ok, problems, warnings = self._dl_mgr.verify(self._pid)
-        if problems:
-            dialogs.show_warning(
-                self,
-                t("detail.download.title"),
-                t("detail.download.checksum_problems", problems="\n".join(problems[:10])),
-            )
-        elif warnings:
-            dialogs.show_info(
-                self,
-                t("detail.download.title"),
-                t("detail.download.downloaded_notes", notes="\n".join(warnings[:10])),
-            )
         self._refresh_files_placeholder()
         # Belt-and-braces: staged files exist now, so checks are available.
         self._check_btn.setEnabled(self._dl_mgr.files_dir(self._pid).exists())
@@ -409,7 +425,7 @@ class ActionsSection(DetailState):
         self._log_action(
             "downloaded",
             t("detail.status.staged_to", path=staged),
-            {"staged": str(staged), "ok": ok},
+            {"staged": str(staged)},
         )
         # Staged content may resolve file-content text rules — re-evaluate.
         try:
@@ -422,6 +438,21 @@ class ActionsSection(DetailState):
         if getattr(self, "_run_after_download", False):
             self._run_after_download = False
             self._start_checks()
+
+    def _on_download_verified(self, ok: bool, problems: list[str], warnings: list[str]) -> None:
+        """Checksum verification finished on the worker: report, never block."""
+        if problems:
+            dialogs.show_warning(
+                self,
+                t("detail.download.title"),
+                t("detail.download.checksum_problems", problems="\n".join(problems[:10])),
+            )
+        elif warnings:
+            dialogs.show_info(
+                self,
+                t("detail.download.title"),
+                t("detail.download.downloaded_notes", notes="\n".join(warnings[:10])),
+            )
 
     def _on_download_error(self, msg: str) -> None:
         self._run_after_download = False

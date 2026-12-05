@@ -189,6 +189,33 @@ def test_refused_row_is_logged_for_the_log_page():
     assert "ERROR" not in text
 
 
+def test_enrichment_progress_counts_every_completion_once():
+    """Each completed future bumps progress exactly once, failures included.
+
+    A failed patch (a per-dataset error) and a refused row both complete:
+    they must count in `done` so the callback ends exactly at `total` and
+    never exceeds it (dv-s796).
+    """
+    pids = [f"doi:10.5072/FK2/{c}" for c in "ABCD"]
+    docs = {
+        pids[0]: _version_doc([_entry("a.csv", 5)]),
+        pids[1]: RuntimeError("boom"),
+        pids[2]: _http_error(401),
+        pids[3]: _version_doc([_entry("d.csv", 7)]),
+    }
+    client = _StubClient(docs)
+    rows = [_thin(p) for p in pids]
+    seen: list[tuple[int, int]] = []
+    stats = client.enrich_datasets_with_inventory(
+        rows, max_workers=1, progress=lambda done, total: seen.append((done, total))
+    )
+    total = len(pids)
+    assert stats["attempted"] == total
+    assert [done for done, _ in seen] == list(range(1, total + 1))
+    assert all(t == total for _, t in seen)
+    assert seen[-1] == (total, total)
+
+
 def test_cancellation():
     pids = [f"doi:10.5072/FK2/{c}" for c in "ABC"]
     docs = {p: _version_doc([_entry("f.csv", 1)]) for p in pids}

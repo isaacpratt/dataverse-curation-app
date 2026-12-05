@@ -287,3 +287,131 @@ def write_metadata_fields_cache(
         set_cached_metadata_fields(base_url, clean)
     except Exception:
         pass
+
+
+# -- file inventory (per dataset/version) ------------------------------------
+# The detail view, the version/compare panes and the download preflight all
+# need the same file inventory within a session. Cache the parsed payload for
+# a short window so a second open (or the download that follows) costs no
+# GET. Keyed by instance + token fingerprint + pid + version, so a token or
+# instance switch never reuses another account's inventory. Entries expire so
+# a new version or upload is picked up without a restart; a write path can
+# also invalidate one pid explicitly.
+_INVENTORY_TTL_S = 60.0
+_INVENTORY_MEMO_LIMIT = 64
+_INVENTORY_CACHE: dict[tuple[str, str, str, str], tuple[float, list[dict[str, Any]]]] = {}
+_INVENTORY_LOCK = threading.Lock()
+# Latest observed version signature per (base, fingerprint, pid): a change
+# (a new version or an upload) invalidates that pid's inventory entries.
+_INVENTORY_VERSION_MARKERS: dict[tuple[str, str, str], str] = {}
+_INVENTORY_MARKER_LIMIT = 64
+
+
+def _normalize_inventory_version(version: str) -> str:
+    return (version or "draft").lstrip(":").lower() or "draft"
+
+
+def inventory_cache_key(
+    base_url: str, api_token: str, persistent_id: str, version: str = "draft"
+) -> tuple[str, str, str, str]:
+    """Memory-cache key: instance, account fingerprint, pid, version."""
+    base, fingerprint = _me_cache_key(base_url, api_token)
+    return (base, fingerprint, (persistent_id or "").strip(), _normalize_inventory_version(version))
+
+
+def get_cached_inventory(
+    base_url: str, api_token: str, persistent_id: str, version: str = "draft"
+) -> list[dict[str, Any]] | None:
+    """Return a fresh cached inventory, or None when unknown/stale."""
+    key = inventory_cache_key(base_url, api_token, persistent_id, version)
+    try:
+        with _INVENTORY_LOCK:
+            hit = _INVENTORY_CACHE.get(key)
+            if hit is not None and time.monotonic() - hit[0] >= _INVENTORY_TTL_S:
+                _INVENTORY_CACHE.pop(key, None)
+                hit = None
+        return [dict(item) for item in hit[1]] if hit is not None else None
+    except Exception:
+        return None
+
+
+def set_cached_inventory(
+    base_url: str,
+    api_token: str,
+    persistent_id: str,
+    inventory: list[dict[str, Any]],
+    version: str = "draft",
+) -> None:
+    """Store a successful inventory fetch in the bounded memory cache."""
+    try:
+        clean = [dict(item) for item in (inventory or []) if isinstance(item, dict)]
+        key = inventory_cache_key(base_url, api_token, persistent_id, version)
+        with _INVENTORY_LOCK:
+            _INVENTORY_CACHE.pop(key, None)
+            while len(_INVENTORY_CACHE) >= _INVENTORY_MEMO_LIMIT:
+                _INVENTORY_CACHE.pop(next(iter(_INVENTORY_CACHE)))
+            _INVENTORY_CACHE[key] = (time.monotonic(), clean)
+    except Exception:
+        pass
+
+
+def invalidate_inventory_cache(
+    persistent_id: str | None = None,
+    base_url: str | None = None,
+    api_token: str | None = None,
+) -> None:
+    """Drop cached inventory entries (all, or one pid on one instance/account)."""
+    try:
+        with _INVENTORY_LOCK:
+            if persistent_id is None and base_url is None:
+                _INVENTORY_CACHE.clear()
+                _INVENTORY_VERSION_MARKERS.clear()
+                return
+            base, fingerprint = _me_cache_key(base_url or "", api_token or "")
+            pid = (persistent_id or "").strip()
+            for inv_key in list(_INVENTORY_CACHE):
+                if base_url is not None and inv_key[0] != base:
+                    continue
+                if api_token is not None and inv_key[1] != fingerprint:
+                    continue
+                if pid and inv_key[2] != pid:
+                    continue
+                _INVENTORY_CACHE.pop(inv_key, None)
+            for marker_key in list(_INVENTORY_VERSION_MARKERS):
+                if base_url is not None and marker_key[0] != base:
+                    continue
+                if api_token is not None and marker_key[1] != fingerprint:
+                    continue
+                if pid and marker_key[2] != pid:
+                    continue
+                _INVENTORY_VERSION_MARKERS.pop(marker_key, None)
+    except Exception:
+        pass
+
+
+def note_inventory_version(
+    base_url: str, api_token: str, persistent_id: str, signature: str
+) -> bool:
+    """Record a version signature; invalidate the pid's inventory when it changes.
+
+    Returns True when the signature differed (a new version or upload) and the
+    cached inventory was dropped. The marker map is bounded like the cache.
+    """
+    try:
+        base, fingerprint = _me_cache_key(base_url, api_token)
+        pid = (persistent_id or "").strip()
+        marker_key = (base, fingerprint, pid)
+        sig = str(signature or "")
+        with _INVENTORY_LOCK:
+            previous = _INVENTORY_VERSION_MARKERS.get(marker_key)
+            if previous == sig:
+                return False
+            while len(_INVENTORY_VERSION_MARKERS) >= _INVENTORY_MARKER_LIMIT:
+                _INVENTORY_VERSION_MARKERS.pop(next(iter(_INVENTORY_VERSION_MARKERS)))
+            _INVENTORY_VERSION_MARKERS[marker_key] = sig
+            for key in list(_INVENTORY_CACHE):
+                if key[0] == base and key[1] == fingerprint and key[2] == pid:
+                    _INVENTORY_CACHE.pop(key, None)
+        return True
+    except Exception:
+        return False

@@ -20,8 +20,11 @@ from curation.client import caches as _caches
 from curation.client.caches import (
     _me_cache_key,
     get_cached_allowed_labels,
+    get_cached_inventory,
     get_cached_metadata_fields,
+    note_inventory_version,
     set_cached_allowed_labels,
+    set_cached_inventory,
     set_cached_metadata_fields,
 )
 from curation.client.constants import _RETRY_ATTEMPTS, _RETRYABLE_NETWORK
@@ -1023,7 +1026,20 @@ class DataverseClient(_DownloadsMixin):
             ConnectionResetError,
         ):
             return []
-        return parse_dataset_versions((payload or {}).get("data"))
+        versions = parse_dataset_versions((payload or {}).get("data"))
+        # A new version (or an upload that created one) changes this
+        # signature: drop the cached inventory for this pid so the next
+        # read reflects the new file list instead of the stale one.
+        try:
+            signature = "|".join(
+                f"{v.get('number', '')}@{v.get('release_time') or v.get('create_time') or ''}"
+                for v in versions
+                if isinstance(v, dict)
+            )
+            note_inventory_version(self._base_url, self._api_token, identifier, signature)
+        except Exception:
+            pass
+        return versions
 
     def get_timestamps(self, identifier: str, numeric_id: Any = None) -> dict[str, str]:
         """Lifecycle timestamps for a dataset (create/publication/DOI/draft touches).
@@ -1203,16 +1219,21 @@ class DataverseClient(_DownloadsMixin):
 
     def get_file_inventory(self, identifier: str, version: str = "draft") -> list[dict[str, Any]]:
         self._require_token("file inventory")
+        cached = get_cached_inventory(self._base_url, self._api_token, identifier, version)
+        if cached is not None:
+            return cached
         data, api_version, tried = self._fetch_version_data(
             identifier, version, fall_back_on_auth=True
         )
         if api_version != f":{version.lstrip(':').lower()}":
             get_app_log().error(
-                f"Inventory for {identifier}: requested :{version} "
-                f"unavailable, using {api_version} (tried {tried}) — "
+                f"Inventory for {identifier}: requested :{version} unavailable, "
+                f"using {api_version} (tried {tried}) — "
                 "verify you are reviewing the intended version"
             )
-        return normalize_files(_version_files_data(data))
+        files = normalize_files(_version_files_data(data))
+        set_cached_inventory(self._base_url, self._api_token, identifier, files, version)
+        return files
 
     def get_variable_metadata(self, file_id: str) -> dict[str, dict[str, str]] | None:
         """Variable-level metadata for one tabular file, from its DDI.
