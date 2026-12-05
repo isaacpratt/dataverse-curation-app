@@ -28,6 +28,7 @@ from curation.client import DataverseClient
 from curation.config import Config
 from curation.download_manager import DownloadManager
 from curation.metadata_check import DEFAULT_PROFILE
+from ui.checks_tree import empty_tree_model
 from ui.dataset.actions_section import ActionsSection
 from ui.dataset.checks_section import ChecksSection
 from ui.dataset.commands_section import CommandsSection
@@ -662,9 +663,7 @@ class DatasetDetailView(
                     )
             elif isinstance(self._inventory, list) and len(self._inventory) == 0:
                 # Cached, and genuinely zero files — say so plainly
-                from ui.checks_tree import build_tree_model
-
-                self._file_tree.setModel(build_tree_model([], None))
+                self._file_tree.setModel(empty_tree_model())
                 self._all_file_rows = []
                 self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
                 self._file_footer_right.setText("")

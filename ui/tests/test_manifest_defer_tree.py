@@ -96,18 +96,19 @@ def test_ensure_file_tree_built_builds_the_tree(qapp, tmp_path, monkeypatch):
         view.deleteLater()
 
 
-def test_filter_after_open_rebuilds_the_tree(qapp, tmp_path, monkeypatch):
+def test_programmatic_filter_set_does_not_build_the_tree(qapp, tmp_path, monkeypatch):
+    """Only a user edit filters; a programmatic set is not a use (dv-zazk)."""
     view, calls = _build_view(qapp, tmp_path, monkeypatch, INVENTORY)
     try:
         assert not calls
-        # Using the search filter is a use of the file checks view: the
-        # tree is built from the filtered rows.
+        # A restore or a clear sets the text without the curator typing:
+        # it must not force the deferred tree build.
         view._file_filter.setText("a")
+        assert not calls
+        assert view._file_tree_built is False
+        # The immediate path still builds it on demand.
+        view._apply_file_filter_internal()
         assert calls
-        texts = _tree_texts(view)
-        assert texts
-        assert all("a.csv" in t for t in texts)
-        assert not any("b.csv" in t for t in texts)
     finally:
         view.deleteLater()
 

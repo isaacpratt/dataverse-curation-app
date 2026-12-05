@@ -106,7 +106,9 @@ def test_download_button_states(view):
     assert v._dl_btn.text() == "Download Dataset"
     staged.mkdir(parents=True, exist_ok=True)
     (staged / "a.csv").write_text("a,b\n1,2\n")
-    v._refresh_download_state()
+    # A download lands through the file-checks refresh, which is the one
+    # walk of the staged tree (dv-t5b7 part B); the button state reads it.
+    v._refresh_files_placeholder()
     assert v._dl_btn.text() == "Verify Files"
 
 

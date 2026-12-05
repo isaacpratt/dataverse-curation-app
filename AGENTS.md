@@ -37,6 +37,7 @@ dataverse-curation-app/
 │   └── tests/              # tool-script suites (pack checks, SBOM/NOTICE, complexity report)
 ├── curation/             # the app core: no Qt, no view imports (import-linter enforces both)
 │   ├── client/           # Native/Search API client (constants/errors/http/parsers/caches/downloads/errors/refusals/access/DataverseClient; total-driven paginated search + pooled inventory enrichment, versions/compare/timestamps/notifications/curation labels)
+│   ├── staged_scan.py    # one walk of the staged tree (files, relative paths, names, bytes, newest mtime) shared by the header card, the file manifest and the content rules
 │   ├── download_manager.py # approval-gated downloads, originals, skip-if-staged, verify (ok/problems/warnings)
 │   ├── dashboard_cache.py  # Qt-free dashboard cache helpers (slot keys, fingerprints, diffing, load/save)
 │   ├── metadata_check.py   # citation-block completeness (McMaster / Minimal profiles)

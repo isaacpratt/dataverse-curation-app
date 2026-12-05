@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast
 
 from PySide6.QtCore import (
+    QAbstractItemModel,
     QEvent,
     QModelIndex,
     QObject,
@@ -588,6 +589,7 @@ _theme.set_retheme_hook(_retheme_all)
 
 __all__ = [
     "BUTTON_HEIGHTS",
+    "SEARCH_DEBOUNCE_MS",
     "AppButton",
     "AppCheckBox",
     "AppTable",
@@ -654,6 +656,11 @@ BUTTON_HEIGHTS: dict[str, int] = {"sm": 32, "md": 36, "lg": 40}
 # action buttons, so it takes the standard button height instead of being
 # stretched to whatever the tallest control in its row happens to be.
 CHIP_HEIGHT: int = BUTTON_HEIGHTS["md"]
+
+# The search debounce: a filter that rebuilds a tree or re-joins a log
+# buffer waits this long after the last keystroke (dv-zazk). One number,
+# not a debounce layer: each field owns its own single-shot QTimer.
+SEARCH_DEBOUNCE_MS: int = 200
 
 
 class TimerOwnerMixin:
@@ -1475,6 +1482,12 @@ class AppTree(_BranchPainting, QTreeView):
         # One selection face app-wide, and no dotted focus box (dv-coj).
         self.setItemDelegate(SelectionDelegate(self))
         self._fitting = False
+        # Content generation (dv-h94z): a content fit is a measurement of
+        # the model, so it only has to run when the content changed. The
+        # resize paths call it again with the same content; re-measuring
+        # there is pure cost (AppTable already latches its own fit).
+        self._content_generation = 0
+        self._fit_generation = -1
         hdr = self.header()
         hdr.setSectionsMovable(True)
         hdr.setSectionsClickable(True)
@@ -1498,6 +1511,27 @@ class AppTree(_BranchPainting, QTreeView):
             return
         self.user_layout_changed.emit()
 
+    def setModel(self, model: QAbstractItemModel | None) -> None:
+        """Set the model and invalidate the content fit (dv-h94z).
+
+        A new model is new content: the next fit must measure it. A model
+        that resets itself (``modelReset``) changed its rows under us, so
+        it invalidates the fit too - otherwise a reset tree would keep the
+        widths of the rows it no longer has.
+        """
+        self._content_generation += 1
+        super().setModel(model)
+        if model is None:
+            return
+        try:
+            model.modelReset.connect(self.invalidate_content_fit)
+        except Exception:
+            pass
+
+    def invalidate_content_fit(self) -> None:
+        """Make the next :meth:`fit_columns_to_contents` measure again."""
+        self._content_generation += 1
+
     def fit_columns_to_contents(self, *, floors: dict[int, int] | None = None) -> None:
         """Size every column to its content, honouring per-column floors.
 
@@ -1505,7 +1539,14 @@ class AppTree(_BranchPainting, QTreeView):
         user's, so it must never be persisted as a user resize (the
         file manifest used to lose its saved widths on every refresh for
         exactly this reason).
+
+        The fit is latched on the content generation (dv-h94z): the same
+        content measured twice is the same widths, and the resize paths
+        call this often. ``setModel``, a model reset or
+        ``invalidate_content_fit`` re-arms it.
         """
+        if self._fit_generation == self._content_generation:
+            return
         floors = floors or {}
         hdr = self.header()
         self._fitting = True
@@ -1525,6 +1566,9 @@ class AppTree(_BranchPainting, QTreeView):
         finally:
             hdr.blockSignals(False)
             self._fitting = False
+            # Latch even when a column refused to resize: the content has
+            # not changed, so a retry would measure the same thing.
+            self._fit_generation = self._content_generation
 
 
 class AppTreeWidget(_BranchPainting, QTreeWidget):

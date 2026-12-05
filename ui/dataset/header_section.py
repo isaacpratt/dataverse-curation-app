@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from curation.staged_scan import scan_staged_tree
 from curation.storage import finding_key
 from engine.checks.sensitivity_check import result_message
 from ui.check_titles import (
@@ -259,7 +260,9 @@ class HeaderSection(DetailState):
 
             staged = self._dl_mgr.files_dir(self._pid)
             if staged.exists():
-                files = sorted(p for p in staged.rglob("*") if p.is_file())
+                # The shared scan (dv-t5b7 part B): the refresh already
+                # walked the staged tree once, so this is a cache read.
+                files = list(scan_staged_tree(staged).files)
             elif self._inventory:
                 files = [Path(e.get("path", "")) for e in self._inventory]
             else:

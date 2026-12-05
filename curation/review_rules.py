@@ -91,6 +91,7 @@ from pathlib import Path
 from typing import Any
 
 from curation.config import base_url_key
+from curation.staged_scan import scan_staged_tree
 
 RULESETS_VERSION = 2
 
@@ -1519,16 +1520,19 @@ def _match_file_content(rule: dict[str, Any], staged_dir: Any) -> tuple[bool | N
     match = rule.get("match") or "substring"
     case = bool(rule.get("case_sensitive"))
     try:
-        sig = _staged_signature(root)
+        # The shared scan (dv-t5b7 part B): the open/refresh path walked
+        # the tree once, so the signature and the files are already here.
+        scan = scan_staged_tree(root)
     except Exception:
         return None, "— (download dataset to check file contents)"
+    sig = scan.signature
     if sig is None:
         return None, "— (download dataset to check file contents)"
     memo_key = (str(root), sig, pattern, match, case)
     hit = _CONTENT_MEMO.get(memo_key)
     if hit is not None:
         return hit
-    result = _scan_staged_files(root, pattern, match, case)
+    result = _scan_staged_files(scan, pattern, match, case)
     try:
         if len(_CONTENT_MEMO) >= 64:
             _CONTENT_MEMO.clear()
@@ -1602,43 +1606,16 @@ _MAX_CONTENT_FILE_SIZE = 5 * 1024 * 1024
 _CONTENT_MEMO: dict[Any, tuple[bool | None, str]] = {}
 
 
-def _staged_signature(root: Any) -> tuple[int, int, int] | None:
-    """Cheap (count, bytes, max-mtime) fingerprint of a staged tree."""
-    try:
-        n = total = newest = 0
-        for p in root.rglob("*"):
-            try:
-                if p.is_file():
-                    st = p.stat()
-                    n += 1
-                    total += st.st_size
-                    mt = st.st_mtime_ns
-                    if mt > newest:
-                        newest = mt
-            except OSError:
-                continue
-        if n == 0:
-            return None
-        return (n, total, newest)
-    except OSError:
-        return None
-
-
-def _scan_staged_files(root: Any, pattern: str, match: str, case: bool) -> tuple[bool | None, str]:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+def _scan_staged_files(scan: Any, pattern: str, match: str, case: bool) -> tuple[bool | None, str]:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
 
     candidates = []
-    try:
-        for p in sorted(root.rglob("*")):
-            try:
-                if not p.is_file():
-                    continue
-                if p.suffix.lower() in _BINARY_SUFFIXES:
-                    continue
-                candidates.append(p)
-            except OSError:
+    for p in scan.files:
+        try:
+            if p.suffix.lower() in _BINARY_SUFFIXES:
                 continue
-    except OSError:
-        return None, "— (download dataset to check file contents)"
+            candidates.append(p)
+        except OSError:
+            continue
     if not candidates:
         return None, "— (no searchable text files staged)"
     checked = 0

@@ -3,6 +3,7 @@
 from typing import Any
 
 from ui import dialogs
+from ui.checks_tree import empty_tree_model
 from ui.dataset.helpers import _format_metadata
 from ui.dataset.state import DetailState
 from ui.i18n import t
@@ -162,14 +163,12 @@ class MetadataLoadSection(DetailState):
         if inv_failed:
             # Network/auth failure is not an empty dataset — say so plainly
             # and offer the retry instead of implying zero files.
-            from ui.checks_tree import build_tree_model as _btm
-
             if not_readable:
                 # The server refused because this account is not in the
                 # dataset's curation scope — an expected answer, not a
                 # broken load.
                 self._set_status(t("detail.status.file_list_not_readable"))
-                self._file_tree.setModel(_btm([], None))
+                self._file_tree.setModel(empty_tree_model())
                 self._all_file_rows = []
                 footer = t("detail.status.file_list_not_readable_footer")
                 self._file_footer_left.setText(
@@ -178,7 +177,7 @@ class MetadataLoadSection(DetailState):
                 self._file_footer_right.setText("")
             else:
                 self._set_status(t("detail.status.file_list_failed"), tone="error")
-                self._file_tree.setModel(_btm([], None))
+                self._file_tree.setModel(empty_tree_model())
                 self._all_file_rows = []
                 footer = t("detail.status.file_list_failed_footer")
                 self._file_footer_left.setText(
@@ -209,9 +208,7 @@ class MetadataLoadSection(DetailState):
                 else ""
             )
             self._set_status(t("detail.status.no_files_version", version=ver_note))
-            from ui.checks_tree import build_tree_model as _btm2
-
-            self._file_tree.setModel(_btm2([], None))
+            self._file_tree.setModel(empty_tree_model())
             self._all_file_rows = []
             self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
             self._file_footer_right.setText("")

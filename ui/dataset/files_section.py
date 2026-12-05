@@ -3,7 +3,8 @@
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtCore import QModelIndex, Qt, QTimer
+from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -12,7 +13,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from curation.staged_scan import scan_staged_tree
 from ui import dialogs
+from ui.checks_tree import empty_tree_model
 from ui.dataset.helpers import (
     _human_size,
     _manifest_display_for_entry,
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
 
 from ui.status_text import status_text
 from ui.widgets import (
+    SEARCH_DEBOUNCE_MS,
     AppTree,
     WrapRow,
     add_info_tip,
@@ -85,7 +89,12 @@ class FilesSection(DetailState):
             t("detail.files.filter_placeholder"), height=32, min_width=40
         )
         self._file_filter.setAccessibleName(t("detail.files.filter_placeholder"))
-        self._file_filter.textChanged.connect(self._on_file_filter)
+        # User edits only: a programmatic set (a restore, a clear on
+        # rebuild) must not rebuild the deferred tree (dv-zazk).
+        self._file_filter.textEdited.connect(self._on_file_filter)
+        # The field's own clear affordance is a user edit that arrives as
+        # textChanged, not textEdited - clearing is always intentional.
+        self._file_filter.textChanged.connect(self._on_file_filter_cleared)
         tools_lay.addWidget(self._file_filter, 1)
         self._scan_filter = make_combo(
             [
@@ -170,6 +179,17 @@ class FilesSection(DetailState):
         # use of the file checks section.
         self._file_tree_rows: list[Any] = []
         self._file_tree_built: bool = False
+        # Debounce the manifest filter (dv-zazk): the deferred tree rebuild
+        # is the expensive half, so five keystrokes must build it once, not
+        # five times. One single-shot timer of its own, on the same 200 ms
+        # the log search uses - no generic debounce layer.
+        self._file_filter_timer = QTimer(self)
+        self._file_filter_timer.setSingleShot(True)
+        self._file_filter_timer.setInterval(SEARCH_DEBOUNCE_MS)
+        self._file_filter_timer.timeout.connect(self._apply_file_filter_internal)
+        # The text the tree was last built for: a hide/show round trip
+        # catches up an edit that was still debouncing.
+        self._file_filter_applied: str = ""
 
         # Footer: showing X of Y + total size
         footer = QFrame()
@@ -237,6 +257,10 @@ class FilesSection(DetailState):
         # listing is only a fallback when no inventory was ever loaded
         # (its basenames can differ from directoryLabel paths).
         staged = self._dl_mgr.files_dir(self._pid)
+        # The one walk of the staged tree for this refresh (dv-t5b7 part
+        # B): the manifest, the Dataset-checks card and the content rules
+        # all read this scan instead of walking the directory themselves.
+        scan = scan_staged_tree(staged, refresh=True)
         if self._inventory:
             self._populate_from_inventory()
             try:
@@ -255,13 +279,11 @@ class FilesSection(DetailState):
             except Exception:
                 pass
         elif staged.exists():
-            files = sorted(p for p in staged.rglob("*") if p.is_file())
+            files = list(scan.files)
             self._populate_file_table_staged(files)
             self._set_status(t("detail.status.staged", count=len(files), path=staged))
         else:
-            from ui.checks_tree import build_tree_model
-
-            self._file_tree.setModel(build_tree_model([], None))
+            self._file_tree.setModel(empty_tree_model())
             self._file_footer_left.setText(t("detail.files.no_files_hint"))
             self._file_checks_summary.setText("")
             self._file_footer_right.setText("")
@@ -355,7 +377,7 @@ class FilesSection(DetailState):
         # so any external callers fail gracefully during migration.
         return None
 
-    def _is_staged(self, path: str) -> bool:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+    def _is_staged(self, path: str) -> bool:
         """Check whether the inventory path is staged locally.
 
         Checks the exact directoryLabel path first, then falls back to a
@@ -386,18 +408,9 @@ class FilesSection(DetailState):
             cached = getattr(self, "_staged_names_cache", None)
             if isinstance(cached, set):
                 return base in cached
-            try:
-                if not root.exists():
-                    return False
-                for candidate in root.rglob("*"):
-                    try:
-                        if candidate.is_file() and candidate.name == base:
-                            return True
-                    except OSError:
-                        continue
-            except OSError:
-                return False
-            return False
+            # No cached set yet: the shared scan (dv-t5b7 part B) walks
+            # once and is remembered for the rest of the refresh.
+            return base in scan_staged_tree(root).names
         except Exception:
             return False
 
@@ -424,22 +437,11 @@ class FilesSection(DetailState):
                 self._refresh_workflow()
                 return
             root = self._dl_mgr.files_dir(self._pid)
-            staged_paths: set[str] = set()
-            staged_names: set[str] = set()
-            try:
-                if root.exists():
-                    for p in root.rglob("*"):
-                        try:
-                            if p.is_file():
-                                staged_names.add(p.name)
-                                try:
-                                    staged_paths.add(p.relative_to(root).as_posix())
-                                except (ValueError, OSError):
-                                    pass
-                        except OSError:
-                            continue
-            except OSError:
-                pass
+            # The shared scan (dv-t5b7 part B): the refresh walked the
+            # staged tree once, so the paths and names are already here.
+            scan = scan_staged_tree(root)
+            staged_paths: set[str] = set(scan.rel_paths)
+            staged_names: set[str] = set(scan.names)
             # Cache for _is_staged fast path (avoids per-row walks).
             try:
                 self._staged_names_cache = set(staged_names)
@@ -497,11 +499,41 @@ class FilesSection(DetailState):
                 t("detail.files.could_not_open", path=target, exc=exc),
             )
 
-    def _on_file_filter(self, text: str) -> None:
-        self._apply_file_filter_internal()
+    def _on_file_filter(self, _text: str) -> None:
+        """Arm the debounced rebuild after a user edit (dv-zazk)."""
+        self._file_filter_timer.start()
+
+    def _on_file_filter_cleared(self, text: str) -> None:
+        """Treat the clear affordance as the user edit it is (dv-zazk)."""
+        if not text:
+            self._on_file_filter(text)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        """Drop a pending rebuild when the page goes away (dv-zazk).
+
+        A debounce that outlives the page would rebuild a tree nobody is
+        looking at; the show half of the contract catches the edit up.
+        """
+        super().hideEvent(event)
+        try:
+            self._file_filter_timer.stop()
+        except Exception:
+            pass
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Catch up an edit that was still debouncing while hidden."""
+        super().showEvent(event)
+        try:
+            if getattr(self, "_file_tree_built", False) and (
+                self._file_filter.text() or ""
+            ) != getattr(self, "_file_filter_applied", ""):
+                self._apply_file_filter_internal()
+        except Exception:
+            pass
 
     def _apply_file_filter_internal(self) -> None:
         rows = self._apply_file_filter_rows()
+        self._file_filter_applied = self._file_filter.text() or ""
         self._rebuild_file_tree(rows)
         self._update_expand_btn()
 

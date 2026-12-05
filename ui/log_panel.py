@@ -37,6 +37,7 @@ from ui import theme as _theme
 from ui.i18n import t
 from ui.theme import role
 from ui.widgets import (
+    SEARCH_DEBOUNCE_MS,
     make_action_button,
     make_card,
     make_plain_text_view,
@@ -133,10 +134,12 @@ class LogPage(QWidget):
         self._timer.timeout.connect(self._refresh)
         self._timer.start(800)
         self._last_len = 0
-        # Debounce search: re-filter at most every 200 ms (matches dashboard).
+        # Debounce search: re-filter at most every SEARCH_DEBOUNCE_MS
+        # (dv-zazk). One number shared with the file-manifest filter; each
+        # field still owns its own single-shot timer.
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
-        self._search_debounce.setInterval(200)
+        self._search_debounce.setInterval(SEARCH_DEBOUNCE_MS)
         self._search_debounce.timeout.connect(self._refresh)
 
     def showEvent(self, event: QShowEvent) -> None:
