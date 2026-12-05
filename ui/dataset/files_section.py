@@ -33,6 +33,7 @@ from ui.widgets import (
     make_card,
     make_combo,
     make_elided_label,
+    make_empty_state,
     make_search_field,
     make_small_body_label,
     set_sheet,
@@ -149,6 +150,18 @@ class FilesSection(DetailState):
         self._file_tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._file_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         lay.addWidget(self._file_tree, 1)
+        # The zero-file state: the shared empty/error block (dv-wmcp). It
+        # replaces the tree rather than sitting under it, so an empty
+        # manifest reads like every other empty section.
+        self._file_empty = make_empty_state(
+            "folder-open",
+            t("detail.files.no_files"),
+            t("detail.files.no_files_hint"),
+            t("detail.header.load_metadata"),
+            self._on_load_metadata,
+        )
+        self._file_empty.setVisible(False)
+        lay.addWidget(self._file_empty, 1)
         # Compat alias: old code paths referenced _file_table; keep a None
         # placeholder so stray attribute access fails loudly, not silently.
         self._file_table = None
@@ -252,6 +265,7 @@ class FilesSection(DetailState):
             self._file_footer_left.setText(t("detail.files.no_files_hint"))
             self._file_checks_summary.setText("")
             self._file_footer_right.setText("")
+        self._show_file_empty(not getattr(self, "_all_file_rows", None))
         # This refresh is a use of the file checks section: when rows
         # exist but the deferred tree has not been built yet, build it
         # now. The zero-file placeholder above is left as is.
@@ -259,6 +273,20 @@ class FilesSection(DetailState):
             self._ensure_file_tree_built()
         self._refresh_curation_preview()
         self._refresh_workflow()
+
+    def _show_file_empty(self, empty: bool) -> None:
+        """Swap the manifest tree for the shared empty block (dv-wmcp).
+
+        Never raises: a section that cannot swap still shows something.
+        """
+        card = getattr(self, "_file_empty", None)
+        if card is None:
+            return
+        try:
+            card.setVisible(bool(empty))
+            self._file_tree.setVisible(not empty)
+        except Exception:
+            pass
 
     def _populate_file_table_staged(self, files: list[Path]) -> None:
         import mimetypes

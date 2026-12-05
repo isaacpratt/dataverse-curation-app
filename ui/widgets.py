@@ -80,6 +80,7 @@ from PySide6.QtWidgets import (
 
 from ui import theme as _theme
 from ui.i18n import t
+from ui.icons import icon_label
 from ui.ring import RingProgress
 from ui.theme import (
     ACCENT_PRIMARY,
@@ -2567,6 +2568,119 @@ def make_card(
     outer.addWidget(wrap)
     apply_elevation(card)
     return card, body, title_lbl, top_lay
+
+
+class EmptyStateCard(QFrame):
+    """The one empty/error block: an icon, a title, one sentence, one action.
+
+    Every section with nothing to show renders this, so "there is nothing
+    here" reads the same everywhere and always says what to do next. The
+    dashed edge is the cue; the action is optional (a section that offers
+    nothing to click simply has none).
+
+    Not for loading: a loading state says what is happening and is
+    expected to change on its own, while this says what is missing. The
+    dashboard's first-run card was the pattern; this is that card, shared.
+    """
+
+    def __init__(
+        self,
+        icon: str,
+        title: str,
+        body: str,
+        action_label: str = "",
+        action: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("EmptyStateCard")
+        set_sheet(
+            self,
+            "surface_frame",
+            "SURFACE_CARD",
+            "BORDER_SUBTLE",
+            selector="QFrame#EmptyStateCard",
+            border_style="dashed",
+        )
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(32, 32, 32, 28)
+        outer.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self._icon = icon_label(icon, size=28, color=ACCENT_PRIMARY)
+        head.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._title = make_card_title(title)
+        head.addWidget(self._title, 1, Qt.AlignmentFlag.AlignVCenter)
+        outer.addLayout(head)
+
+        self._body = make_small_body_label(body)
+        outer.addWidget(self._body)
+
+        self._action: AppButton | None = None
+        if action_label:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch(1)
+            self._action = make_action_button(action_label, kind="primary", size="md")
+            if action is not None:
+                self._action.clicked.connect(action)
+            row.addWidget(self._action)
+            outer.addLayout(row)
+        outer.addStretch(1)
+
+    # -- slots -------------------------------------------------------------
+
+    @property
+    def title_label(self) -> QLabel:
+        """The title label, so a caller can repaint the words in place."""
+        return self._title
+
+    @property
+    def body_label(self) -> QLabel:
+        """The one-sentence label."""
+        return self._body
+
+    @property
+    def action_button(self) -> AppButton | None:
+        """The single action, or None when the section offers none."""
+        return self._action
+
+    def set_text(self, title: str, body: str = "") -> None:
+        """Replace the words, keeping the icon and the action."""
+        self._title.setText(str(title or ""))
+        if body:
+            self._body.setText(str(body))
+
+    def set_action(self, label: str, action: Callable[[], None] | None = None) -> None:
+        """Give the block its one action (or clear it with an empty label)."""
+        if self._action is None:
+            if not label:
+                return
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch(1)
+            self._action = make_action_button(label, kind="primary", size="md")
+            if action is not None:
+                self._action.clicked.connect(action)
+            outer = self.layout()
+            if isinstance(outer, QVBoxLayout):
+                outer.addLayout(row)
+            return
+        self._action.setText(str(label or ""))
+        self._action.setVisible(bool(label))
+
+
+def make_empty_state(
+    icon: str,
+    title: str,
+    body: str,
+    action_label: str = "",
+    action: Callable[[], None] | None = None,
+    parent: QWidget | None = None,
+) -> EmptyStateCard:
+    """Build the shared empty/error block (see :class:`EmptyStateCard`)."""
+    return EmptyStateCard(icon, title, body, action_label, action, parent)
 
 
 def _wrap_tip(*paragraphs: str, width: int = 76) -> str:

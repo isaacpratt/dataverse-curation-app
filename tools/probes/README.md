@@ -32,6 +32,7 @@ python tools/probes/probe_check_sections.py   # Dataset checks above File checks
 python tools/probes/probe_dataset_header.py   # measure the fixed header at 960 / 1280 / 1440 (dv-cv3 baseline)
 python tools/probes/probe_theme_switch.py     # a live switch repaints every scoped sheet, not only the kit's
 python tools/probes/probe_shortcut_map.py     # the palette and the ? map show the same chords, and every row shows its own
+python tools/probes/probe_empty_state.py      # one empty/error block: same inset, same 8px rhythm, everywhere
 ```
 
 `run_all.py` runs each `probe_*.py` in turn and exits non-zero when any
@@ -148,6 +149,7 @@ unsubstituted.
 | `probe_dataset_header.py` | Measures and screenshots the fixed dataset header at 960/1280/1440 — top-bar and canvas heights, row count, action-row width, Run checks geometry and rail widths — the before/after instrument for the header revamp. |
 | `probe_theme_switch.py` | A live light↔dark switch leaves no widget wearing a colour only the previous theme uses: page backgrounds, cards, bands, pills, search fields, chips, badges, check rows and window chrome are all repainted, and a Lucide glyph is re-tinted (dv-314). |
 | `probe_shortcut_map.py` | The command palette (Ctrl+K) and the ? shortcut map are two views over one registry: every palette row shows its own label and chord, the search filters, a query with no match leaves an empty list, and the map lists exactly the chords the palette shows. |
+| `probe_empty_state.py` | One empty/error block: the dashboard's first-run card, the file manifest's zero-file state, the version log and the empty response letter all keep the same 32px inset, the same 8px row rhythm and the same action height, and a crawl in flight is never drawn as an empty queue. |
 
 ## The same contracts in pytest
 

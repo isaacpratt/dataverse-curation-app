@@ -313,24 +313,27 @@ def test_activating_a_card_links_card_and_row(composer: Any) -> None:
 
 
 def test_empty_letter_explains_itself(qapp: Any) -> None:
-    """Three empty letters, three captions - never a blank card."""
+    """Two empty letters share the block; waiting for metadata is a caption."""
     from ui.dataset.response_composer import ResponseComposer
 
     widget = ResponseComposer()
     widget.set_waiting(True)
-    assert widget._empty.isVisibleTo(widget)
-    assert "metadata" in widget._empty.text()
+    # Loading is not an empty state: it says what is happening.
+    assert widget._waiting_hint.isVisibleTo(widget)
+    assert not widget._empty.isVisibleTo(widget)
+    assert "metadata" in widget._waiting_hint.text()
 
     widget.set_data([], ruleset={})
     assert widget._empty.isVisibleTo(widget)
-    assert "nothing to ask" in widget._empty.text()
+    assert not widget._waiting_hint.isVisibleTo(widget)
+    assert "nothing to ask" in widget._empty.body_label.text()
 
     widget.set_data([_section("title")], ruleset={})
     assert not widget._empty.isVisibleTo(widget)
 
     widget._on_card_toggled("title", False)
     assert widget._empty.isVisibleTo(widget)
-    assert "Switch one on" in widget._empty.text()
+    assert "Switch one on" in widget._empty.body_label.text()
     widget.deleteLater()
     qapp.processEvents()
 

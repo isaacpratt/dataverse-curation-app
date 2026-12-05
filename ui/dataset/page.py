@@ -174,7 +174,6 @@ class DatasetDetailView(
         self._auto_load_timer.timeout.connect(self._on_load_metadata)
         # Sensitivity & ethics review (dv-3c2): answers load with the card.
         self._sensitivity_answers: dict[str, Any] = {}
-
         self._client = DataverseClient(config.dataverse.base_url, config.dataverse.api_token)
         self._dl_mgr = DownloadManager(self._client, config.app.workspace)
         # Auto-cached checks report: saved into the dataset's workspace folder
@@ -185,8 +184,7 @@ class DatasetDetailView(
         # and override app-level backgrounds (tables, lists, scrollbars).
         self.setObjectName("DetailView")
         # One page-background rule for the view and every page surface it
-        # hosts (top bar, stacked pages, canvases); the scroll areas that
-        # carry them come with the rule.
+        # hosts; the scroll areas that carry them come with the rule.
         set_sheet(
             self,
             "page_background",
@@ -321,7 +319,6 @@ class DatasetDetailView(
         self._rail_toggle_lay = rail_toggle_lay
         rail_row.addWidget(self._rail_toggle_host, 0, Qt.AlignmentFlag.AlignVCenter)
         top_lay.addLayout(rail_row)
-
         header_row = WrapRow()
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
@@ -673,6 +670,7 @@ class DatasetDetailView(
                 self._all_file_rows = []
                 self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
                 self._file_footer_right.setText("")
+                self._show_file_empty(True)
                 self._set_status(t("detail.status.no_files"))
             else:
                 self._refresh_files_placeholder()
@@ -684,6 +682,8 @@ class DatasetDetailView(
         else:
             self._refresh_files_placeholder()
             self._refresh_dataset_log()
+            # No metadata yet: the version log says so (dv-wmcp).
+            self._populate_version_diff()
             self._auto_load_timer.start(100)
 
         # The general message strip became the compact StatusWidget (dv-3d0.4):

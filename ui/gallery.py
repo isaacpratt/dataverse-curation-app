@@ -65,6 +65,7 @@ from ui.widgets import (
     make_card,
     make_checkbox,
     make_combo,
+    make_empty_state,
     make_field_label,
     make_line_edit,
     make_list,
@@ -412,6 +413,24 @@ def _container_section() -> QWidget:
     tile_lay.addWidget(make_field_label(t("gallery.containers.metric_label")))
     tile_lay.addWidget(make_metric_value("12"))
     lay.addWidget(tile)
+
+    # The one empty/error block (dv-wmcp): with an action, and without.
+    lay.addWidget(make_field_label(t("gallery.containers.empty_label")))
+    lay.addWidget(
+        make_empty_state(
+            "database",
+            t("gallery.containers.empty_title"),
+            t("gallery.containers.empty_body"),
+            t("gallery.containers.empty_action"),
+        )
+    )
+    lay.addWidget(
+        make_empty_state(
+            "folder-open",
+            t("gallery.containers.empty_title"),
+            t("gallery.containers.empty_body"),
+        )
+    )
     return host
 
 

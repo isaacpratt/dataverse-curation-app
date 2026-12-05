@@ -53,6 +53,7 @@ from ui.widgets import (
     make_caption_label,
     make_card,
     make_combo,
+    make_empty_state,
     make_icon_button,
     make_small_body_label,
 )
@@ -251,10 +252,20 @@ class ResponseComposer(QWidget):
         self._rows_lay.setSpacing(4)
         body.addWidget(self._rows_host)
 
-        self._empty = make_caption_label(t("detail.response.letter_empty"))
-        self._empty.setObjectName("HintSM")
+        # The empty letter is the shared empty/error block (dv-wmcp); the
+        # "waiting for metadata" caption stays a caption, because that is a
+        # loading state and this is not.
+        self._empty = make_empty_state(
+            "file-text",
+            t("detail.response.letter_title"),
+            t("detail.response.letter_empty"),
+        )
         self._empty.setVisible(False)
         body.addWidget(self._empty)
+        self._waiting_hint = make_caption_label(t("detail.response.letter_waiting"))
+        self._waiting_hint.setObjectName("HintSM")
+        self._waiting_hint.setVisible(False)
+        body.addWidget(self._waiting_hint)
         self._footer_edit = AutoText(
             "",
             placeholder=t("detail.response.letter_footer_placeholder"),
@@ -548,17 +559,22 @@ class ResponseComposer(QWidget):
         self._update_empty()
 
     def _update_empty(self) -> None:
-        """One caption for the three empty letters, never a blank card."""
+        """One empty block for the two "nothing to say" letters (dv-wmcp)."""
         if self._waiting:
-            self._empty.setText(t("detail.response.letter_waiting"))
-            self._empty.setVisible(True)
+            # A loading state: the metadata has not arrived yet.
+            self._waiting_hint.setVisible(True)
+            self._empty.setVisible(False)
             return
+        self._waiting_hint.setVisible(False)
         if not self._sections:
-            self._empty.setText(t("detail.response.letter_none"))
+            self._empty.set_text(
+                t("detail.response.letter_title"), t("detail.response.letter_none")
+            )
             self._empty.setVisible(True)
             return
-        self._empty.setText(t("detail.response.letter_empty"))
-        self._empty.setVisible(not any(s.get("included") for s in self._sections))
+        included = any(s.get("included") for s in self._sections)
+        self._empty.set_text(t("detail.response.letter_title"), t("detail.response.letter_empty"))
+        self._empty.setVisible(not included)
 
     # -- interaction --------------------------------------------------------
     def _on_header_edited(self) -> None:

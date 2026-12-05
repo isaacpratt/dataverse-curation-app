@@ -1376,7 +1376,11 @@
       "card_action": "Action",
       "chip_a": "doi:10.5072/FK2/ABC123",
       "chip_b": "doi:10.5072/FK2/XYZ789",
-      "metric_label": "DATASETS"
+      "metric_label": "DATASETS",
+      "empty_label": "EMPTY STATE",
+      "empty_title": "No datasets loaded yet",
+      "empty_body": "Add a Dataverse instance in Settings, then refresh to pull datasets into the queue.",
+      "empty_action": "Open Settings"
     },
     "icons": {
       "title": "Icons",

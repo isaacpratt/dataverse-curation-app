@@ -58,12 +58,11 @@ from ui.widgets import (
     human_size,
     make_action_button,
     make_caption_label,
-    make_card_title,
     make_combo,
     make_elided_label,
+    make_empty_state,
     make_refresh_button,
     make_search_field,
-    make_small_body_label,
     set_flush_table_style,
     set_sheet,
 )
@@ -1203,51 +1202,26 @@ class DashboardView(QWidget):
         """First-run card shown over the empty queue.
 
         Answers the only question a new user has — "where's my data?" — and
-        routes them to Settings (API key lives there) with one primary click.
+        routes them to Settings with one primary click. The card itself is
+        the shared empty/error block (dv-wmcp); only the wrapping (it floats
+        over the queue) lives here.
         """
-        from ui.icons import icon_label as _empty_icon
-
         wrap = QWidget()
         wrap.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         lay = QVBoxLayout(wrap)
         lay.setContentsMargins(24, 32, 24, 32)
         lay.setSpacing(0)
 
-        card = QFrame()
-        card.setObjectName("EmptyStateCard")
-        set_sheet(
-            card,
-            "surface_frame",
-            "SURFACE_CARD",
-            "BORDER_SUBTLE",
-            selector="QFrame#EmptyStateCard",
-            border_style="dashed",
+        card = make_empty_state(
+            "database",
+            t("dashboard.empty.none_loaded"),
+            t("dashboard.empty.none_loaded_body"),
+            t("dashboard.empty.open_settings"),
+            self.settingsRequested.emit,
         )
-        inner = QVBoxLayout(card)
-        inner.setContentsMargins(32, 32, 32, 28)
-        inner.setSpacing(8)
-
-        icon = _empty_icon("database", size=28, color=ACCENT_PRIMARY)
-        head_wrap = QHBoxLayout()
-        head_wrap.setSpacing(10)
-        head_wrap.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._empty_head = make_card_title(t("dashboard.empty.none_loaded"))
-        head_wrap.addWidget(self._empty_head, 1, Qt.AlignmentFlag.AlignVCenter)
-        inner.addLayout(head_wrap)
-
-        self._empty_body = make_small_body_label(t("dashboard.empty.none_loaded_body"))
-        inner.addWidget(self._empty_body)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        btn_row.addStretch(1)
-        settings_btn = make_action_button(
-            t("dashboard.empty.open_settings"), kind="primary", size="md"
-        )
-        settings_btn.clicked.connect(self.settingsRequested)
-        btn_row.addWidget(settings_btn)
-        inner.addLayout(btn_row)
-        inner.addStretch(1)
+        self._empty_card = card
+        self._empty_head = card.title_label
+        self._empty_body = card.body_label
 
         lay.addStretch(1)
         lay.addWidget(card)
