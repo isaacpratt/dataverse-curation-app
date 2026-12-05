@@ -196,51 +196,6 @@ def test_rail_steps_scroll_the_review_page_without_running_actions(detail, monke
     assert called == [], "rail buttons must never start a download or a check"
 
 
-def test_rail_jump_scrolls_to_the_target_card_top(qapp, tmp_path):
-    """A rail jump scrolls so the target card top is at the main column top (dv-6xzb)."""
-    from PySide6.QtCore import QPoint
-
-    from curation.config import Config
-    from ui.dataset import DatasetDetailView
-    from ui.widgets import ancestor_named
-
-    cfg = Config()
-    cfg.app.workspace = tmp_path
-    view = DatasetDetailView(
-        cfg,
-        "doi:10.5072/FK2/SCROLL",
-        "Scroll",
-        cached_metadata={"id": 1},
-        cached_inventory=[],
-    )
-    view.resize(1200, 800)
-    view.show()
-    for _ in range(8):
-        qapp.processEvents()
-    try:
-        heading = view._file_checks_heading
-        card = ancestor_named(heading, "Card")
-        assert card is not None, "the file-checks heading must sit in a card"
-        # A rail jump targets the section heading.
-        view._rail.buttons["file_checks"].click()
-        bar = view._scroll.verticalScrollBar()
-        y = card.mapTo(view._canvas, QPoint(0, 0)).y()
-        assert y > 0
-        # The scroll lands on the card top, clamped to the scroll range.
-        clamped = min(max(0, y), bar.maximum())
-        assert bar.value() == clamped, (bar.value(), clamped)
-        # The card top is inside the main column viewport.
-        viewport = view._scroll.viewport()
-        y_view = card.mapTo(viewport, QPoint(0, 0)).y()
-        assert 0 <= y_view <= viewport.height(), y_view
-        if y <= bar.maximum():
-            # Not clamped: the card top sits at the viewport top.
-            assert y_view == 0, y_view
-    finally:
-        view.close()
-        view.deleteLater()
-
-
 def test_rail_respond_switches_to_the_response_page(detail):
     detail._rail.buttons["response"].click()
     assert detail._pages.currentIndex() == 1

@@ -1,7 +1,10 @@
 """Measure the phases of an app session: startup, views, dashboard, dataset.
 
 Run with: uv run python tools/perf/bench_session.py
-Offscreen, throwaway workspace, no network. Each phase is timed 2-3 times.
+Offscreen, throwaway workspace, no network: the dataset's metadata loader is
+stubbed out and every HTTP attempt is blocked, so a live instance never sees
+benchmark traffic and the timings never wait on a request.
+Each phase is timed 2-3 times.
 """
 
 from __future__ import annotations
@@ -18,12 +21,35 @@ sys.path.insert(0, str(ROOT / "tools" / "probes"))
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import requests  # noqa: E402
 from _common import boot  # noqa: E402
 
 app, cfg = boot()
 from PySide6.QtWidgets import QWidget  # noqa: E402
 
+# Stub the live queries the phases would otherwise start: the detail view's
+# metadata load, Settings' /api/users/:me refresh and About's GitHub release
+# fetch. The benchmark measures local construction and painting only.
+from ui.about_pane import AboutPane  # noqa: E402
+from ui.dataset import DatasetDetailView  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
+from ui.settings_dialog import SettingsPane  # noqa: E402
+
+DatasetDetailView._on_load_metadata = lambda self: None
+SettingsPane._refresh_user_info = lambda self: None
+AboutPane._start_changelog_load = lambda self, *, force=False: None
+
+# Belt and braces: if any phase reaches for the network, record the request
+# and fail at the end instead of quietly timing a live instance.
+_network_attempts: list[str] = []
+
+
+def _blocked_request(self, method, url, *args, **kwargs):
+    _network_attempts.append(f"{method} {url}")
+    raise requests.ConnectionError("bench_session is offline")
+
+
+requests.Session.request = _blocked_request  # type: ignore[method-assign]
 
 
 def timed(label: str, fn, n: int = 3) -> None:
@@ -115,5 +141,12 @@ for mod in ("main", "ui.main_window", "ui.theme", "ui.widgets", "engine.runner")
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
     )
     print(f"  import {mod:20} {out.stdout.strip()[:12]}s")
+
+if _network_attempts:
+    print("\n=== network ===")
+    for attempt in _network_attempts:
+        print(f"  [FAIL] {attempt}")
+    raise SystemExit(1)
+print("\nnetwork: none (offline)")
 
 win.close()

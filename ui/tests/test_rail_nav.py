@@ -182,19 +182,24 @@ def test_rail_jump_scrolls_to_the_target_card_top(qapp, tmp_path):
     for _ in range(8):
         qapp.processEvents()
     try:
-        # A rail jump targets the section heading; the scroll follows
-        # the owning card's top.
-        view._rail.buttons["file_checks"].click()
         heading = view._file_checks_heading
         card = ancestor_named(heading, "Card")
         assert card is not None, "the file-checks heading must sit in a card"
+        # A rail jump targets the section heading; the scroll lands on the
+        # owning card's top, clamped to the scroll range.
+        view._rail.buttons["file_checks"].click()
         bar = view._scroll.verticalScrollBar()
         y = card.mapTo(view._canvas, QPoint(0, 0)).y()
+        assert y > 0, "the card must sit below the page top for this test"
         clamped = min(max(0, y), bar.maximum())
         assert bar.value() == clamped, (bar.value(), clamped)
+        # The card top is inside the main column viewport, at its top when
+        # the scroll range is not clamped.
         viewport = view._scroll.viewport()
         y_view = card.mapTo(viewport, QPoint(0, 0)).y()
         assert 0 <= y_view <= viewport.height(), y_view
+        if y <= bar.maximum():
+            assert y_view == 0, y_view
     finally:
         view.close()
         view.deleteLater()
