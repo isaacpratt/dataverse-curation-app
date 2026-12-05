@@ -14,6 +14,7 @@ Find the message or symptom you see, then apply its fix. For setup steps, see [c
 | `ConnectionResetError 10054` | A transient network reset. | The app retries three times automatically. Check your VPN or proxy, then retry. |
 | `400 invalid collection alias` | The collection alias does not identify a collection in that instance. | Try an empty alias for the whole repository. On the Borealis demo the root alias is `dv`, not `borealis`. |
 | Empty dashboard | No datasets exist for that subtree, or you have no API token and only published datasets are returned. | Widen or clear the collection, or add a token in **Settings**. |
+| Dashboard won't refresh | The crawl failed (network, token, or the instance is unreachable). | A red banner above the queue names the reason and the last successful refresh, and offers **Retry**. The queue stays visible while the banner is up; a destructive local read/write failure also opens a dialog. |
 | `Missing: pip install …` | An optional library is absent from a development environment. | A shipped build carries every library, so reinstall it; in a development environment, install the named library with `uv add <package>` and re-run `uv sync`. |
 | Check "not executed" | An optional external tool is missing. | Install `tesseract` (OCR) or `exiftool` (deep metadata) and set its path in **Settings**. |
 | `ContextualVersion 406` | An old build sent a versioned URL without `&` before `persistentId`. | Fixed in current builds — re-pull the metadata if you saw this on an old build. |

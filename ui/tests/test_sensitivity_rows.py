@@ -253,6 +253,8 @@ def test_sensitivity_row_puts_disposition_before_the_verdict(qapp, tmp_path):
             [_row("sensitivity.human-participants", "likely-yes", 82, False, "warning")]
         )
         page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
         row = _sensitivity_row_at(page, "Human Participants")
         line = row.layout().itemAt(0).layout()
         assert line is not None

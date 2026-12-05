@@ -10,7 +10,7 @@ date sourced from the workspace state.db + staged folders.
 from __future__ import annotations
 
 import math
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,6 +39,7 @@ from curation.dashboard_cache import (
     merge_enriched_rows as _merge_enriched_rows,
 )
 from ui.i18n import t
+from ui.queue_table import VirtualQueueTable
 from ui.table_layout import TableLayout
 from ui.theme import (
     ACCENT_PRIMARY,
@@ -53,6 +54,7 @@ from ui.widgets import (
     AppTable,
     ElidedLabel,
     RingProgress,
+    StatusWidget,
     human_size,
     make_action_button,
     make_caption_label,
@@ -469,19 +471,49 @@ class DashboardView(QWidget):
     # Empty-state CTA: "Open Settings" reaches the main window's pane switch.
     settingsRequested = Signal()
 
-    # Painting window (W-11): the QTableWidget allocates one item per
-    # cell, so painting 25k rows × 12 columns on every keystroke is
-    # unusable. Filtering/sorting still cover the full set; only the
-    # painted rows are capped, and the status line says how many are
-    # hidden so the cap is never silent.
-    #
-    # Measured, not guessed (dv-fjr; tools/perf/bench_paint_window.py, 25k
-    # synthetic rows, Windows offscreen, median of 5 runs): filtering all
-    # 25k rows costs ~13 ms, painting costs ~0.45 ms per row, so a full
-    # repaint is ~0.9 s at 2,000 painted rows, ~2.0 s at 5,000, ~4.0 s
-    # at 10,000 and ~7.6 s uncapped. 2,000 is the highest cap whose
-    # repaint stays inside a second, so the cap is confirmed, not raised.
+    # Legacy paint cap (dv-fjr): the QTableWidget allocates one item per
+    # cell, so painting 25k rows × 12 columns on every keystroke was
+    # unusable and the painted rows were capped at 2,000. The virtual
+    # QTableView (dv-udoj) paints only the visible rows, so the cap is no
+    # longer used by the default path; the constant is kept for the
+    # non-virtual fallback and the historical paint-window benchmark.
     _MAX_PAINTED_ROWS = 2000
+
+    # Virtual queue prototype (dv-udoj): a QAbstractTableModel + QTableView
+    # that paints only the visible rows. It won the 25k-row benchmark (see
+    # tools/perf/bench_virtual_queue.py) but is not the default yet: the
+    # existing dashboard tests and probes are coupled to QTableWidget
+    # internals, so adoption needs a parity pass first. Set
+    # DOCENT_VIRTUAL_QUEUE=1 to try it.
+    USE_VIRTUAL_QUEUE = False
+
+    def _use_virtual_queue(self) -> bool:
+        """Whether the virtual queue prototype is active (dv-udoj)."""
+        import os
+
+        override = os.environ.get("DOCENT_VIRTUAL_QUEUE")
+        if override is not None:
+            return override == "1"
+        return self.USE_VIRTUAL_QUEUE
+
+    def _build_queue_table(self) -> Any:
+        """Build the queue table: the capped AppTable, or the prototype."""
+        widths = {i: _COLUMN_WIDTHS.get(key, 120) for i, (key, _h, _v) in enumerate(COLUMNS)}
+        if self._use_virtual_queue():
+            return VirtualQueueTable(
+                [(key, header, visible) for key, header, visible in COLUMNS],
+                widths=widths,
+                row_height=40,
+                text_fn=lambda ds, key: self._cell_text(ds, key),
+                sort_fn=lambda ds, key: self._cell_sort_key(ds, key),
+                tip_fn=lambda ds, key: self._cell_text(ds, key),
+            )
+        return AppTable(
+            [h for _k, h, _v in COLUMNS],
+            widths=widths,
+            row_height=40,
+            stretch_last=False,
+        )
 
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -494,6 +526,9 @@ class DashboardView(QWidget):
         # completed check counted zero — zeros before that would claim
         # knowledge we don't have.
         self._crawled = False
+        # Last successful crawl completion (dv-8din): the inline failure
+        # banner names it so a curator knows how stale the queue is.
+        self._last_success_at: datetime | None = None
         self._col_index = {key: i for i, (key, _h, _v) in enumerate(COLUMNS)}
         # Curation labels for the connected Dataverse, remembered with each
         # pull (refreshed on every reload; cached per instance on disk).
@@ -642,27 +677,28 @@ class DashboardView(QWidget):
 
         queue_layout.addWidget(header)
 
+        # Inline crawl-failure banner (dv-8din): a persistent, non-blocking
+        # strip between the header and the queue. It carries the reason, the
+        # last successful refresh time and a Retry action, and clears itself
+        # on the next success. The old modal left an empty queue behind it.
+        self._crawl_banner = StatusWidget(self)
+        self._crawl_banner.setObjectName("CrawlBanner")
+        queue_layout.addWidget(self._crawl_banner)
+
         # Queue table — standard behaviors (movable/resizable/sortable/copy).
-        self._table = AppTable(
-            [h for _k, h, _v in COLUMNS],
-            widths={i: _COLUMN_WIDTHS.get(key, 120) for i, (key, _h, _v) in enumerate(COLUMNS)},
-            row_height=40,
-            # No stretch-last: the queue has no horizontal scrollbar, so
-            # the columns are fitted to the viewport by hand and the last
-            # visible column absorbs the slack (see _fit_queue_columns).
-            # Qt's own stretch only re-applies when the header itself is
-            # resized, and this header is hidden — after a drag the
-            # columns overflowed the viewport and the right-hand labels
-            # were cut off.
-            stretch_last=False,
-        )
+        # The prototype (dv-udoj) swaps the capped QTableWidget for a
+        # virtual QTableView behind a flag; the default is unchanged.
+        self._table = self._build_queue_table()
         # No horizontal scrollbar on the dashboard: the queue reads at
         # window width (the filler column absorbs any slack).
         self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # Flush under the banner header (last child: square top meets the
         # banner, 8px bottom meets the card border — see flush_table_style).
         set_flush_table_style(self._table)
-        self._table.cellDoubleClicked.connect(self._on_double_click)
+        if self._use_virtual_queue():
+            self._table.doubleClicked.connect(self._on_virtual_double_click)
+        else:
+            self._table.cellDoubleClicked.connect(self._on_double_click)
         # Keyboard parity for the queue: Enter/Return opens the focused row
         # (double-click alone locks out keyboard-only users), F5 refreshes,
         # Escape clears the search. See _on_table_key.
@@ -1200,7 +1236,11 @@ class DashboardView(QWidget):
             has_token = False
         loading = self._worker is not None and self._worker.isRunning()
         restoring = bool(getattr(self, "_restoring", False))
-        show = not self._all_datasets and not loading
+        # The inline crawl-failure banner owns the empty state (dv-8din): the
+        # first-run card must not appear behind it and contradict it.
+        banner = getattr(self, "_crawl_banner", None)
+        banner_up = banner is not None and banner.isVisible()
+        show = not self._all_datasets and not loading and not banner_up
         try:
             if show:
                 if restoring:
@@ -1524,7 +1564,10 @@ class DashboardView(QWidget):
     def _visible_check_jobs(self) -> list[tuple[str, str]]:
         """pid+title of the rows the table paints, capped at the painting window."""
         jobs = []
-        for ds in list(getattr(self, "_datasets", []))[: self._MAX_PAINTED_ROWS]:
+        visible = getattr(self, "_datasets", [])
+        if not self._use_virtual_queue():
+            visible = visible[: self._MAX_PAINTED_ROWS]
+        for ds in list(visible):
             pid = str(ds.get("persistent_id") or "").strip()
             if pid:
                 jobs.append((pid, str(ds.get("title") or "")))
@@ -1878,6 +1921,10 @@ class DashboardView(QWidget):
     ) -> None:
         try:
             self._worker = None
+            # A completed crawl is a success: clear any inline failure banner
+            # and remember when the queue was last good (dv-8din).
+            self._last_success_at = datetime.now(UTC)
+            self._clear_crawl_banner()
             # Crawl done: show the completed state briefly, then clear the
             # ring — a permanent check mark would read as "still working".
             try:
@@ -2164,6 +2211,10 @@ class DashboardView(QWidget):
 
     def _paint_rows(self, paint_rows: list[dict[str, Any]]) -> None:
         """Rebuild the capped visible slice (filtering itself is uncapped)."""
+        if self._use_virtual_queue():
+            # The model paints only the visible rows; no per-cell items.
+            self._table.set_rows(paint_rows)
+            return
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(paint_rows))
         for row, ds in enumerate(paint_rows):
@@ -2214,20 +2265,25 @@ class DashboardView(QWidget):
             self._sync_status_bar()
             self._filter_status(filtered)
 
-            # Painting window: the table is a QTableWidget (one heap
-            # item per cell), so 25k rows × 12 columns is 300k items
+            # Painting window: the capped QTableWidget allocates one heap
+            # item per cell, so 25k rows × 12 columns is 300k items
             # rebuilt on every filter keystroke. Filter and sort still
             # run over the FULL set; only the painted rows are capped.
-            paint_rows = filtered[: DashboardView._MAX_PAINTED_ROWS]
-            if len(paint_rows) < len(filtered):
-                self._progress.setText(
-                    t(
-                        "dashboard.progress.painted_cap",
-                        shown=len(paint_rows),
-                        matching=len(filtered),
-                        total=len(self._all_datasets),
+            # The virtual prototype (dv-udoj) has no cap: the model's
+            # rows are all present and the view paints the visible slice.
+            if self._use_virtual_queue():
+                paint_rows = filtered
+            else:
+                paint_rows = filtered[: DashboardView._MAX_PAINTED_ROWS]
+                if len(paint_rows) < len(filtered):
+                    self._progress.setText(
+                        t(
+                            "dashboard.progress.painted_cap",
+                            shown=len(paint_rows),
+                            matching=len(filtered),
+                            total=len(self._all_datasets),
+                        )
                     )
-                )
             self._paint_rows(paint_rows)
         except Exception as exc:
             import traceback
@@ -2243,6 +2299,45 @@ class DashboardView(QWidget):
                 details=f"{exc}\n\n{traceback.format_exc()}",
             )
 
+    @staticmethod
+    def _is_destructive_failure(msg: str) -> bool:
+        """Whether a crawl failure is destructive (dv-8din).
+
+        The crawl is read-only, so a network or auth failure never destroys
+        local state — those get the inline banner. Only a local read/write
+        failure (a full disk, a read-only workspace) is destructive, and only
+        that keeps the modal.
+        """
+        text = str(msg or "").lower()
+        return any(
+            token in text
+            for token in ("permission denied", "read-only", "no space", "errno 28", "errno 13")
+        )
+
+    def _show_crawl_banner(self, reason: str) -> None:
+        """Show the inline crawl-failure banner above the queue (dv-8din)."""
+        when = ""
+        if self._last_success_at is not None:
+            when = t(
+                "dashboard.crawl_error.last_success",
+                when=self._last_success_at.strftime("%Y-%m-%d %H:%M"),
+            )
+        else:
+            when = t("dashboard.crawl_error.never_success")
+        retry = make_action_button(t("dashboard.crawl_error.retry"), kind="chip", size="sm")
+        retry.clicked.connect(self.reload)
+        self._crawl_banner.set_error(
+            t("dashboard.crawl_error.title"),
+            t("dashboard.crawl_error.detail", reason=reason, when=when),
+        )
+        self._crawl_banner.set_chips([retry])
+
+    def _clear_crawl_banner(self) -> None:
+        """Clear the inline banner after a successful crawl (dv-8din)."""
+        banner = getattr(self, "_crawl_banner", None)
+        if banner is not None:
+            banner.clear()
+
     def _on_crawl_error(self, msg: str) -> None:
         from ui.dialogs import describe_error, show_warning
 
@@ -2256,13 +2351,18 @@ class DashboardView(QWidget):
         except Exception:
             pass
         headline, details = describe_error(msg)
-        show_warning(
-            self,
-            t("dashboard.dialogs.load_title"),
-            headline,
-            details=details,
-            retry=self.reload,
-        )
+        # Persistent inline banner: the queue stays visible and the curator
+        # can retry without dismissing a modal (dv-8din).
+        self._show_crawl_banner(headline)
+        # The modal is kept only for a destructive (local write/read) failure.
+        if self._is_destructive_failure(msg):
+            show_warning(
+                self,
+                t("dashboard.dialogs.load_title"),
+                headline,
+                details=details,
+                retry=self.reload,
+            )
         self._update_empty_state()
 
     def eventFilter(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
@@ -2305,9 +2405,14 @@ class DashboardView(QWidget):
             event = cast(QKeyEvent, event)
             key = event.key()
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                row = self._table.currentRow()
-                if row >= 0 and self._table.rowCount():
-                    self._on_double_click(row, 0)
+                if self._use_virtual_queue():
+                    idx = self._table.currentIndex()
+                    if idx.isValid():
+                        self._on_virtual_double_click(idx)
+                else:
+                    row = self._table.currentRow()
+                    if row >= 0 and self._table.rowCount():
+                        self._on_double_click(row, 0)
                 return True
             if key == Qt.Key.Key_F5:
                 self.reload()
@@ -2356,5 +2461,18 @@ class DashboardView(QWidget):
                 # already knows (draft or no draft) saves the detail view
                 # from asking for versions that cannot exist.
                 self.openRequested.emit(pid, title or pid, row_data)
+        except Exception:
+            pass
+
+    def _on_virtual_double_click(self, index: Any) -> None:
+        """Open the focused row of the virtual queue prototype (dv-udoj)."""
+        try:
+            row = self._table.model().row_at(index.row())
+            if not row:
+                return
+            pid = str(row.get("persistent_id") or "")
+            title = str(row.get("title") or "")
+            if pid:
+                self.openRequested.emit(pid, title or pid, row)
         except Exception:
             pass

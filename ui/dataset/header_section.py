@@ -1,9 +1,10 @@
 """The page header: the title link, the status pill, and the curation preview."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -244,6 +245,13 @@ class HeaderSection(DetailState):
         Per-file results live in the File Manifest tree (folder > file >
         check) to avoid duplicating 80+ rows here. This card shows dataset
         checks (inventory.*) with full messages, plus aggregate counts.
+
+        The summary counts are computed and painted synchronously — they are
+        the first thing a curator reads. The row *bodies* (icons, labels,
+        disposition combos, evidence drawers) are built after the first paint
+        on a ``QTimer.singleShot(0, …)`` so a slow machine gets its first
+        frame without waiting for every row (dv-vhvm). A generation token
+        drops a pending build when a newer refresh supersedes it.
         """
         try:
             from engine.runner import list_planned_checks
@@ -282,6 +290,7 @@ class HeaderSection(DetailState):
                 return
             # Count will_run
             will = sum(1 for p in planned if p.get("will_run"))
+            builders: list[Callable[[], None]] = []
             if self._report is not None:
                 # Dataset-level results with FULL messages (no truncation);
                 # per-file results are in the manifest tree.
@@ -342,29 +351,12 @@ class HeaderSection(DetailState):
                                 for s in secs
                                 if isinstance(s, dict)
                             ]
-                    row = self._auto_row(
-                        check_title(c.check_id),
-                        check_summary(c),
-                        c.passed,
-                        c.level,
-                        disposition_key=key,
-                        detail_lines=detail_lines,
-                    )
-                    row.setProperty("auto_class", classify(c))
-                    try:
-                        from ui.checks_tree import format_details_tooltip
-
-                        row.setToolTip(format_details_tooltip(c))
-                    except Exception:
-                        pass
-                    self._auto_body.addWidget(row)
-                self._add_sensitivity_rows()
+                    builders.append(self._dataset_check_row_builder(c, key, detail_lines))
                 self._finding_keys = finding_keys
                 self._refresh_finding_summary()
+                builders.append(self._add_sensitivity_rows)
                 if not self._report.dataset_checks:
-                    ok = QLabel(t("detail.auto_checks.all_passed"))
-                    ok.setObjectName("AccentSM")
-                    self._auto_body.addWidget(ok)
+                    builders.append(self._append_all_passed_row)
             else:
                 # Only checks that will actually run for this dataset's
                 # files (checks with no matching files are not listed).
@@ -380,62 +372,132 @@ class HeaderSection(DetailState):
                         continue
                     if not p.get("will_run"):
                         continue
-                    # lib_map check
-                    lib_map = {
-                        "format.spss": "pyreadstat",
-                        "format.stata": "pyreadstat",
-                        "format.sas": "pyreadstat",
-                        "format.netcdf": "netCDF4",
-                        "format.hdf5": "h5py",
-                        "format.tiff": "tifffile",
-                        "format.images": "Pillow",
-                        "format.pdf": "pypdf",
-                        "format.xml": "lxml",
-                        "format.xlsx": "openpyxl",
-                    }
-                    pip_pkg = lib_map.get(p["check_id"], "")
-                    missing = False
-                    if pip_pkg:
-                        try:
-                            __import__(pip_pkg if pip_pkg != "Pillow" else "PIL")
-                        except ImportError:
-                            missing = True
-                    applies = t(
-                        "detail.auto_checks.will_run_applies",
-                        file_types=p.get("file_types") or t("common.em_dash"),
-                    )
-                    # dv-dcd: name the check, explain what it will look at,
-                    # and say plainly when its optional library is absent.
-                    if missing:
-                        row = self._auto_row(
-                            check_title(p["check_id"]),
-                            t(
-                                "detail.auto_checks.missing_detail",
-                                applies=applies,
-                                package=pip_pkg,
-                            ),
-                            False,
-                            "warning",
-                            badge=t("detail.auto_checks.badge_missing"),
-                        )
-                    else:
-                        row = self._auto_row(
-                            check_title(p["check_id"]),
-                            applies,
-                            True,
-                            "info",
-                            badge=t("detail.auto_checks.will_run_badge"),
-                        )
-                    row.setToolTip(applies)
-                    # A planned row is not a finding yet — a severity
-                    # filter folds it away (dv-bph).
-                    row.setProperty("auto_class", "planned")
-                    self._auto_body.addWidget(row)
+                    builders.append(self._planned_row_builder(p))
+            self._schedule_auto_rows(builders)
         except Exception:
             pass
-        self._apply_auto_filter()
+
+    # -- deferred row construction (dv-vhvm) --------------------------------
+
+    def _dataset_check_row_builder(
+        self, result: Any, key: str, detail_lines: list[tuple[str, bool]] | None
+    ) -> Callable[[], None]:
+        """Return a thunk that appends one dataset-level check row."""
+
+        def _build() -> None:
+            from engine.status import classify
+
+            row = self._auto_row(
+                check_title(result.check_id),
+                check_summary(result),
+                result.passed,
+                result.level,
+                disposition_key=key,
+                detail_lines=detail_lines,
+            )
+            row.setProperty("auto_class", classify(result))
+            try:
+                from ui.checks_tree import format_details_tooltip
+
+                row.setToolTip(format_details_tooltip(result))
+            except Exception:
+                pass
+            self._auto_body.addWidget(row)
+
+        return _build
+
+    def _planned_row_builder(self, planned: dict[str, Any]) -> Callable[[], None]:
+        """Return a thunk that appends one planned (not-yet-run) check row."""
+
+        def _build() -> None:
+            # lib_map check
+            lib_map = {
+                "format.spss": "pyreadstat",
+                "format.stata": "pyreadstat",
+                "format.sas": "pyreadstat",
+                "format.netcdf": "netCDF4",
+                "format.hdf5": "h5py",
+                "format.tiff": "tifffile",
+                "format.images": "Pillow",
+                "format.pdf": "pypdf",
+                "format.xml": "lxml",
+                "format.xlsx": "openpyxl",
+            }
+            pip_pkg = lib_map.get(planned["check_id"], "")
+            missing = False
+            if pip_pkg:
+                try:
+                    __import__(pip_pkg if pip_pkg != "Pillow" else "PIL")
+                except ImportError:
+                    missing = True
+            applies = t(
+                "detail.auto_checks.will_run_applies",
+                file_types=planned.get("file_types") or t("common.em_dash"),
+            )
+            # dv-dcd: name the check, explain what it will look at, and say
+            # plainly when its optional library is absent.
+            if missing:
+                row = self._auto_row(
+                    check_title(planned["check_id"]),
+                    t(
+                        "detail.auto_checks.missing_detail",
+                        applies=applies,
+                        package=pip_pkg,
+                    ),
+                    False,
+                    "warning",
+                    badge=t("detail.auto_checks.badge_missing"),
+                )
+            else:
+                row = self._auto_row(
+                    check_title(planned["check_id"]),
+                    applies,
+                    True,
+                    "info",
+                    badge=t("detail.auto_checks.will_run_badge"),
+                )
+            row.setToolTip(applies)
+            # A planned row is not a finding yet — a severity filter folds
+            # it away (dv-bph).
+            row.setProperty("auto_class", "planned")
+            self._auto_body.addWidget(row)
+
+        return _build
+
+    def _append_all_passed_row(self) -> None:
+        """Append the quiet "all passed" line (no dataset-level results)."""
+        ok = QLabel(t("detail.auto_checks.all_passed"))
+        ok.setObjectName("AccentSM")
+        self._auto_body.addWidget(ok)
+
+    def _schedule_auto_rows(self, builders: list[Callable[[], None]]) -> None:
+        """Run the row builders after the next event-loop turn (dv-vhvm).
+
+        The summary is already on screen; the bodies fill in one turn later.
+        A generation token makes a stale pending build a no-op when a newer
+        refresh has already cleared the body.
+        """
+        token = int(getattr(self, "_auto_build_token", 0)) + 1
+        self._auto_build_token = token
+        if not builders:
+            self._run_auto_rows(builders, token)
+            return
+        QTimer.singleShot(0, lambda: self._run_auto_rows(builders, token))
+
+    def _run_auto_rows(self, builders: list[Callable[[], None]], token: int) -> None:
+        """Build the deferred rows, then apply the filter and a11y pass."""
+        if token != int(getattr(self, "_auto_build_token", 0)):
+            return
         try:
-            selectable_labels(self._auto_card)
+            for build in builders:
+                if token != int(getattr(self, "_auto_build_token", 0)):
+                    return
+                build()
+            self._apply_auto_filter()
+            try:
+                selectable_labels(self._auto_card)
+            except Exception:
+                pass
         except Exception:
             pass
 

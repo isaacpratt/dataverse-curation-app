@@ -387,6 +387,13 @@
       "load_title": "Can't load datasets",
       "bulk_checks_title": "Bulk checks"
     },
+    "crawl_error": {
+      "title": "Couldn't refresh the queue",
+      "detail": "The refresh failed: {reason} Showing the last successful results{when}.",
+      "last_success": " from {when}",
+      "never_success": " — no successful refresh yet",
+      "retry": "Retry"
+    },
     "log": {
       "label_filter_options": "Curation label filter options: {labels}",
       "bulk_checks_enqueued": "Bulk checks enqueued for {count:,} visible rows",

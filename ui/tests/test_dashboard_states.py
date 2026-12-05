@@ -219,3 +219,55 @@ def test_status_pill_keeps_one_height_through_a_refresh(win, qapp, monkeypatch):
         qapp.processEvents()
     assert pill.height() == idle, (idle, pill.height())
     dash._ring.hide()
+
+
+def test_crawl_failure_shows_inline_banner_not_a_modal(win, monkeypatch):
+    """A read-only crawl failure is non-destructive: banner, no modal (dv-8din)."""
+    from PySide6.QtWidgets import QAbstractButton
+
+    import ui.dialogs as dialogs
+
+    dash = win._dashboard
+    monkeypatch.setattr(dash, "_all_datasets", [])
+    monkeypatch.setattr(dash, "_worker", None)
+    monkeypatch.setattr(dash, "_restoring", False)
+    shown: list[Any] = []
+    monkeypatch.setattr(dialogs, "show_warning", lambda *a, **k: shown.append(a))
+
+    dash._last_success_at = None
+    dash._on_crawl_error("connection reset by peer")
+
+    banner = dash._crawl_banner
+    assert banner.isVisible(), "the inline banner must be visible"
+    assert "refresh the queue" in banner._title.text()
+    assert "connection reset by peer" in banner._detail.text(), banner._detail.text()
+    assert "no successful refresh yet" in banner._detail.text()
+    retry = [b for b in banner.findChildren(QAbstractButton) if b.text() == "Retry"]
+    assert retry, "the banner must offer a Retry action"
+    # The queue is not replaced by the first-run card while the banner is up.
+    dash._update_empty_state()
+    assert not dash._empty_overlay.isVisible()
+    # A non-destructive failure never opens the modal.
+    assert shown == [], shown
+
+
+def test_crawl_banner_names_the_last_success_time(win, monkeypatch):
+    from datetime import UTC, datetime
+
+    dash = win._dashboard
+    monkeypatch.setattr(dash, "_all_datasets", [])
+    monkeypatch.setattr(dash, "_worker", None)
+    dash._last_success_at = datetime(2026, 12, 5, 10, 30, tzinfo=UTC)
+    dash._on_crawl_error("timeout")
+    assert "2026-12-05 10:30" in dash._crawl_banner._detail.text()
+
+
+def test_crawl_success_clears_the_banner(win, monkeypatch):
+    dash = win._dashboard
+    monkeypatch.setattr(dash, "_all_datasets", [])
+    monkeypatch.setattr(dash, "_worker", None)
+    dash._on_crawl_error("timeout")
+    assert dash._crawl_banner.isVisible()
+    dash._clear_crawl_banner()
+    assert not dash._crawl_banner.isVisible()
+    assert dash._last_success_at is not None

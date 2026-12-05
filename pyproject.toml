@@ -473,6 +473,9 @@ forbidden_modules = ["ui"]
 ignore_imports = [
     "tools.perf.bench_paint_window -> ui.dashboard",
     "tools.perf.bench_paint_window -> ui.theme",
+    "tools.perf.bench_virtual_queue -> ui.dashboard",
+    "tools.perf.bench_virtual_queue -> ui.queue_table",
+    "tools.perf.bench_virtual_queue -> ui.theme",
     "tools.perf.bench_session -> ui.main_window",
     "tools.perf.bench_session -> ui.theme",
     "tools.probes._common -> ui.theme",
@@ -496,6 +499,7 @@ ignore_imports = [
     "tools.probes.probe_qt_warnings -> ui.theme",
     "tools.probes.probe_qt_warnings -> ui.widgets",
     "tools.probes.probe_response_composer -> ui.dataset",
+    "tools.probes.probe_crawl_banner -> ui.main_window",
     "tools.probes.probe_queue_columns -> ui.main_window",
     "tools.probes.probe_rail_nav -> ui.dataset",
     "tools.probes.probe_review_table -> ui.review_config",

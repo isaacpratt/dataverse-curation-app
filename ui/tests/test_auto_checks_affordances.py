@@ -129,6 +129,8 @@ def test_per_file_findings_stay_in_file_checks(qapp, tmp_path):
     for _ in range(5):
         qapp.processEvents()
     view._refresh_curation_preview()
+    for _ in range(4):
+        qapp.processEvents()
     kinds = [str(r.property("auto_class") or "?") for r in _rows(view)]
     assert sorted(kinds) == ["failed-error", "failed-warning", "passed"]
     labels = [label.text() for r in _rows(view) for label in r.findChildren(QLabel)]
@@ -146,6 +148,8 @@ def test_unknown_file_types_row_wears_the_warning_face(qapp, tmp_path):
         for _ in range(5):
             qapp.processEvents()
         view._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
         rows = _rows(view)
         # Locate the row by its title label instead of message text matching.
         target = None
@@ -186,6 +190,8 @@ def test_findings_filter_narrows_and_restores(qapp, tmp_path):
     for _ in range(5):
         qapp.processEvents()
     view._refresh_curation_preview()
+    for _ in range(4):
+        qapp.processEvents()
 
     assert sorted(_shown_kinds(view)) == ["failed-error", "failed-warning", "passed"]
 
@@ -213,6 +219,8 @@ def test_filter_keeps_the_card_rows_intact(qapp, tmp_path):
     for _ in range(5):
         qapp.processEvents()
     view._refresh_curation_preview()
+    for _ in range(4):
+        qapp.processEvents()
     before = len(_rows(view))
     view._auto_filter.setCurrentIndex(4)  # Error
     assert len(_rows(view)) == before
@@ -246,6 +254,8 @@ def test_planned_rows_are_hidden_by_a_severity_filter(qapp, tmp_path):
     for _ in range(5):
         qapp.processEvents()
     view._refresh_curation_preview()
+    for _ in range(4):
+        qapp.processEvents()
     assert "planned" in _shown_kinds(view)
     assert view._auto_filter is not None
     view._auto_filter.setCurrentIndex(4)  # Error

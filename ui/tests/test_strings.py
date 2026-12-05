@@ -301,6 +301,10 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "dashboard: ready (no token)": "startup-probe label (opt-in temp file)",
         "dashboard: crawl started": "startup-probe label (opt-in temp file)",
         "JetBrains Mono": "font family name for the mono face",
+        "permission denied": "destructive-failure classifier token (never shown)",
+        "no space": "destructive-failure classifier token (never shown)",
+        "errno 28": "destructive-failure classifier token (never shown)",
+        "errno 13": "destructive-failure classifier token (never shown)",
     },
     "ui/dataset/header_section.py": {
         "<a href='": "rich-text link markup",
