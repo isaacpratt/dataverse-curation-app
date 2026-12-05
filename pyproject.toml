@@ -467,7 +467,7 @@ forbidden_modules = ["ui"]
 # The probes ARE the UI's test harness: they drive the views offscreen and
 # assert on pixels and geometry. The benchmarks are the same kind of tool:
 # bench_paint_window measures the queue's painting window, bench_session
-# times each phase of a live session. Every other tool (audit, sbom,
+# times each phase of an offscreen session. Every other tool (audit, sbom,
 # licenses, notice, smoke, doc links, complexity) is an operational helper
 # that runs outside the app and must stay importable without Qt.
 ignore_imports = [
@@ -476,7 +476,10 @@ ignore_imports = [
     "tools.perf.bench_virtual_queue -> ui.dashboard",
     "tools.perf.bench_virtual_queue -> ui.queue_table",
     "tools.perf.bench_virtual_queue -> ui.theme",
+    "tools.perf.bench_session -> ui.about_pane",
+    "tools.perf.bench_session -> ui.dataset",
     "tools.perf.bench_session -> ui.main_window",
+    "tools.perf.bench_session -> ui.settings_dialog",
     "tools.perf.bench_session -> ui.theme",
     "tools.probes._common -> ui.theme",
     "tools.probes.probe_about_updates -> ui.about_pane",
@@ -493,6 +496,7 @@ ignore_imports = [
     "tools.probes.probe_icon_sheet -> ui.gallery",
     "tools.probes.probe_icon_sheet -> ui.icons",
     "tools.probes.probe_icon_sheet -> ui.widgets",
+    "tools.probes.probe_manifest_200_files -> ui.dataset",
     "tools.probes.probe_manifest_columns -> ui.dataset",
     "tools.probes.probe_metadata_rows -> ui.dataset",
     "tools.probes.probe_preview -> ui.preview",
