@@ -16,7 +16,7 @@ dataverse-curation-app/
 │   ├── reports/          # tracked historical reports (audit, proposal snapshots)
 │   └── adr/              # architecture decision records
 ├── engine/               # Python check engine (ports of the R inspectors)
-│   ├── checks/           # one module per format (22), plus base.py/_util.py
+│   ├── checks/           # one module per format (25), plus base.py/_util.py
 │   ├── report.py         # DatasetReport JSON contract
 │   ├── dispatcher.py     # extension -> check mapping
 │   ├── runner.py         # run_report / list_planned_checks

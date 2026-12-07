@@ -98,7 +98,7 @@ Always-emit: when a module runs, it emits exactly one `CheckResult` per owned ch
 | `metadata.*` | `metadata.var_coverage`, `metadata.readme_sections` | dataset-level |
 | `sensitivity.*` | `sensitivity.human-participants`, `sensitivity.indigenous-data`, `sensitivity.restricted-terms`, `sensitivity.embargoed-files`, `sensitivity.consent-reb`, `sensitivity.identifier-risk` | dataset-level |
 
-Registered checks live in `engine/checks/__init__.py:registry` (24 modules, one family ID each). `engine/runner.py:list_planned_checks` enumerates IDs before execution — shown in the **Automated checks** card as planned badges, then as results. The literal registry index, with module and scope for each family ID, is in [Checks reference](checks.md#check-id-index).
+Registered checks live in `engine/checks/__init__.py:registry` (25 modules, one family ID each). `engine/runner.py:list_planned_checks` enumerates IDs before execution — shown in the **Automated checks** card as planned badges, then as results. The literal registry index, with module and scope for each family ID, is in [Checks reference](checks.md#check-id-index).
 
 ## Serialization and export
 
