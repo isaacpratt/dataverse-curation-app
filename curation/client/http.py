@@ -106,6 +106,98 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     return scheme, (parts.hostname or "").lower(), port
 
 
+def _redirect_becomes_get(status: int, method: str) -> bool:
+    """Whether a redirect rewrites the request to a bodyless GET.
+
+    Mirrors ``requests.Session.rebuild_method``: 303 always (except HEAD),
+    302 for every method except HEAD, and 301 for POST only. 307/308 keep
+    the method and body.
+    """
+    if method == "HEAD":
+        return False
+    if status == 303:
+        return True
+    if status == 302:
+        return True
+    return status == 301 and method == "POST"
+
+
+def _drop_headers(headers: dict[str, str], names: tuple[str, ...]) -> None:
+    """Remove every header whose name matches ``names``, case-insensitively."""
+    lowered = {name.lower() for name in names}
+    for name in list(headers):
+        if name.lower() in lowered:
+            del headers[name]
+
+
+def _request_following_redirects(
+    session: requests.Session,
+    method: str,
+    url: str,
+    *,
+    params: dict[str, str] | None = None,
+    headers: dict[str, str],
+    timeout: float,
+    data: Any = None,
+    json: Any = None,
+) -> requests.Response:
+    """Send a non-GET request, resolving redirects without leaking auth headers.
+
+    ``requests`` follows redirects for POST/PUT itself, but its
+    ``rebuild_auth`` only strips ``Authorization``: ``X-Dataverse-key``
+    survives a cross-origin hop. The request is sent one hop at a time with
+    ``allow_redirects=False`` so the key is dropped as soon as the origin
+    changes, and the method/body rewrite matches requests (303 and 301/302
+    POST become a bodyless GET; 307/308 keep both).
+    """
+    origin = _origin(url)
+    request_headers = dict(headers)
+    next_url = url
+    next_params = params
+    next_method = method.upper()
+    next_data = data
+    next_json = json
+    response: requests.Response | None = None
+    for _ in range(_MAX_REDIRECTS + 1):
+        send = getattr(session, next_method.lower())
+        kwargs: dict[str, Any] = {
+            "params": next_params,
+            "headers": request_headers,
+            "timeout": timeout,
+            "allow_redirects": False,
+        }
+        if next_data is not None:
+            kwargs["data"] = next_data
+        if next_json is not None:
+            kwargs["json"] = next_json
+        response = send(next_url, **kwargs)
+        location = (getattr(response, "headers", None) or {}).get("Location")
+        if response.status_code not in _REDIRECT_STATUSES or not location:
+            return response
+        close = getattr(response, "close", None)
+        if close is not None:
+            close()
+        next_url = urljoin(next_url, str(location))
+        next_params = None
+        if _origin(next_url) != origin:
+            _drop_headers(request_headers, tuple(_SENSITIVE_HEADERS))
+        if _redirect_becomes_get(response.status_code, next_method):
+            next_method = "GET"
+            next_data = None
+            next_json = None
+            # A GET carries no request body: requests drops the entity
+            # headers when it rewrites the method, and so do we.
+            _drop_headers(
+                request_headers,
+                ("Content-Type", "Content-Length", "Transfer-Encoding"),
+            )
+    if response is not None:
+        close = getattr(response, "close", None)
+        if close is not None:
+            close()
+    raise requests.TooManyRedirects(f"Exceeded {_MAX_REDIRECTS} redirects for {url}")
+
+
 def _get_following_redirects(
     session: requests.Session,
     url: str,

@@ -26,6 +26,7 @@ from curation.client.http import (
     _backoff_seconds,
     _error_message,
     _get_following_redirects,
+    _request_following_redirects,
     _retry_wait,
 )
 from curation.client.parsers import (
@@ -577,7 +578,9 @@ class _DownloadsMixin:
             "X-Dataverse-key": self._api_token,
             "Content-Type": "application/json",
         }
-        response = self._session.post(
+        response = _request_following_redirects(
+            self._session,
+            "POST",
             self._api(path),
             params=params,
             headers=headers,

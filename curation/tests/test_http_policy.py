@@ -11,14 +11,18 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 import requests
 
 from curation.client import DataverseClient
 from curation.client.constants import _RETRYABLE_STATUS
-from curation.client.http import _backoff_seconds, _retry_after_seconds
+from curation.client.http import (
+    _backoff_seconds,
+    _request_following_redirects,
+    _retry_after_seconds,
+)
 
 
 class _Response:
@@ -67,19 +71,28 @@ class _Response:
 
 
 class _QueuedSession:
-    """Returns one response per GET and records the headers actually sent."""
+    """Returns one response per request and records what was actually sent."""
 
     def __init__(self, responses: list[_Response]) -> None:
         self._responses = list(responses)
         self.calls: list[dict[str, Any]] = []
 
-    def get(self, url: str, **kwargs: Any) -> _Response:
+    def _record(self, method: str, url: str, kwargs: dict[str, Any]) -> _Response:
         # Copy the headers: the redirect resolver mutates its own dict when
         # the origin changes, and the recorded call must keep what was sent.
-        call = {"url": url, **kwargs}
+        call = {"method": method, "url": url, **kwargs}
         call["headers"] = dict(kwargs.get("headers") or {})
         self.calls.append(call)
         return self._responses.pop(0)
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        return self._record("GET", url, kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> _Response:
+        return self._record("POST", url, kwargs)
+
+    def put(self, url: str, **kwargs: Any) -> _Response:
+        return self._record("PUT", url, kwargs)
 
 
 def _client(session: _QueuedSession, token: str = "secret-token") -> DataverseClient:
@@ -153,6 +166,103 @@ def test_cross_host_redirect_drops_the_api_key_for_streams(tmp_path: Path) -> No
     assert dest.read_bytes() == b"zip-bytes"
     assert "X-Dataverse-key" not in session.calls[1]["headers"]
     assert session.calls[1]["allow_redirects"] is False
+
+
+def test_cross_host_redirect_drops_the_api_key_for_post() -> None:
+    session = _QueuedSession(
+        [
+            _Response(307, headers={"Location": "https://elsewhere.test/ingest"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    response = _request_following_redirects(
+        cast(requests.Session, session),
+        "POST",
+        "https://demo.test/api/access/dataset/:persistentId",
+        params={"persistentId": "doi:1"},
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+        },
+        json={"guestbookResponse": {}},
+        timeout=5,
+    )
+
+    assert response.status_code == 200
+    assert session.calls[0]["headers"]["X-Dataverse-key"] == "secret-token"
+    assert session.calls[0]["json"] == {"guestbookResponse": {}}
+    assert "X-Dataverse-key" not in session.calls[1]["headers"]
+    # A 307 keeps the method and body; only the auth header must not follow.
+    assert session.calls[1]["method"] == "POST"
+    assert session.calls[1]["json"] == {"guestbookResponse": {}}
+    assert session.calls[1]["params"] is None
+    assert session.calls[1]["allow_redirects"] is False
+
+
+def test_same_host_redirect_keeps_the_api_key_for_put() -> None:
+    session = _QueuedSession(
+        [
+            _Response(307, headers={"Location": "/api/datasets/moved/curationStatus"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        "PUT",
+        "https://demo.test/api/datasets/42/curationStatus",
+        params={"label": "Approved"},
+        headers={"X-Dataverse-key": "secret-token"},
+        timeout=5,
+    )
+
+    assert session.calls[1]["method"] == "PUT"
+    assert session.calls[1]["headers"]["X-Dataverse-key"] == "secret-token"
+    assert session.calls[1]["url"] == "https://demo.test/api/datasets/moved/curationStatus"
+
+
+def test_303_redirect_rewrites_post_to_a_bodyless_get() -> None:
+    session = _QueuedSession(
+        [
+            _Response(303, headers={"Location": "/api/result"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        "POST",
+        "https://demo.test/api/ingest",
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+        },
+        json={"guestbookResponse": {}},
+        timeout=5,
+    )
+
+    assert session.calls[1]["method"] == "GET"
+    assert "json" not in session.calls[1]
+    assert "Content-Type" not in session.calls[1]["headers"]
+    # Same origin: the key still follows the rewritten GET.
+    assert session.calls[1]["headers"]["X-Dataverse-key"] == "secret-token"
+
+
+def test_curation_label_put_is_redirect_safe() -> None:
+    session = _QueuedSession(
+        [
+            _Response(307, headers={"Location": "https://elsewhere.test/curationStatus"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+    client = _client(session)
+
+    assert client.set_curation_label("42", "Approved") is True
+
+    assert session.calls[0]["method"] == "PUT"
+    assert session.calls[0]["allow_redirects"] is False
+    assert "X-Dataverse-key" not in session.calls[1]["headers"]
 
 
 # -- retry statuses ----------------------------------------------------------

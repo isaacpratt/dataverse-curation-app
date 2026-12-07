@@ -34,6 +34,7 @@ from curation.client.http import (
     _backoff_seconds,
     _error_message,
     _get_following_redirects,
+    _request_following_redirects,
     _retry_wait,
 )
 from curation.client.parsers import (
@@ -1144,7 +1145,9 @@ class DataverseClient(_DownloadsMixin):
         params["label"] = label
         try:
             start = time.monotonic()
-            response = self._session.put(
+            response = _request_following_redirects(
+                self._session,
+                "PUT",
                 self._api(path),
                 params=params,
                 headers=self._headers(),

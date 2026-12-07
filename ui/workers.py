@@ -733,7 +733,8 @@ class DownloadWorker(QThread):
     # (unknown size) leaves the ring indeterminate.
     progressFraction = Signal(float)
     # Post-download checksum verification, run on this worker (never the GUI
-    # thread): (ok, problems, warnings). Emitted after `finished`.
+    # thread): (ok, problems, warnings). Emitted before `finished`, while the
+    # worker is still alive; the UI deletes the worker on `finished`.
     verified = Signal(bool, list, list)
 
     def __init__(
@@ -807,10 +808,12 @@ class DownloadWorker(QThread):
                 self.progressFraction.emit(1.0)
             except Exception:
                 pass
-            self.finished.emit(staged)
             # Verify the staged files against the inventory checksums on this
-            # worker thread. The inventory is served from the short-lived
-            # cache, so this usually costs no network call.
+            # worker thread, before `finished`: the UI drops a `finished`
+            # worker (deleteLater), so a later verify could run on a deleted
+            # thread and its result would never reach the curator. The
+            # inventory is served from the short-lived cache, so this usually
+            # costs no network call.
             ok: bool = True
             problems: list[str] = []
             warnings: list[str] = []
@@ -823,6 +826,7 @@ class DownloadWorker(QThread):
                 self.verified.emit(ok, list(problems), list(warnings))
             except Exception:
                 pass
+            self.finished.emit(staged)
         except DownloadCancelled:
             self.cancelled.emit()
         except Exception as exc:

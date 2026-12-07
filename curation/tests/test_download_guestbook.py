@@ -129,6 +129,7 @@ def test_guestbook_response_is_posted_then_signed_url_streamed(tmp_path: Path) -
     assert kwargs["params"] == {"persistentId": PID}
     assert kwargs["json"] == {"guestbookResponse": answers}
     assert kwargs["headers"]["X-Dataverse-key"] == "token"
+    assert kwargs["allow_redirects"] is False, "the POST is resolved one hop at a time"
     assert session.gets[0][0] == signed, "the signed URL, not the API path"
 
 

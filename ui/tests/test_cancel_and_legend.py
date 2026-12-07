@@ -120,6 +120,42 @@ def test_worker_cancel_before_start_never_touches_network(qapp, tmp_path):
     assert hits == ["cancelled"], f"expected cancelled only, got {hits}"
 
 
+def test_worker_verifies_before_finished(qapp, tmp_path, monkeypatch):
+    """The worker must still exist while it verifies (dv-t5b7 audit).
+
+    The detail page connects ``finished`` to ``deleteLater`` and drops the
+    worker from the live set, so a verify emitted after ``finished`` could
+    run on a deleted QThread and its result would never reach the curator.
+    """
+    events: list[str] = []
+
+    class _FakeManager:
+        def __init__(self, _client, _workspace):
+            pass
+
+        def quote(self, _pid):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(total_size_bytes=10, missing=[], fully_staged=False)
+
+        def approve_and_download(self, _pid, **_kwargs):
+            events.append("download")
+            return tmp_path / "staged"
+
+        def verify(self, _pid):
+            events.append("verify")
+            return True, [], []
+
+    monkeypatch.setattr("curation.download_manager.DownloadManager", _FakeManager)
+    worker = DownloadWorker(cast(DataverseClient, object()), tmp_path, "doi:10.5072/FK2/W3")
+    worker.verified.connect(lambda *_args: events.append("verified"))
+    worker.finished.connect(lambda *_args: events.append("finished"))
+
+    worker.run()
+
+    assert events == ["download", "verify", "verified", "finished"], events
+
+
 def test_log_legend_is_a_single_selectable_label_with_coloured_spans(win, qapp):
     import re
 
