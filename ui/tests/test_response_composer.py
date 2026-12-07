@@ -473,7 +473,21 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         anchored = anchor[1]
         assert anchored is target
         composer.set_collapsed(True)
-        QTest.qWait(400)  # let the reflow and the re-anchor settle
+        # Wait for the reflow and the re-anchor to settle: the row must be
+        # back at the viewport top and stay there. A fixed wait cannot do
+        # this, because the reflow spans several event-loop turns and the
+        # settle loop re-anchors on its own timer.
+        at_top = False
+        for _ in range(500):
+            y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+            if abs(y) > 2:
+                at_top = False
+            elif at_top:
+                break
+            else:
+                at_top = True
+            QTest.qWait(10)
+            qapp.processEvents()
         y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
         assert abs(y) <= 2, f"anchored row moved {y}px after collapsing"
     finally:
