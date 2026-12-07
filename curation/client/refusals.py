@@ -272,12 +272,6 @@ def classify_refusal(path: str, status: int, body: str = "") -> Refusal:  # noqa
     )
 
 
-def _refusal(path: str, status: int, body: str = "") -> tuple[str, str]:
-    """Backward-compatible ``(code, expected reason)`` view of the classifier."""
-    info = classify_refusal(path, status, body)
-    return info.code, info.reason if info.expected else ""
-
-
 def expected_api_reason(path: str, status: int, body: str = "") -> str:
     """Why this refusal is an expected answer ("" = an unexpected error)."""
     try:

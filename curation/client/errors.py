@@ -27,8 +27,8 @@ def annotate_refusal(
 ) -> Exception:
     """Attach one classifier result to an exception, preserving its type/response.
 
-    ``refusal_code``, ``refusal_reason``, ``refusal_action`` and
-    ``refusal_detail`` are consumed by the dashboard and detail views. With
+    ``refusal_code``, ``refusal_action`` and ``refusal_detail`` are
+    consumed by the dashboard and detail views. With
     ``decorate=True`` the original exception text gains the safe reason/action
     and support code, so a worker that can only emit a string still shows the
     user what to do next. The original response remains attached throughout.
@@ -40,7 +40,6 @@ def annotate_refusal(
         detail = _error_message(resp) if resp is not None else ""
         info = classify_refusal(path, status, body)
         exc.refusal_code = info.code  # type: ignore[attr-defined]
-        exc.refusal_reason = info.reason  # type: ignore[attr-defined]
         exc.refusal_action = info.action  # type: ignore[attr-defined]
         exc.refusal_detail = detail  # type: ignore[attr-defined]
         exc.refusal_expected = info.expected  # type: ignore[attr-defined]

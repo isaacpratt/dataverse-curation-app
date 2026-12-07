@@ -33,11 +33,10 @@ _RETRY_ATTEMPTS = 3
 # not watch a frozen request for minutes because a proxy sent a bad value.
 _MAX_RETRY_AFTER = 30.0
 
-# Refusal classification substrings (used by _refusal / expected_api_reason).
+# Refusal classification substrings (used by the classifier).
 _REFUSAL_VERSIONS = "/versions/"
 _REFUSAL_COMPARE = "/compare/"
 
 # Version specifiers probed for one dataset, in the order the app asks.
 _VERSION_DRAFT = ":draft"
 _VERSION_PUBLISHED = ":latest-published"
-_VERSION_LATEST = ":latest"
