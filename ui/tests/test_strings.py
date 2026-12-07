@@ -305,6 +305,9 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "no space": "destructive-failure classifier token (never shown)",
         "errno 28": "destructive-failure classifier token (never shown)",
         "errno 13": "destructive-failure classifier token (never shown)",
+        "local download timestamps unavailable (": "Log line prefix for a best-effort local-state read",
+        "local columns refresh failed (": "Log line prefix for a best-effort local-state read",
+        "dashboard cache save failed (": "Log line prefix for a best-effort cache write",
     },
     "ui/dataset/header_section.py": {
         "<a href='": "rich-text link markup",

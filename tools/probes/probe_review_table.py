@@ -1,11 +1,17 @@
-"""Probe: every rules-table row has one shape (dv-7zv).
+"""Probe: every rules-table row has one shape (dv-7zv, dv-qxpu).
 
 Builds the real Review configuration page on a temp workspace and checks
 the rules table's geometry at two window sizes: three columns in Field |
-Level | Check order with no header band, both dropdowns 32px high and
-vertically centred in their 40px row (4px above, 4px below), every row the
-same height, and no horizontal scrollbar at 1440x900 or 960x720. It also
-saves a screenshot of each size to eyeball.
+Level | Check order with no header band, both dropdown faces 32px high and
+vertically centred in their 40px row (4px above, 4px below, 8px either
+side), every row the same height, and no horizontal scrollbar at 1440x900
+or 960x720.
+
+dv-qxpu moved the dropdowns out of the rows: the table paints each closed
+face through one shared prototype per column and builds a single editor
+only while a cell is edited, so the probe opens the same editor the user
+gets and measures it against the cell rect. It also counts the combos the
+built page owns: two paint faces and nothing else until an edit starts.
 
 Run: python tools/probes/probe_review_table.py
 """
@@ -26,13 +32,58 @@ def _rows(view):
     return list(view._iter_rows())
 
 
-def _combo(view, item, column):
-    return view._cell_combo(item, column)
+def _field_rows(view):
+    return [item for item in _rows(view) if view._row_data(item).get("kind") == "field"]
+
+
+def _check_editor_geometry(view, rows, app, report) -> None:
+    """Every field cell opens a 32px editor inset by the same margins."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from ui.review_config import _CELL_H_MARGIN, _CELL_V_MARGIN
+
+    def _flush_deletes() -> None:
+        app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    tree = view._field_tree
+    missing, bad_height, bad_gap = [], [], []
+    for item in rows:
+        for column in (1, 2):
+            combo = view._open_cell_editor(item, column)
+            if combo is None:
+                missing.append((tree.indexOfTopLevelItem(item), column))
+                continue
+            rect = tree.visualRect(tree.indexFromItem(item, column))
+            if combo.height() != 32:
+                bad_height.append(combo.height())
+            above = combo.geometry().top() - rect.top()
+            below = rect.bottom() - combo.geometry().bottom()
+            left = combo.geometry().left() - rect.left()
+            right = rect.right() - combo.geometry().right()
+            if (above, below) != (_CELL_V_MARGIN, _CELL_V_MARGIN):
+                bad_gap.append(("vertical", above, below))
+            if (left, right) != (_CELL_H_MARGIN, _CELL_H_MARGIN):
+                bad_gap.append(("horizontal", left, right))
+            view._close_cell_editor()
+            _flush_deletes()
+    report.check(not missing, "every field row can open both editors", f"missing={missing[:4]}")
+    report.check(not bad_height, "every editor is 32px high", f"heights={sorted(set(bad_height))}")
+    report.check(
+        not bad_gap,
+        "every editor sits 4px above/below and 8px either side of its cell",
+        f"gaps={sorted(set(bad_gap))[:4]}",
+    )
 
 
 def main() -> int:
     app, cfg = boot()
-    from ui.review_config import _CELL_V_MARGIN
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QComboBox
+
+    def _flush_deletes() -> None:
+        app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     view = None
     report = Report("review rules table")
@@ -59,47 +110,65 @@ def main() -> int:
             "no reset control and no saved column layout",
         )
 
-        rows = _rows(view)
+        rows = _field_rows(view)
         report.check(len(rows) > 10, "the field rows are built", f"rows={len(rows)}")
 
-        bad_gap, bad_height, missing = [], [], []
-        for item in rows:
-            for column in (1, 2):
-                host = tree.itemWidget(item, column)
-                combo = _combo(view, item, column)
-                if host is None or combo is None:
-                    missing.append((tree.indexOfTopLevelItem(item), column))
-                    continue
-                if combo.height() != 32:
-                    bad_height.append(combo.height())
-                above = combo.geometry().top()
-                below = host.height() - (combo.geometry().top() + combo.height())
-                if above != _CELL_V_MARGIN or below != _CELL_V_MARGIN:
-                    bad_gap.append((above, below))
-        report.check(not missing, "every row carries both dropdowns", f"missing={missing[:4]}")
+        # dv-qxpu: building the page must not build a combo per row. Two
+        # shared paint faces (Level, Check) are all that exists until an
+        # editor opens.
+        built = tree.viewport().findChildren(QComboBox)
         report.check(
-            not bad_height, "every dropdown is 32px high", f"heights={sorted(set(bad_height))}"
+            len(built) == 2,
+            "the built table carries only the two shared paint faces",
+            f"combos={len(built)}",
         )
         report.check(
-            not bad_gap,
-            "every dropdown sits 4px above and 4px below its row cell",
-            f"gaps={sorted(set(bad_gap))[:4]}",
+            all(tree.itemWidget(item, column) is None for item in rows for column in (1, 2)),
+            "no row hosts a permanent cell widget",
+        )
+
+        _check_editor_geometry(view, rows, app, report)
+
+        # One editor at a time: opening the Check editor releases Level.
+        sample = rows[0]
+        level = view._open_cell_editor(sample, 1)
+        check = view._open_cell_editor(sample, 2)
+        report.check(level is not None and check is not None, "a cell opens its editor")
+        report.check(
+            view._cell_combo(sample, 1) is None and view._cell_combo(sample, 2) is check,
+            "opening a second cell releases the first editor",
+        )
+        view._close_cell_editor()
+        _flush_deletes()
+        report.check(
+            len(tree.viewport().findChildren(QComboBox)) == 2,
+            "closing the editor leaves only the two paint faces",
         )
 
         heights = {tree.visualItemRect(item).height() for item in rows if not item.isHidden()}
-        report.check(heights == {40}, "every row is 40px tall", f"heights={sorted(heights)}")
+        report.check(
+            heights == {40},
+            "every row is 40px tall",
+            f"heights={sorted(heights)}",
+        )
 
-        # No dropdown elides its own text: the column is measured from the
+        # No face elides its own text: the column is measured from the
         # widest item plus the themed chrome, not from the current one.
         elided = []
-        for item in rows:
-            for column in (1, 2):
-                combo = _combo(view, item, column)
-                if combo is not None and combo.width() < combo.sizeHint().width():
-                    elided.append((combo.currentText(), combo.width(), combo.sizeHint().width()))
+        for column in (1, 2):
+            face = view._cell_delegate._faces.get(column)
+            if face is None:
+                elided.append((column, "no painted face"))
+                continue
+            for index in range(face.count()):
+                face.setCurrentIndex(index)
+                hint = face.sizeHint().width()
+                if face.width() < hint:
+                    elided.append((column, face.currentText(), face.width(), hint))
+            face.setCurrentIndex(0)
         report.check(
             not elided,
-            "no dropdown elides its text",
+            "no painted face elides its text",
             f"first={elided[:3]}",
         )
 
@@ -124,6 +193,7 @@ def main() -> int:
             print(f"  [note] screenshot: {path}")
     finally:
         if view is not None:
+            view._close_cell_editor()
             view.deleteLater()
             _pump(app, 2)
     return report.finish()

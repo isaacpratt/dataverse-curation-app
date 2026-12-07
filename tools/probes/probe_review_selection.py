@@ -1,9 +1,11 @@
 """Probe: hover never paints a chosen-row band in the rules table (dv-ud0).
 
-Selects row A, hovers row B (its text, its level combo and its check combo),
-and checks that the pointer leaves no row band behind while row A keeps the
-selected face and stays the row the Response pane edits. Saves a screenshot
-with row B hovered to eyeball.
+Selects row A, hovers row B (its field name and both painted dropdown
+faces), and checks that the pointer leaves no row band behind while row A
+keeps the selected face and stays the row the Response pane edits. The
+faces are painted by the delegate (dv-qxpu), not child widgets, so the
+hover targets are viewport coordinates. Saves a screenshot with row B
+hovered to eyeball.
 
 Run: python tools/probes/probe_review_selection.py
 """
@@ -63,19 +65,16 @@ def main() -> int:
     for _ in range(4):
         app.processEvents()
 
-    # Hover the other row's text and both of its dropdowns.
-    for target in (
-        tree.viewport(),
-        page._cell_combo(hovered, 1),
-        page._cell_combo(hovered, 2),
-    ):
-        if target is tree.viewport():
-            point = tree.visualItemRect(hovered).center()
-        else:
-            point = target.rect().center()
-        QTest.mouseMove(target, pos=point)
+    # Hover the other row's text and both of its painted dropdown faces.
+    for column in (0, 1, 2):
+        rect = tree.visualRect(tree.indexFromItem(hovered, column))
+        QTest.mouseMove(tree.viewport(), pos=rect.center())
         for _ in range(4):
             app.processEvents()
+        report.check(
+            page._cell_combo(hovered, column) is None,
+            f"hovering column {column} opens no editor",
+        )
 
     report.check(
         page._sel_key == chosen,
@@ -99,9 +98,9 @@ def main() -> int:
     origin = tree.viewport().mapTo(tree, QPoint(0, 0))
 
     def _band_pixels(rect):
-        # The combo widgets covering a field row paint over its vertical
-        # middle, so sample the exposed gutter at top+2 / bottom-2 where the
-        # real selection band shows through.
+        # The painted dropdown faces cover the row's vertical middle in
+        # columns 1 and 2; this samples the Field cell's gutter at top+2 /
+        # bottom-2 where the real selection band shows through.
         out = []
         x = origin.x() + rect.left() + 4
         for y in (origin.y() + rect.top() + 2, origin.y() + rect.bottom() - 2):
