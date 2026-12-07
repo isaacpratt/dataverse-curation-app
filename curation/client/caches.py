@@ -18,6 +18,17 @@ from typing import Any
 from curation.client.parsers import top_level_collection
 from curation.config import base_url_key
 
+
+def _warn_failure(operation: str, exc: BaseException) -> None:
+    """Record a cache failure without breaking the caller (never logs tokens)."""
+    try:
+        from curation.applog import get_app_log
+
+        get_app_log().warn(f"{operation} failed ({type(exc).__name__})")
+    except Exception:
+        pass
+
+
 # Authenticated-identity cache: (base_url, token fingerprint) -> /api/users/:me data.
 # Keyed by a SHA-256 fingerprint, never the token itself. Successes only —
 # a failure (bad token, network) returns None and retries next time.
@@ -161,7 +172,8 @@ def read_allowed_labels_cache(
         clean = [str(lbl) for lbl in labels if str(lbl).strip()]
         set_cached_allowed_labels(base_url, collection, clean, api_token)
         return clean
-    except Exception:
+    except Exception as exc:
+        _warn_failure("allowed-labels cache read", exc)
         return None
 
 
@@ -195,8 +207,8 @@ def write_allowed_labels_cache(
         }
         _write_json_atomic(path, raw)
         set_cached_allowed_labels(base_url, collection, clean, api_token)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("allowed-labels cache write", exc)
 
 
 # -- metadata blocks (field catalog broadcast by Dataverse) -------------------
@@ -262,7 +274,8 @@ def read_metadata_fields_cache(workspace: Path, base_url: str) -> list[dict[str,
         clean = [dict(f) for f in fields if isinstance(f, dict) and f.get("field")]
         set_cached_metadata_fields(base_url, clean)
         return clean
-    except Exception:
+    except Exception as exc:
+        _warn_failure("metadata-fields cache read", exc)
         return None
 
 
@@ -285,8 +298,8 @@ def write_metadata_fields_cache(
         }
         _write_json_atomic(path, raw)
         set_cached_metadata_fields(base_url, clean)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("metadata-fields cache write", exc)
 
 
 # -- file inventory (per dataset/version) ------------------------------------
@@ -385,8 +398,10 @@ def invalidate_inventory_cache(
                 if pid and marker_key[2] != pid:
                     continue
                 _INVENTORY_VERSION_MARKERS.pop(marker_key, None)
-    except Exception:
-        pass
+    except Exception as exc:
+        # A failed invalidation means a stale inventory can keep serving; say
+        # so instead of vanishing (dv-8ih1).
+        _warn_failure("inventory cache invalidation", exc)
 
 
 def note_inventory_version(

@@ -29,6 +29,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+
+def _warn_failure(operation: str, exc: BaseException) -> None:
+    """Record a best-effort persistence failure without breaking the caller.
+
+    Persistence helpers below keep their "never raises" contract, but a
+    failed write must not vanish: the app log says which operation failed
+    and the exception's type. Paths are deliberately left out of the line.
+    """
+    try:
+        from curation.applog import get_app_log
+
+        get_app_log().warn(f"{operation} failed ({type(exc).__name__})")
+    except Exception:
+        pass
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS datasets (
     persistent_id TEXT PRIMARY KEY,
@@ -564,9 +580,13 @@ _UI_PREFS_NAME = "ui_prefs.json"
 
 def read_ui_pref(workspace: Path, key: str, default: Any = None) -> Any:
     """One UI preference from <workspace>/ui_prefs.json (never raises)."""
+    path = Path(workspace) / _UI_PREFS_NAME
     try:
-        raw = json.loads((Path(workspace) / _UI_PREFS_NAME).read_text(encoding="utf-8"))
-    except Exception:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except Exception as exc:
+        _warn_failure("ui preference read", exc)
         return default
     if not isinstance(raw, dict):
         return default
@@ -586,8 +606,8 @@ def write_ui_pref(workspace: Path, key: str, value: Any) -> None:
             raw = {}
         raw[key] = value
         _atomic_write_json(path, raw)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("ui preference write", exc)
 
 
 def read_size_cache(workspace: Path) -> dict[str, dict[str, Any]]:
@@ -627,8 +647,8 @@ def write_size_entry(workspace: Path, persistent_id: str, size_bytes: int, file_
             raw = {}
         raw[persistent_id] = {"size": int(size_bytes or 0), "files": int(file_count or 0)}
         _atomic_write_json(path, raw)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("size cache write", exc)
 
 
 def _table_layout_path(workspace: Path) -> Path:
@@ -726,8 +746,8 @@ def save_table_state(workspace: Path, name: str, header: Any) -> None:
             pass
         raw[name] = entry
         _atomic_write_json(path, raw)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("table layout save", exc)
 
 
 def snapshot_table_view(header: Any) -> dict[str, Any]:
@@ -764,8 +784,8 @@ def snapshot_table_view(header: Any) -> dict[str, Any]:
                 snap["sort_shown"] = True
         except Exception:
             pass
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("table view snapshot", exc)
     return snap
 
 
@@ -855,8 +875,8 @@ def apply_table_view(  # noqa: C901 - grandfathered; complexity burns down as dv
                             pass
             except Exception:
                 pass
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("table view apply", exc)
 
 
 def clear_table_state(workspace: Path, name: str) -> None:
@@ -867,7 +887,8 @@ def clear_table_state(workspace: Path, name: str) -> None:
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            _warn_failure("table layout read", exc)
             return
         if not isinstance(raw, dict) or name not in raw:
             return
@@ -876,8 +897,8 @@ def clear_table_state(workspace: Path, name: str) -> None:
         except Exception:
             return
         _atomic_write_json(path, raw)
-    except Exception:
-        pass
+    except Exception as exc:
+        _warn_failure("table layout clear", exc)
 
 
 def remap_table_layout_entry(

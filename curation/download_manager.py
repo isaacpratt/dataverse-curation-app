@@ -152,8 +152,10 @@ class DownloadManager:
                             staged_sizes.setdefault(p.name, []).append(sz)
                     except Exception:
                         continue
-        except Exception:
-            pass
+        except OSError as exc:
+            from curation.applog import get_app_log
+
+            get_app_log().warn(f"staged-files scan incomplete ({type(exc).__name__})")
         missing: list[Any] = []
         if not isinstance(inv, list):
             return []

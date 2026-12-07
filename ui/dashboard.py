@@ -192,7 +192,9 @@ def _access_facts(ds: dict[str, Any]) -> tuple[str, str]:
                 str(curation.get("reason") or "not_under_curation"),
                 str(curation.get("detail") or ""),
             )
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
+        # One malformed row must not blank the whole queue; the shapes above
+        # are the only ones this projection understands.
         pass
     return "", ""
 
@@ -353,8 +355,10 @@ def _local_downloaded_batch(workspace: Path, pids: list[str]) -> dict[str, str]:
                     out[pid] = _system_datetime_text(staged.stat().st_mtime)
             except OSError:
                 continue
-    except Exception:
-        pass
+    except Exception as exc:
+        from curation.applog import get_app_log
+
+        get_app_log().warn(f"local download timestamps unavailable ({type(exc).__name__})")
     return out
 
 
@@ -1867,8 +1871,10 @@ class DashboardView(QWidget):
             attach_follow_ups(self._all_datasets, local_follow_ups(Path(ws)))
             self._apply_size_cache(self._all_datasets)
             self._apply_filter()
-        except Exception:
-            pass
+        except Exception as exc:
+            from curation.applog import get_app_log
+
+            get_app_log().warn(f"local columns refresh failed ({type(exc).__name__})")
 
     def _merge_row_labels(self) -> None:
         """Union row-carried labels into the filter set (fresh pull, not stale).
@@ -1971,8 +1977,10 @@ class DashboardView(QWidget):
                     ws, self._dashboard_cache_key(), datasets, self._curation_labels
                 )
                 self._shown_cache_key = self._dashboard_cache_key()
-            except Exception:
-                pass
+            except Exception as exc:
+                from curation.applog import get_app_log
+
+                get_app_log().warn(f"dashboard cache save failed ({type(exc).__name__})")
             self._refresh_btn.setEnabled(True)
             self._apply_filter()
             # Change-only summary (replaces the old "Received N" line).
