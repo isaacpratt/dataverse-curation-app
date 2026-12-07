@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -75,10 +76,23 @@ class DoctorReport:
         return 0 if self.ok else 1
 
 
+# Header-shaped / query-shaped secrets, the same shapes the applog
+# redaction targets. Deliberately not the "token = ..." kv pattern: it
+# would mangle ordinary copy that merely mentions the word "token".
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(X-Dataverse-key['\":\s=]+)([^\s'\"&]+)", re.IGNORECASE), r"\1***"),
+    (re.compile(r"(Authorization['\":\s=]+[Bb]earer\s+)([^\s'\"&]+)", re.IGNORECASE), r"\1***"),
+    (re.compile(r"([?&](?:key|token|api_key)=)[^&\s]*", re.IGNORECASE), r"\1***"),
+)
+
+
 def _redact(text: str, secret: str) -> str:
     """Remove a token from any message we might print."""
     if secret and text:
-        return text.replace(secret, "***")
+        text = text.replace(secret, "***")
+    # Defence in depth: redact header-shaped / query-shaped secrets too.
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -233,7 +247,7 @@ def _classify_identity_response(
     )
 
 
-def _check_workspace(workspace: Path) -> DoctorCheck:
+def _check_workspace(workspace: Path | None) -> DoctorCheck:
     """Check the workspace exists, is a folder and accepts a write."""
     if not workspace:
         return DoctorCheck(
@@ -309,6 +323,11 @@ def run_doctor(
         if base_url:
             cfg.dataverse.base_url = normalise_base_url(base_url, "--dataverse")
     except ValueError as exc:
+        # The checklist contract (docs/reference/cli.md) is one row for
+        # each of Configuration, Authentication, Workspace, Optional
+        # libraries. Without a loadable config there is no token and no
+        # workspace, so those rows fail with their "not configured"
+        # detail instead of being skipped.
         return DoctorReport(
             checks=[
                 DoctorCheck(
@@ -318,6 +337,8 @@ def run_doctor(
                     "fix config.json (or pass a valid --config/--dataverse), "
                     "then run --doctor again.",
                 ),
+                _check_authentication("", "", probe),
+                _check_workspace(None),
                 _check_libraries(module_available),
             ]
         )

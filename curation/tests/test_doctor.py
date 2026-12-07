@@ -148,7 +148,37 @@ def test_unreadable_config_reports(tmp_path):
     config = _by_name(report, "Configuration")
     assert not config.ok
     assert "config unreadable" in config.detail
+    # The checklist contract: one row for each of Configuration,
+    # Authentication, Workspace and Optional libraries.
+    assert [check.name for check in report.checks] == [
+        "Configuration",
+        "Authentication",
+        "Workspace",
+        "Optional libraries",
+    ]
+    auth = _by_name(report, "Authentication")
+    assert not auth.ok
+    assert "no API token is configured" in auth.detail
+    workspace = _by_name(report, "Workspace")
+    assert not workspace.ok
+    assert "no workspace is configured" in workspace.detail
     assert report.exit_code == 1
+
+
+def test_header_shaped_secrets_are_redacted(tmp_path):
+    token = "super-secret-token"
+    path = _config(tmp_path)
+
+    def _leaky(*_args):
+        raise requests.ConnectionError(
+            f"GET https://example.org/api/users/me?X-Dataverse-key: {token} "
+            f"Authorization: Bearer {token}"
+        )
+
+    report = doctor.run_doctor(path, probe=_leaky, module_available=_all_modules)
+    text = doctor.format_report(report)
+    assert token not in text
+    assert "***" in text
 
 
 def test_main_doctor_returns_report_exit_code(monkeypatch, capsys, tmp_path):
