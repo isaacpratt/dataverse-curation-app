@@ -537,8 +537,9 @@ class DashboardView(QWidget):
         # pull (refreshed on every reload; cached per instance on disk).
         self._curation_labels: list[str] = []
         self._curation_labels_cached: bool = False
-        # Bulk "Run checks for visible rows" (dv-9m2): at most the painting
-        # window is enqueued, never the full crawl. The worker is a
+        # Bulk "Run checks for visible rows" (dv-9m2): the visible rows
+        # are enqueued (capped at the painting window only on the
+        # non-virtual fallback). The worker is a
         # sequential file-checks pass; a second trigger while it runs asks
         # to cancel instead of starting an overlapping batch.
         self._bulk_worker: BulkCheckWorker | None = None
@@ -1571,7 +1572,11 @@ class DashboardView(QWidget):
         menu.exec(pos)
 
     def _visible_check_jobs(self) -> list[tuple[str, str]]:
-        """pid+title of the rows the table paints, capped at the painting window."""
+        """pid+title of the rows the table paints.
+
+        Only the non-virtual fallback caps at the painting window; the
+        default virtual path keeps every painted row.
+        """
         jobs = []
         visible = getattr(self, "_datasets", [])
         if not self._use_virtual_queue():
@@ -1586,7 +1591,8 @@ class DashboardView(QWidget):
         """Build the queue's right-click menu (dv-9m2).
 
         One item while idle: bulk-run file checks for the visible rows
-        (the painting window, never beyond). While a bulk run is in
+        (the painting window is the cap only on the non-virtual
+        fallback). While a bulk run is in
         flight, the same menu offers to cancel it.
         """
         menu = QMenu(self)
@@ -1608,15 +1614,14 @@ class DashboardView(QWidget):
     def _enqueue_visible_checks(self) -> None:
         """Enqueue the visible rows for a bulk file-checks pass.
 
-        Capped at the painting window by construction; the enqueued count
-        is logged. The worker runs sequentially in the background and
+        The enqueued count is logged. The worker runs sequentially in
+        the background and
         writes each report to the same checks-report.json the detail view
         auto-loads — open the dataset afterwards and the results are
         already there.
         """
         jobs = self._visible_check_jobs()
         count = len(jobs)
-        self._bulk_enqueued = list(jobs)
         try:
             from curation.applog import get_app_log
 
@@ -1627,7 +1632,11 @@ class DashboardView(QWidget):
         if not jobs:
             return
         if self._bulk_worker is not None:
+            # A bulk run is already in flight; its recorded selection
+            # stays authoritative.
             return
+        # Record the selection only when the jobs are actually enqueued.
+        self._bulk_enqueued = list(jobs)
         self._bulk_worker = BulkCheckWorker(jobs, self._config.app.workspace, self)
         self._bulk_worker.progress.connect(self._progress.setText)
         self._bulk_worker.progressFraction.connect(self._on_bulk_fraction)
