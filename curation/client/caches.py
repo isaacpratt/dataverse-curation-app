@@ -50,6 +50,25 @@ def _me_cache_key(base_url: str, api_token: str) -> tuple[str, str]:
     return (base, fp)
 
 
+# Serializes the disk caches' read-modify-write cycles across threads.
+# Worker threads (e.g. the metadata-blocks prefetch and the labels fetch)
+# can otherwise both read the file, merge their own slot, and write —
+# the second write then drops the first writer's slot. One lock for both
+# cache files: writes are rare and both files are tiny.
+_DISK_CACHE_LOCK = threading.Lock()
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    """Best-effort read of a JSON object cache file; {} on any problem."""
+    try:
+        if not path.exists():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     """Replace a JSON cache atomically, leaving the old file intact on failure."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,21 +210,17 @@ def write_allowed_labels_cache(
     """
     try:
         path = Path(workspace) / _ALLOWED_LABELS_FILE
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        except Exception:
-            raw = {}
-        if not isinstance(raw, dict):
-            raw = {}
         clean = [str(lbl) for lbl in (labels or []) if str(lbl).strip()]
-        raw[_allowed_labels_disk_key(base_url, collection, api_token)] = {
-            "labels": clean,
-            "collection": (collection or "").strip(),
-            "probed": True,
-            "v": 2,
-            "fetched_at": time.time(),
-        }
-        _write_json_atomic(path, raw)
+        with _DISK_CACHE_LOCK:
+            raw = _read_json_object(path)
+            raw[_allowed_labels_disk_key(base_url, collection, api_token)] = {
+                "labels": clean,
+                "collection": (collection or "").strip(),
+                "probed": True,
+                "v": 2,
+                "fetched_at": time.time(),
+            }
+            _write_json_atomic(path, raw)
         set_cached_allowed_labels(base_url, collection, clean, api_token)
     except Exception as exc:
         _warn_failure("allowed-labels cache write", exc)
@@ -285,18 +300,14 @@ def write_metadata_fields_cache(
     """Atomically persist a successful instance field catalog (best-effort)."""
     try:
         path = Path(workspace) / _METADATABLOCKS_FILE
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        except Exception:
-            raw = {}
-        if not isinstance(raw, dict):
-            raw = {}
         clean = [dict(f) for f in (fields or []) if isinstance(f, dict) and f.get("field")]
-        raw[_metadatablocks_disk_key(base_url)] = {
-            "fields": clean,
-            "fetched_at": time.time(),
-        }
-        _write_json_atomic(path, raw)
+        with _DISK_CACHE_LOCK:
+            raw = _read_json_object(path)
+            raw[_metadatablocks_disk_key(base_url)] = {
+                "fields": clean,
+                "fetched_at": time.time(),
+            }
+            _write_json_atomic(path, raw)
         set_cached_metadata_fields(base_url, clean)
     except Exception as exc:
         _warn_failure("metadata-fields cache write", exc)
