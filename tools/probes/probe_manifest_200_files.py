@@ -47,6 +47,25 @@ def _row_names(tree) -> list[str]:
     return names
 
 
+def _rows_in_viewport(tree) -> int:
+    """Count model rows whose visual rect intersects the tree viewport.
+
+    This is the real "laid out" check: a row hidden by a fixed window
+    (clipped outside the viewport) is not the same as a row missing
+    from the model.
+    """
+    model = tree.model()
+    if model is None:
+        return 0
+    viewport = tree.viewport()
+    count = 0
+    for row in range(model.rowCount()):
+        rect = tree.visualRect(model.index(row, 0))
+        if rect.top() < viewport.height() and rect.bottom() > 0:
+            count += 1
+    return count
+
+
 def main() -> int:
     app, cfg = boot()
     from ui import dataset as dd
@@ -93,8 +112,14 @@ def main() -> int:
     visible = _visible_rows(tree)
     report.check(
         visible == FILES,
-        "all 200 rows are laid out (none hidden by a fixed window)",
+        "all 200 rows are in the model (none dropped from the tree)",
         f"visible={visible}",
+    )
+    shown = _rows_in_viewport(tree)
+    report.check(
+        shown == FILES,
+        "all 200 rows intersect the tree viewport (none clipped by a fixed window)",
+        f"shown={shown}",
     )
     report.check(
         tree.height() >= header_height + FILES * ROW_HEIGHT,

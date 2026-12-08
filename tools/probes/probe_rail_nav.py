@@ -38,7 +38,6 @@ def main() -> int:
     # The rail is present, un-hideable and has both lenses addressable.
     report.check(hasattr(view, "_rail"), "the workflow rail exists")
     report.check(not view._rail.isHidden(), "the rail is visible")
-    report.check(not view._rail.isHidden(), "the rail stays visible (again)")
 
     # The sidebar Sections card and top-bar Sections button are gone.
     for attr in ("_nav_card", "_sections_btn", "_sections_menu", "_sidebar_collapse_btn"):

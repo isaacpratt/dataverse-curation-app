@@ -19,7 +19,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools" / "probes"))
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Force the offscreen platform: a preset QT_QPA_PLATFORM must not let
+# the bench run against a GUI platform (the subprocess below forces it
+# for the child, so the two would diverge).
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import requests  # noqa: E402
 from _common import boot  # noqa: E402
