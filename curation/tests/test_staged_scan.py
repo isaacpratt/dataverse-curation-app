@@ -28,7 +28,41 @@ def test_scan_collects_files_paths_names_and_sizes(tmp_path):
     assert scan.names == frozenset({"a.csv", "b.txt"})
     assert scan.total_bytes == len("alpha") + len("bravo!!")
     assert scan.newest_mtime_ns > 0
-    assert scan.signature == (2, scan.total_bytes, scan.newest_mtime_ns)
+    assert scan.signature is not None
+    count, total_bytes, newest, fingerprint = scan.signature
+    assert (count, total_bytes, newest) == (2, scan.total_bytes, scan.newest_mtime_ns)
+    assert fingerprint
+
+
+def test_same_size_rewrite_with_forged_mtime_changes_the_signature(tmp_path):
+    """A same-size in-place rewrite must invalidate the cache even when the
+    mtime is set back (rsync -a, restored backups)."""
+    target = tmp_path / "data.bin"
+    target.write_bytes(b"AAAA-original")
+    before = target.stat()
+    first = ss.scan_staged_tree(tmp_path, refresh=True).signature
+
+    target.write_bytes(b"BBBB-rewritte")  # same length as AAAA-original
+    assert target.stat().st_size == before.st_size
+    # Forge mtime back to what it was, so (count, bytes, newest mtime)
+    # alone cannot tell the rewrite happened.
+    import os
+
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+    second = ss.scan_staged_tree(tmp_path, refresh=True).signature
+
+    assert first is not None and second is not None
+    assert first[:3] == second[:3]  # the old signature fields are identical
+    assert second != first  # the fingerprint saw the rewrite
+
+
+def test_rename_only_change_invalidates_the_signature(tmp_path):
+    (tmp_path / "a.csv").write_text("alpha", encoding="utf-8")
+    first = ss.scan_staged_tree(tmp_path, refresh=True).signature
+    (tmp_path / "a.csv").rename(tmp_path / "b.csv")
+    second = ss.scan_staged_tree(tmp_path, refresh=True).signature
+    assert first is not None and second is not None
+    assert second != first
 
 
 def test_missing_root_scans_empty(tmp_path):

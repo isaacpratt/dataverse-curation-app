@@ -9,7 +9,7 @@ directory from three places:
   listing itself when no inventory was ever loaded
   (``ui/dataset/files_section.py``),
 * the content rules - how many files, how many bytes, the newest mtime,
-  and the files themselves (``curation/review_rules.py``).
+  a per-file fingerprint, and the files themselves (``curation/review_rules.py``).
 
 Each of them used to walk the tree on its own, so one open walked the same
 directory three to five times. :func:`scan_staged_tree` walks once and
@@ -23,6 +23,7 @@ of the callers.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,9 @@ class StagedScan:
     names: frozenset[str]
     total_bytes: int
     newest_mtime_ns: int
+    #: blake2b over (rel path, size, mtime/ctime, head+tail sample) of every
+    #: file — see _tree_fingerprint. Empty string when nothing is staged.
+    fingerprint: str = ""
 
     @property
     def count(self) -> int:
@@ -58,15 +62,16 @@ class StagedScan:
         return len(self.files)
 
     @property
-    def signature(self) -> tuple[int, int, int] | None:
-        """(count, bytes, newest mtime), or None when nothing is staged.
+    def signature(self) -> tuple[int, int, int, str] | None:
+        """(count, bytes, newest mtime, fingerprint), or None when empty.
 
-        The content-rule memo keys on this, so it has to be the same
-        fingerprint the rules used when they walked the tree themselves.
+        The content-rule memo keys on this, so it has to notice same-size
+        in-place rewrites — including ones whose mtime was left or set back,
+        which (count, bytes, newest mtime) alone cannot see.
         """
         if not self.files:
             return None
-        return (len(self.files), self.total_bytes, self.newest_mtime_ns)
+        return (len(self.files), self.total_bytes, self.newest_mtime_ns, self.fingerprint)
 
     def is_staged(self, inventory_path: str) -> bool:
         """Whether an inventory path is on disk, by path then by basename."""
@@ -115,6 +120,34 @@ def clear_staged_scan_cache() -> None:
     _CACHE.clear()
 
 
+# Bytes sampled from the head and the tail of each file for the tree
+# fingerprint. Small enough to cost nothing next to the walk itself,
+# large enough that an in-place edit hiding between the two ends is the
+# only miss — and such an edit still shows up via mtime/ctime on every
+# platform that has a change time.
+_FINGERPRINT_SAMPLE = 4096
+
+
+def _file_fingerprint(path: Path, size: int) -> str:
+    """Cheap content signal: size + head + tail of one file."""
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(str(size).encode("ascii"))
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_FINGERPRINT_SAMPLE)
+            digest.update(head)
+            if size > 2 * _FINGERPRINT_SAMPLE:
+                try:
+                    handle.seek(max(_FINGERPRINT_SAMPLE, size - _FINGERPRINT_SAMPLE))
+                    digest.update(handle.read(_FINGERPRINT_SAMPLE))
+                except OSError:
+                    pass
+    except OSError:
+        # Unreadable files still distinguish themselves by size.
+        digest.update(b"<unreadable>")
+    return digest.hexdigest()
+
+
 def _walk(root: Path) -> StagedScan:
     """Walk the tree: files, relative paths, names, bytes and newest mtime."""
     files: list[Path] = []
@@ -122,6 +155,7 @@ def _walk(root: Path) -> StagedScan:
     names: set[str] = set()
     total = 0
     newest = 0
+    fingerprint = hashlib.blake2b(digest_size=16)
     try:
         if not root.is_dir():
             return StagedScan(root, (), frozenset(), frozenset(), 0, 0)
@@ -137,10 +171,31 @@ def _walk(root: Path) -> StagedScan:
             total += st.st_size
             if st.st_mtime_ns > newest:
                 newest = st.st_mtime_ns
+            rel = None
             try:
-                rel_paths.add(p.relative_to(root).as_posix())
+                rel = p.relative_to(root).as_posix()
             except (ValueError, OSError):
-                continue
+                pass
+            if rel is not None:
+                rel_paths.add(rel)
+            fingerprint.update((rel or p.name).encode("utf-8", errors="surrogateescape"))
+            fingerprint.update(b"\x00")
+            fingerprint.update(str(st.st_size).encode("ascii"))
+            fingerprint.update(b"\x00")
+            fingerprint.update(str(st.st_mtime_ns).encode("ascii"))
+            fingerprint.update(b"\x00")
+            fingerprint.update(str(st.st_ctime_ns).encode("ascii"))
+            fingerprint.update(b"\x00")
+            fingerprint.update(_file_fingerprint(p, st.st_size).encode("ascii"))
+            fingerprint.update(b"\x00")
     except OSError:
         return StagedScan(root, (), frozenset(), frozenset(), 0, 0)
-    return StagedScan(root, tuple(files), frozenset(rel_paths), frozenset(names), total, newest)
+    return StagedScan(
+        root,
+        tuple(files),
+        frozenset(rel_paths),
+        frozenset(names),
+        total,
+        newest,
+        fingerprint.hexdigest(),
+    )

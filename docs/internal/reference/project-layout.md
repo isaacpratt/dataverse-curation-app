@@ -23,7 +23,7 @@ Facts about the repository's structure, tasks and test roots. Task recipes live 
 | `curation/applog.py` | AppLog ring (2000), `log_response`, redaction, `get_app_log()` |
 | `curation/storage.py` | SQLite (datasets/files/check_results/curation_actions) + JSON caches (dataset_sizes, curation_labels, table_layout; the dashboard cache lives in `curation/dashboard_cache.py`) |
 | `curation/dashboard_cache.py` | Qt-free dashboard cache: slot keys, row fingerprints, change diffing, enrichment merge, load/save. Extracted from `ui/dashboard.py` so engine tests can exercise it without importing the view layer |
-| `curation/staged_scan.py` | One walk of a staged dataset tree, shared by the Dataset-checks card, the File Manifest and the content rules (`scan_staged_tree`, `StagedScan`): files, inventory-relative paths, basenames, bytes and newest mtime, remembered per root until the next refresh |
+| `curation/staged_scan.py` | One walk of a staged dataset tree, shared by the Dataset-checks card, the File Manifest and the content rules (`scan_staged_tree`, `StagedScan`): files, inventory-relative paths, basenames, bytes, newest mtime and a per-file fingerprint (so a same-size in-place rewrite invalidates the cache), remembered per root until the next refresh |
 | `curation/curation_record.py` | Local curation-record bundle export (used by `--export-record`) |
 | `engine/checks/base.py` | `Check` base + `CheckResult` dataclass with `to_dict`/`from_dict` |
 | `engine/checks/<format>_check.py` | 25 modules (csv, xlsx, sav, dta, sas7bdat, json, xml, ipynb, sqlite, hdf5, nc, gpkg, tiff, images, pdf, text, code, secret, containers, fastq, extensions, access, varmeta, readme, sensitivity); lazy heavy imports |
