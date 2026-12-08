@@ -193,7 +193,7 @@ def test_probe_locks_marks_server_failure_as_unreadable(qapp: Any) -> None:
     response.status_code = 500
     boom = requests.HTTPError("500 server error", response=response)
     client = _Client(dataset_in_review=lambda pid: (_ for _ in ()).throw(boom))
-    datasets = [{"persistent_id": "p1"}]
+    datasets: list[dict[str, Any]] = [{"persistent_id": "p1"}]
 
     assert worker._probe_locks(client, datasets) == 0
     assert datasets[0].get("state") != STATE_IN_REVIEW
@@ -212,7 +212,7 @@ def test_probe_locks_marks_transport_failure_as_unreadable(qapp: Any) -> None:
             requests.ConnectionError("connection reset")
         )
     )
-    datasets = [{"persistent_id": "p1"}]
+    datasets: list[dict[str, Any]] = [{"persistent_id": "p1"}]
 
     assert worker._probe_locks(client, datasets) == 0
     assert datasets[0].get("state") != STATE_IN_REVIEW
