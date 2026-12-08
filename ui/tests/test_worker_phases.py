@@ -185,6 +185,41 @@ def test_probe_locks_surfaces_auth_refusal_on_access(qapp: Any) -> None:
     assert datasets[0]["access"]["status"] == 401
 
 
+def test_probe_locks_marks_server_failure_as_unreadable(qapp: Any) -> None:
+    import requests
+
+    worker, _ = _crawl()
+    response = requests.Response()
+    response.status_code = 500
+    boom = requests.HTTPError("500 server error", response=response)
+    client = _Client(dataset_in_review=lambda pid: (_ for _ in ()).throw(boom))
+    datasets = [{"persistent_id": "p1"}]
+
+    assert worker._probe_locks(client, datasets) == 0
+    assert datasets[0].get("state") != STATE_IN_REVIEW
+    access = datasets[0]["access"]
+    assert access["state"] == "unreadable"
+    assert access["reason"] == "not_readable"
+    assert access["status"] == 500
+
+
+def test_probe_locks_marks_transport_failure_as_unreadable(qapp: Any) -> None:
+    import requests
+
+    worker, _ = _crawl()
+    client = _Client(
+        dataset_in_review=lambda pid: (_ for _ in ()).throw(
+            requests.ConnectionError("connection reset")
+        )
+    )
+    datasets = [{"persistent_id": "p1"}]
+
+    assert worker._probe_locks(client, datasets) == 0
+    assert datasets[0].get("state") != STATE_IN_REVIEW
+    assert datasets[0]["access"]["state"] == "unreadable"
+    assert datasets[0]["access"]["status"] == 0
+
+
 def test_identity_and_report_paths(qapp: Any) -> None:
     worker, seen = _crawl()
     report = [{"persistent_id": "p1", "title": "T", "label": "Approve"}]
@@ -353,6 +388,53 @@ def test_detail_fetch_names_and_single_fetch(qapp: Any) -> None:
 
     assert worker._fetch_one(_Deny(), "metadata", refusals, threading.Lock()) == ("metadata", None)
     assert refusals["metadata"]["reason"] == "draft_not_readable"
+
+
+def test_detail_in_review_probe_failure_is_unknown_not_false(qapp: Any) -> None:
+    import requests
+
+    worker, _ = _detail()
+    response = requests.Response()
+    response.status_code = 500
+    boom = requests.HTTPError("500 server error", response=response)
+    client = _Client(dataset_in_review=lambda pid: (_ for _ in ()).throw(boom))
+
+    refusals: dict[str, Any] = {}
+    key, value = worker._fetch_one(client, "in_review", refusals, threading.Lock())
+    assert (key, value) == ("in_review", None)
+    assert refusals["in_review"]["reason"] == "not_readable"
+    assert refusals["in_review"]["status"] == 500
+
+    normalised = workers.MetadataWorker._normalise_results({"in_review": value})
+    assert normalised["in_review"] is None
+    extra = worker._load_extras(client, {}, [], normalised["in_review"], False, refusals)
+    assert extra["in_review"] is None
+    assert extra["refusals"]["in_review"]["status"] == 500
+
+
+def test_fanout_in_review_probe_failure_propagates_as_unknown(qapp: Any) -> None:
+    import requests
+
+    worker, _ = _detail()
+    response = requests.Response()
+    response.status_code = 503
+    boom = requests.HTTPError("503 unavailable", response=response)
+    client = _Client(
+        get_dataset_metadata={"id": 1},
+        get_file_inventory=[],
+        get_curation_status={},
+        compare_versions={},
+        list_versions=[],
+        get_curation_history=[],
+        fetch_allowed_labels_shared=[],
+        dataset_in_review=lambda pid: (_ for _ in ()).throw(boom),
+    )
+    refusals: dict[str, Any] = {}
+    result = worker._fanout(client, refusals, threading.Lock())
+    assert result is not None
+    normalised = workers.MetadataWorker._normalise_results(result)
+    assert normalised["in_review"] is None
+    assert refusals["in_review"]["status"] == 503
 
 
 def test_detail_fanout_and_normalise(qapp: Any) -> None:

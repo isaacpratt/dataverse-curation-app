@@ -335,6 +335,10 @@ class CrawlWorker(QThread):
             try:
                 flag = bool(client.dataset_in_review(ds.get("persistent_id", "")))
             except Exception as exc:
+                # A failed probe is not evidence of "not in review". 401/403
+                # keeps the classified refusal; anything else (500, transport
+                # failure) is recorded as not readable so the row says the
+                # lock state is unknown instead of silently counting as no.
                 flag = False
                 status = int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
                 if status in (401, 403):
@@ -343,6 +347,14 @@ class CrawlWorker(QThread):
                         "reason": str(getattr(exc, "refusal_code", "") or "permission_denied"),
                         "detail": str(getattr(exc, "refusal_detail", "") or ""),
                         "action": str(getattr(exc, "refusal_action", "") or ""),
+                        "status": status,
+                    }
+                else:
+                    refusal = {
+                        "state": "unreadable",
+                        "reason": "not_readable",
+                        "detail": str(exc),
+                        "action": "",
                         "status": status,
                     }
             return ds, flag, refusal
@@ -1156,20 +1168,25 @@ class MetadataWorker(QThread):
         refusals: dict[str, Any],
         refusals_lock: threading.Lock,
     ) -> None:
-        """Remember why a detail read was refused, for the view's copy."""
+        """Remember why a detail read failed, for the view's copy.
+
+        Failures carrying a refusal code (a documented, classified refusal)
+        keep it; anything else (500, transport) is recorded as not readable
+        so a failed probe never passes for a confirmed negative answer.
+        """
         try:
-            code = str(getattr(exc, "refusal_code", "") or "")
-            if code:
-                with refusals_lock:
-                    refusals[name] = {
-                        "state": "unreadable",
-                        "reason": code,
-                        "detail": str(getattr(exc, "refusal_detail", "") or ""),
-                        "action": str(getattr(exc, "refusal_action", "") or ""),
-                        "status": int(
-                            getattr(getattr(exc, "response", None), "status_code", 0) or 0
-                        ),
-                    }
+            code = str(getattr(exc, "refusal_code", "") or "") or "not_readable"
+            detail = str(getattr(exc, "refusal_detail", "") or "") or str(exc)
+            with refusals_lock:
+                refusals[name] = {
+                    "state": "unreadable",
+                    "reason": code,
+                    "detail": detail,
+                    "action": str(getattr(exc, "refusal_action", "") or ""),
+                    "status": int(
+                        getattr(getattr(exc, "response", None), "status_code", 0) or 0
+                    ),
+                }
         except Exception:
             pass
 
@@ -1210,6 +1227,8 @@ class MetadataWorker(QThread):
                     ),
                 )
             if name == "in_review":
+                # On failure this raises into the shared handler, which records
+                # the reason and yields None: "unknown", never a silent False.
                 return ("in_review", bool(client.dataset_in_review(self._pid)))
         except Exception as exc:
             # Keep the refusal code: "this account may not read the
@@ -1274,6 +1293,7 @@ class MetadataWorker(QThread):
         if isinstance(curation, dict):
             curation["history"] = history
             curation["allowed"] = allowed
+        in_review = results.get("in_review")
         return {
             "metadata": metadata,
             "inventory": inventory,
@@ -1281,7 +1301,9 @@ class MetadataWorker(QThread):
             "curation": curation,
             "version_diff": version_diff,
             "versions": versions,
-            "in_review": bool(results.get("in_review")),
+            # None means the lock probe failed (see refusals["in_review"]) —
+            # an unknown must never collapse into a confident "not in review".
+            "in_review": None if in_review is None else bool(in_review),
         }
 
     def _load_extras(
@@ -1289,11 +1311,15 @@ class MetadataWorker(QThread):
         client: Any,
         metadata: dict[str, Any],
         versions: list[Any],
-        in_review: bool,
+        in_review: bool | None,
         inventory_failed: bool,
         refusals: dict[str, Any],
     ) -> dict[str, Any]:
-        """Follow-up reads: timestamps, inbox cache, guestbook, account."""
+        """Follow-up reads: timestamps, inbox cache, guestbook, account.
+
+        ``in_review=None`` means the lock probe failed (the reason is in
+        ``refusals["in_review"]``); it is passed through, not coerced to False.
+        """
         import time as _time
 
         try:

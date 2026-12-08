@@ -298,6 +298,39 @@ def test_lock_auth_failure_is_not_false(status: int) -> None:
     assert "API token" in str(caught.value)
 
 
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_lock_server_error_propagates(
+    status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("curation.client.client.time.sleep", lambda _s: None)
+    response = _response(
+        status,
+        "database exploded",
+        "https://demo.test/api/datasets/42/locks",
+    )
+    client = _client_with(response)
+    with pytest.raises(requests.HTTPError) as caught:
+        client.dataset_in_review("42")
+    assert caught.value.response is response
+    assert caught.value.response.status_code == status
+
+
+def test_lock_transport_failure_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("curation.client.client.time.sleep", lambda _s: None)
+
+    class _BoomSession:
+        def get(self, url: str, **kwargs: object) -> requests.Response:
+            raise requests.ConnectionError("connection refused")
+
+        def close(self) -> None:
+            pass
+
+    client = DataverseClient("https://demo.test", "token")
+    client._session = _BoomSession()  # type: ignore[assignment]
+    with pytest.raises(requests.ConnectionError):
+        client.dataset_in_review("42")
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_original_download_preserves_auth_http_error(tmp_path: Path, status: int) -> None:
     response = _response(

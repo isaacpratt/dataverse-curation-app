@@ -487,6 +487,13 @@ class DataverseClient(_DownloadsMixin):
         return all_datasets
 
     def dataset_in_review(self, identifier: str) -> bool:
+        """True only when the locks endpoint answers with a review lock.
+
+        Raises on failure — any HTTP error (401/403 carry the refusal
+        annotation) and any transport error. An unreadable lock endpoint is
+        not evidence that the dataset is out of review, so callers must
+        treat an exception as "unknown", never as False.
+        """
         try:
             if ":" in identifier:
                 payload = self._get_json(
@@ -495,7 +502,6 @@ class DataverseClient(_DownloadsMixin):
                 )
             else:
                 payload = self._get_json(f"/api/datasets/{identifier}/locks")
-            return locks_indicate_review(payload.get("data", []))
         except requests.HTTPError as exc:
             resp = getattr(exc, "response", None)
             status = resp.status_code if resp is not None else 0
@@ -503,14 +509,8 @@ class DataverseClient(_DownloadsMixin):
                 # An unreadable lock endpoint is not evidence that the dataset
                 # is out of review. Keep the status and refusal on the error.
                 annotate_refusal(exc, "/api/datasets/:persistentId/locks", decorate=True)
-                raise
-            return False
-        except (
-            requests.exceptions.ConnectionError,
-            requests.exceptions.ChunkedEncodingError,
-            ConnectionResetError,
-        ):
-            return False
+            raise
+        return locks_indicate_review(payload.get("data", []))
 
     # -- authenticated identity --------------------------------------------
     # GET /api/users/:me answers for ANY valid token with the caller's
