@@ -94,6 +94,9 @@ class _QueuedSession:
     def put(self, url: str, **kwargs: Any) -> _Response:
         return self._record("PUT", url, kwargs)
 
+    def delete(self, url: str, **kwargs: Any) -> _Response:
+        return self._record("DELETE", url, kwargs)
+
 
 def _client(session: _QueuedSession, token: str = "secret-token") -> DataverseClient:
     client = DataverseClient.__new__(DataverseClient)
@@ -220,6 +223,132 @@ def test_same_host_redirect_keeps_the_api_key_for_put() -> None:
     assert session.calls[1]["method"] == "PUT"
     assert session.calls[1]["headers"]["X-Dataverse-key"] == "secret-token"
     assert session.calls[1]["url"] == "https://demo.test/api/datasets/moved/curationStatus"
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_301_non_post_redirect_drops_entity_headers_but_keeps_method_and_body(
+    method: str,
+) -> None:
+    session = _QueuedSession(
+        [
+            _Response(301, headers={"Location": "/api/moved"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        method,
+        "https://demo.test/api/datasets/42/curationStatus",
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+            "Content-Length": "11",
+            "Transfer-Encoding": "chunked",
+        },
+        data=b'{"x": 1}',
+        timeout=5,
+    )
+
+    call = session.calls[1]
+    # 301 only rewrites POST: the method and the body stay.
+    assert call["method"] == method
+    assert call["data"] == b'{"x": 1}'
+    for name in ("Content-Type", "Content-Length", "Transfer-Encoding"):
+        assert name not in call["headers"]
+    # Same origin: the API key still follows.
+    assert call["headers"]["X-Dataverse-key"] == "secret-token"
+
+
+def test_301_cross_origin_drops_entity_headers_and_the_key() -> None:
+    session = _QueuedSession(
+        [
+            _Response(301, headers={"Location": "https://elsewhere.test/collect"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        "PUT",
+        "https://demo.test/api/datasets/42/curationStatus",
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+            "Content-Length": "11",
+            "Transfer-Encoding": "chunked",
+        },
+        data=b'{"x": 1}',
+        timeout=5,
+    )
+
+    call = session.calls[1]
+    assert call["method"] == "PUT"
+    assert call["data"] == b'{"x": 1}'
+    for name in ("Content-Type", "Content-Length", "Transfer-Encoding", "X-Dataverse-key"):
+        assert name not in call["headers"]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_entity_headers_dropped_on_post_rewrite_to_get(status: int) -> None:
+    session = _QueuedSession(
+        [
+            _Response(status, headers={"Location": "/api/result"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        "POST",
+        "https://demo.test/api/ingest",
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+            "Content-Length": "11",
+            "Transfer-Encoding": "chunked",
+        },
+        data=b'{"x": 1}',
+        timeout=5,
+    )
+
+    call = session.calls[1]
+    assert call["method"] == "GET"
+    assert "data" not in call
+    for name in ("Content-Type", "Content-Length", "Transfer-Encoding"):
+        assert name not in call["headers"]
+
+
+@pytest.mark.parametrize("status", [307, 308])
+def test_307_308_keep_method_body_and_entity_headers(status: int) -> None:
+    session = _QueuedSession(
+        [
+            _Response(status, headers={"Location": "/api/moved"}),
+            _Response(200, {"status": "OK"}),
+        ]
+    )
+
+    _request_following_redirects(
+        cast(requests.Session, session),
+        "PUT",
+        "https://demo.test/api/datasets/42/curationStatus",
+        headers={
+            "X-Dataverse-key": "secret-token",
+            "Content-Type": "application/json",
+            "Content-Length": "11",
+            "Transfer-Encoding": "chunked",
+        },
+        data=b'{"x": 1}',
+        timeout=5,
+    )
+
+    call = session.calls[1]
+    assert call["method"] == "PUT"
+    assert call["data"] == b'{"x": 1}'
+    assert call["headers"]["Content-Type"] == "application/json"
+    assert call["headers"]["Content-Length"] == "11"
+    assert call["headers"]["Transfer-Encoding"] == "chunked"
+    assert call["headers"]["X-Dataverse-key"] == "secret-token"
 
 
 def test_303_redirect_rewrites_post_to_a_bodyless_get() -> None:

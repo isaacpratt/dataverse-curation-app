@@ -148,7 +148,9 @@ def _request_following_redirects(
     survives a cross-origin hop. The request is sent one hop at a time with
     ``allow_redirects=False`` so the key is dropped as soon as the origin
     changes, and the method/body rewrite matches requests (303 and 301/302
-    POST become a bodyless GET; 307/308 keep both).
+    POST become a bodyless GET; 307/308 keep both). Entity headers
+    (Content-Type/Content-Length/Transfer-Encoding) are dropped on every
+    redirect except 307/308, as requests does.
     """
     origin = _origin(url)
     request_headers = dict(headers)
@@ -181,16 +183,19 @@ def _request_following_redirects(
         next_params = None
         if _origin(next_url) != origin:
             _drop_headers(request_headers, tuple(_SENSITIVE_HEADERS))
-        if _redirect_becomes_get(response.status_code, next_method):
-            next_method = "GET"
-            next_data = None
-            next_json = None
-            # A GET carries no request body: requests drops the entity
-            # headers when it rewrites the method, and so do we.
+        if response.status_code != 307 and response.status_code != 308:
+            # requests purges the entity headers on every redirect except
+            # 307/308 (SessionRedirectMixin.resolve_redirects), even when
+            # the method keeps a body (301 on PUT keeps the method and the
+            # body, but not these headers).
             _drop_headers(
                 request_headers,
                 ("Content-Type", "Content-Length", "Transfer-Encoding"),
             )
+        if _redirect_becomes_get(response.status_code, next_method):
+            next_method = "GET"
+            next_data = None
+            next_json = None
     if response is not None:
         close = getattr(response, "close", None)
         if close is not None:
