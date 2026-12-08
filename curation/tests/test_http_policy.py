@@ -98,6 +98,18 @@ class _QueuedSession:
         return self._record("DELETE", url, kwargs)
 
 
+class _RaisingSession:
+    """Every GET raises the given exception (a persistent transport failure)."""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+        self.calls = 0
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        self.calls += 1
+        raise self._exc
+
+
 def _client(session: _QueuedSession, token: str = "secret-token") -> DataverseClient:
     client = DataverseClient.__new__(DataverseClient)
     client._session = session  # type: ignore[assignment]
@@ -472,6 +484,33 @@ def test_http_date_retry_after_is_honoured_on_a_500(monkeypatch: pytest.MonkeyPa
 
     assert len(sleeps) == 1
     assert 2.0 <= sleeps[0] <= 5.0
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        requests.Timeout("read timed out"),
+        requests.exceptions.ChunkedEncodingError("broken chunk"),
+        ConnectionResetError("connection reset by peer"),
+        requests.ConnectionError("connection refused"),
+    ],
+    ids=["timeout", "chunked", "reset", "connection"],
+)
+def test_network_error_on_exhausted_retries_propagates(
+    exc: Exception, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
+    session = _RaisingSession(exc)
+    client = _client(cast(Any, session))
+
+    with pytest.raises(type(exc)) as caught:
+        client._get_json("/api/info/version")
+
+    # The original exception propagates, not a canned replacement.
+    assert caught.value is exc
+    assert session.calls == 3
+    assert len(sleeps) == 2
 
 
 def test_retry_after_is_clamped_to_a_sane_wait(monkeypatch: pytest.MonkeyPatch) -> None:

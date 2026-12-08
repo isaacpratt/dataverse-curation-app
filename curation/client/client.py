@@ -160,7 +160,6 @@ class DataverseClient(_DownloadsMixin):
         headers = {"Accept": accept}
         if self._api_token:
             headers["X-Dataverse-key"] = self._api_token
-        last_exc: Exception | None = None
         for attempt in range(_RETRY_ATTEMPTS):
             try:
                 start = time.monotonic()
@@ -214,23 +213,23 @@ class DataverseClient(_DownloadsMixin):
                     continue
                 raise
             except _RETRYABLE_NETWORK as exc:
-                last_exc = exc
                 get_app_log().error(
                     f"GET {path} network error (attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
                 )
                 if attempt < _RETRY_ATTEMPTS - 1:
                     time.sleep(_backoff_seconds(attempt))
                     continue
-                raise requests.ConnectionError(
-                    f"{exc} — the remote host closed the connection. "
-                    "Try again; if it persists check your VPN/proxy or that "
-                    f"{self._base_url} is reachable."
-                ) from exc
+                # Let the original Timeout/ConnectionResetError/
+                # ChunkedEncodingError propagate (like the streaming path's
+                # network_error hook): callers distinguish the failure kind.
+                raise
             except Exception as exc:
                 get_app_log().error(f"GET {path} failed: {exc}")
                 raise
-        assert last_exc is not None
-        raise last_exc  # pragma: no cover
+        # Unreachable in practice: every path above returns or raises.
+        raise requests.ConnectionError(  # pragma: no cover
+            f"GET {path} failed after {_RETRY_ATTEMPTS} attempts"
+        )
 
     def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict[str, Any]:
         """GET a JSON payload through the shared retry/logging path."""
