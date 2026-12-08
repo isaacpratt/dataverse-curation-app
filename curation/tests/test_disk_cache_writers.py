@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -25,7 +25,7 @@ import curation.client.caches as caches
 def _gated_read_factory(barrier: threading.Barrier):
     real_read_text = Path.read_text
 
-    def gated_read_text(self: Path, *args: Any, **kwargs: Any):  # noqa: ANN401
+    def gated_read_text(self: Path, *args: Any, **kwargs: Any):
         try:
             barrier.wait(timeout=0.5)
         except threading.BrokenBarrierError:
@@ -43,7 +43,7 @@ def _run_both(first: Any, second: Any) -> list[BaseException]:
     def run(fn: Any) -> None:
         try:
             fn()
-        except BaseException as exc:  # noqa: BLE001 - collected for the assert
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=run, args=(fn,)) for fn in (first, second)]
@@ -62,8 +62,12 @@ def test_concurrent_label_writes_keep_both_slots(
     monkeypatch.setattr(Path, "read_text", _gated_read_factory(barrier))
 
     errors = _run_both(
-        lambda: caches.write_allowed_labels_cache(tmp_path, "https://demo.test", "alpha", ["A"], "tok"),
-        lambda: caches.write_allowed_labels_cache(tmp_path, "https://demo.test", "beta", ["B"], "tok"),
+        lambda: caches.write_allowed_labels_cache(
+            tmp_path, "https://demo.test", "alpha", ["A"], "tok"
+        ),
+        lambda: caches.write_allowed_labels_cache(
+            tmp_path, "https://demo.test", "beta", ["B"], "tok"
+        ),
     )
     assert errors == []
 

@@ -299,9 +299,7 @@ def test_lock_auth_failure_is_not_false(status: int) -> None:
 
 
 @pytest.mark.parametrize("status", [500, 502, 503])
-def test_lock_server_error_propagates(
-    status: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_lock_server_error_propagates(status: int, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("curation.client.client.time.sleep", lambda _s: None)
     response = _response(
         status,

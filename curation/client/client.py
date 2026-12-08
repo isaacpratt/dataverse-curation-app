@@ -487,7 +487,7 @@ class DataverseClient(_DownloadsMixin):
         return all_datasets
 
     def dataset_in_review(self, identifier: str) -> bool:
-        """True only when the locks endpoint answers with a review lock.
+        """Return True only when the locks endpoint answers with a review lock.
 
         Raises on failure — any HTTP error (401/403 carry the refusal
         annotation) and any transport error. An unreadable lock endpoint is

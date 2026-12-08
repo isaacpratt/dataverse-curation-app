@@ -35,8 +35,10 @@ def test_scan_collects_files_paths_names_and_sizes(tmp_path):
 
 
 def test_same_size_rewrite_with_forged_mtime_changes_the_signature(tmp_path):
-    """A same-size in-place rewrite must invalidate the cache even when the
-    mtime is set back (rsync -a, restored backups)."""
+    """Same-size rewrite invalidates the cache.
+
+    Even when the mtime is set back (rsync -a, restored backups).
+    """
     target = tmp_path / "data.bin"
     target.write_bytes(b"AAAA-original")
     before = target.stat()
@@ -51,7 +53,8 @@ def test_same_size_rewrite_with_forged_mtime_changes_the_signature(tmp_path):
     os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
     second = ss.scan_staged_tree(tmp_path, refresh=True).signature
 
-    assert first is not None and second is not None
+    assert first is not None
+    assert second is not None
     assert first[:3] == second[:3]  # the old signature fields are identical
     assert second != first  # the fingerprint saw the rewrite
 
@@ -61,7 +64,8 @@ def test_rename_only_change_invalidates_the_signature(tmp_path):
     first = ss.scan_staged_tree(tmp_path, refresh=True).signature
     (tmp_path / "a.csv").rename(tmp_path / "b.csv")
     second = ss.scan_staged_tree(tmp_path, refresh=True).signature
-    assert first is not None and second is not None
+    assert first is not None
+    assert second is not None
     assert second != first
 
 

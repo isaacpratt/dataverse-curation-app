@@ -1183,9 +1183,7 @@ class MetadataWorker(QThread):
                     "reason": code,
                     "detail": detail,
                     "action": str(getattr(exc, "refusal_action", "") or ""),
-                    "status": int(
-                        getattr(getattr(exc, "response", None), "status_code", 0) or 0
-                    ),
+                    "status": int(getattr(getattr(exc, "response", None), "status_code", 0) or 0),
                 }
         except Exception:
             pass
