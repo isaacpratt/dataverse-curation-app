@@ -815,6 +815,8 @@
       "open_link": "Open in Dataverse ↗",
       "open_link_draft": "Open in Dataverse — DRAFT ↗",
       "curation_label_set_by": "{label}\nSet {when} by {who}",
+      "review_state_unknown": "Review state unknown",
+      "review_state_unknown_tooltip": "Dataverse could not read the review lock, so this dataset's review state is unknown.\nReason: {reason}\n{detail}",
       "verify_files": "Verify Files",
       "download_dataset_tip": "Stage every file in this dataset for checking",
       "verify_files_tip": "Re-check the already-staged files against the Dataverse inventory",

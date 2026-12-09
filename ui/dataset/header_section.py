@@ -27,7 +27,10 @@ from ui.theme import (
     STATE_ERROR_BG,
     STATE_ERROR_BORDER,
     STATE_SUCCESS_GRAPHIC,
+    STATE_WARNING_BORDER,
     STATE_WARNING_GRAPHIC,
+    STATE_WARNING_INK,
+    STATE_WARNING_SURFACE,
     SURFACE_SUBTLE,
     SURFACE_TINT,
     TEXT_AMBER,
@@ -57,11 +60,36 @@ class HeaderSection(DetailState):
             latest = meta.get("latestVersion") or {}
             version_state = (latest.get("versionState") or "").upper()
         # Badge (words match the dashboard status column; color is per
-        # label via the kit's badge face, DOI-badge chrome)
-        _pill_name, pill_text = _pill_state(version_state, getattr(self, "_in_review", False))
+        # label via the kit's badge face, DOI-badge chrome). A failed lock
+        # probe is unknown, not a confident Draft / not-in-review answer.
+        in_review = getattr(self, "_in_review", False)
+        review_refusal = getattr(self, "_in_review_refusal", {})
+        review_unknown = in_review is None and bool(review_refusal)
         status_pill = getattr(self, "_status_pill", None)
         if status_pill is not None:
-            self._dress_pill(status_pill, pill_text, pill_text)
+            if review_unknown:
+                pill_text = t("detail.header.review_state_unknown")
+                self._dress_pill(
+                    status_pill,
+                    pill_text,
+                    pill_text,
+                    background=STATE_WARNING_SURFACE,
+                    foreground=STATE_WARNING_INK,
+                    border=STATE_WARNING_BORDER,
+                )
+                reason = str(review_refusal.get("reason") or t("common.unknown"))
+                detail = str(review_refusal.get("detail") or "")
+                status_pill.setToolTip(
+                    t(
+                        "detail.header.review_state_unknown_tooltip",
+                        reason=reason,
+                        detail=detail,
+                    ).strip()
+                )
+            else:
+                _pill_name, pill_text = _pill_state(version_state, in_review is True)
+                self._dress_pill(status_pill, pill_text, pill_text)
+                status_pill.setToolTip("")
         # Contact/date
         if meta and isinstance(meta, dict):
             latest = meta.get("latestVersion") or {}
@@ -617,14 +645,30 @@ class HeaderSection(DetailState):
             widget.set_running(text, self._status_context(), fraction=None)
 
     @staticmethod
-    def _dress_pill(pill: QLabel, text: str, label: str) -> None:
+    def _dress_pill(
+        pill: QLabel,
+        text: str,
+        label: str,
+        *,
+        background: str | None = None,
+        foreground: str | None = None,
+        border: str | None = None,
+    ) -> None:
         """Re-dress a status pill in the badge face its label wears.
 
         The kit builds the badge; when the words change, the face comes
         from the kit too - so the pill cannot end up wearing a
-        different face from the one it started with.
+        different face from the one it started with. Explicit theme roles
+        cover states (such as an unreadable probe) that have no label face.
         """
-        set_badge_label(pill, text, label=label)
+        set_badge_label(
+            pill,
+            text,
+            label=label,
+            background=background,
+            foreground=foreground,
+            border=border,
+        )
 
     def _status_context(self) -> str:
         """No count detail: the status line owns one full-width message.

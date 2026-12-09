@@ -70,6 +70,18 @@ class MetadataLoadSection(DetailState):
         self._meta_worker.error.connect(self._meta_worker.deleteLater)
         self._meta_worker.start()
 
+    @staticmethod
+    def _review_probe_state(extra: dict[str, Any]) -> tuple[bool | None, dict[str, Any]]:
+        """Preserve the tri-state probe value and the reason an unknown failed."""
+        in_review = extra.get("in_review")
+        if in_review is not None:
+            return bool(in_review), {}
+        refusals = extra.get("refusals")
+        if not isinstance(refusals, dict):
+            return None, {}
+        refusal = refusals.get("in_review")
+        return None, dict(refusal) if isinstance(refusal, dict) else {}
+
     def _on_metadata_finished(
         self,
         metadata: dict[str, Any],
@@ -107,7 +119,7 @@ class MetadataLoadSection(DetailState):
             if isinstance(submissions, list)
             else []
         )
-        self._in_review = bool(extra.get("in_review", False))
+        self._in_review, self._in_review_refusal = self._review_probe_state(extra)
         self._update_header_link(metadata)
         self._update_curation_pill()
         self._refresh_header_actions()

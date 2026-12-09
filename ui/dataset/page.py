@@ -139,7 +139,8 @@ class DatasetDetailView(
         # storage on load and after a decision commits; None when closed.
         self._follow_up: dict[str, Any] | None = None
         self._review_submissions: list[Any] = []
-        self._in_review: bool = False
+        self._in_review: bool | None = False
+        self._in_review_refusal: dict[str, Any] = {}
         self._profile = DEFAULT_PROFILE
         # Workflow-rail state (all cheap flags/counts; the rail never stats
         # files or touches the network, see ui/workflow.py).

@@ -94,7 +94,8 @@ class DetailState(TimerOwnerMixin, QWidget):
     _versions: list[dict[str, Any]]
     _timestamps: dict[str, Any]
     _review_submissions: list[dict[str, Any]]
-    _in_review: bool
+    _in_review: bool | None
+    _in_review_refusal: dict[str, Any]
     _profile: str
     _ruleset: dict[str, Any]
     #: What the dashboard already knew about this dataset (its search

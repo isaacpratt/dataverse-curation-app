@@ -86,6 +86,52 @@ def test_metadata_finished_with_inventory(detail: Any) -> None:
     assert t("detail.status.metadata_loaded", count=1) in detail._status_widget.text()
 
 
+def _apply_review_extra(detail: Any, extra: dict[str, Any]) -> None:
+    """Exercise the review probe/header path without unrelated refresh work."""
+    detail._in_review, detail._in_review_refusal = detail._review_probe_state(extra)
+    detail._update_header_link(_metadata())
+
+
+def test_in_review_pill_true_false_unknown_and_defensive_states(detail: Any) -> None:
+    from ui.theme import STATE_WARNING_SURFACE, colour
+
+    _apply_review_extra(detail, {"in_review": True})
+    assert detail._status_pill.text() == t("dashboard.display_state.review")
+    assert detail._status_pill.toolTip() == ""
+
+    for in_review in (False, None):
+        # None without a refusal keeps the defensive legacy no-pill behaviour.
+        _apply_review_extra(detail, {"in_review": in_review})
+        assert detail._status_pill.text() == t("dashboard.display_state.draft")
+        assert detail._status_pill.toolTip() == ""
+
+    detail._on_metadata_finished(
+        _metadata(),
+        [],
+        extra={
+            "in_review": None,
+            "refusals": {
+                "in_review": {
+                    "state": "unreadable",
+                    "reason": "not_readable",
+                    "detail": "503 Service Unavailable",
+                    "status": 503,
+                }
+            },
+        },
+    )
+    pill = detail._status_pill
+    assert not pill.isHidden()
+    assert pill.text() == t("detail.header.review_state_unknown")
+    assert "not_readable" in pill.toolTip()
+    assert "503 Service Unavailable" in pill.toolTip()
+    assert colour(STATE_WARNING_SURFACE) in pill.styleSheet()
+
+    _apply_review_extra(detail, {"in_review": True})
+    assert pill.text() == t("dashboard.display_state.review")
+    assert pill.toolTip() == ""
+
+
 def test_metadata_finished_inventory_refused(detail: Any) -> None:
     detail._on_metadata_finished(
         _metadata(),
