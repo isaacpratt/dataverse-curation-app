@@ -28,7 +28,7 @@ Dataverse Docent is a Windows desktop app for curating datasets in a [Dataverse 
 
 3. Run `DataverseDocent-win-Setup.exe`. The install is per-user: it does not ask for administrator rights and adds Start menu and desktop shortcuts. Remove it later through **Apps & Features**.
 
-4. On first launch, Windows SmartScreen may show **Windows protected your PC**. The current build is unsigned, so choose **More info → Run anyway** only after you have verified the checksum. Signing through SignPath Foundation is planned; until a signed release ships, Windows shows an unknown publisher.
+4. On first launch, Windows SmartScreen may show **Windows protected your PC**. The current build is unsigned, so choose **More info → Run anyway** only after you have verified the checksum. Releases will be signed once the SignPath secrets are configured; until a signed release ships, Windows shows an unknown publisher.
 
 5. Open the app and follow [configure your instance](configure-instance.md).
 

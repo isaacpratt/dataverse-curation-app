@@ -13,6 +13,13 @@ name: Release
 # .nupkg files), `gh release upload` adds SHA256SUMS, and only then does
 # `gh release edit` publish it: an aborted run leaves a draft, not a release
 # missing its checksums.
+#
+# Signing: the built exe is signed before packing, so the nupkg's hash covers
+# the signed binary, and the packed Setup.exe is signed after the pack is
+# verified, so the feed's hashes are untouched. Both signing steps, and the
+# `signtool verify` that follows each, are gated on SIGNPATH_API_TOKEN; with
+# the secrets absent they skip, the run logs "signing skipped", and the
+# release publishes unsigned artefacts exactly as it did before.
 on:
   push:
     tags: ["v*"]
@@ -46,6 +53,15 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      # SignPath reads the uploaded artefact through the Actions API; the
+      # release token is otherwise contents-only and would 403.
+      actions: read
+    env:
+      # A job-level `if` cannot read `secrets`, but a step `if` can read the
+      # env context, so presence is resolved once here and every signing step
+      # gates on it. A token with no SignPath project configured still fails
+      # loudly in the signing step itself rather than skipping.
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -98,6 +114,77 @@ jobs:
       - name: Build
         run: uv run poe build
 
+      # The one line that says which path this run takes when the gate is off:
+      # a skipped run must still tell a reader why nothing was signed.
+      - name: Signing status
+        shell: pwsh
+        run: |
+          if ($env:HAS_SIGNPATH -eq "true") {
+            Write-Output "signing enabled: SignPath signs the app exe, then the packed installer"
+          } else {
+            Write-Output "signing skipped: SIGNPATH_API_TOKEN is not set - publishing unsigned artefacts"
+          }
+
+      # signtool ships with the Windows SDK on the runner but is not on PATH.
+      - name: Locate signtool
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+          $signtool = Get-ChildItem -Path $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found under $kits" }
+          $signtool.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Output "signtool: $($signtool.FullName)"
+
+      # Sign before packing: `vpk pack` builds the nupkg from this folder, so
+      # the package hash must cover the signed binary rather than an unsigned
+      # one that was replaced afterwards.
+      - name: Upload the app exe for signing
+        if: env.HAS_SIGNPATH == 'true'
+        id: upload-app-exe
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sign-app-exe
+          path: dist/DataverseDocent/DataverseDocent.exe
+          if-no-files-found: error
+
+      - name: Sign the app exe
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ secrets.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-app-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          # Each release is approved by hand in the SignPath dashboard, so the
+          # wait has to outlast a maintainer being asleep.
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: dist/signed/app-exe
+
+      # SignPath returns the signed upload as an archive: put the signed file
+      # back at the path the packer reads so nothing downstream sees the old one.
+      - name: Use the signed app exe
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem dist/signed/app-exe -Recurse -Filter "DataverseDocent.exe" | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no DataverseDocent.exe" }
+          Copy-Item -Force $signed.FullName dist/DataverseDocent/DataverseDocent.exe
+          Write-Output "signed: $($signed.FullName) -> dist/DataverseDocent/DataverseDocent.exe"
+
+      - name: Verify the signed app exe
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          & signtool verify /pa /v dist/DataverseDocent/DataverseDocent.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool verify failed on the app exe ($LASTEXITCODE)" }
+
       # vpk is a .NET tool; build time only, nothing for the published app.
       # .NET 8 LTS reached end of life 2026-11-10. vpk 1.2.161 ships a net10.0
       # build, so the supported .NET 10 LTS runs it with no version change.
@@ -133,6 +220,51 @@ jobs:
       - name: Verify the pack
         shell: pwsh
         run: uv run python tools/build/check_pack.py --version "$env:VERSION" --channel "$env:CHANNEL"
+
+      # Sign the installer only after the pack passed its checks. The update
+      # feed hashes the nupkg, not the installer, so signing the Setup.exe here
+      # leaves the feed and its delta base untouched; SHA256SUMS is written
+      # afterwards, so the published digest covers the signed installer.
+      - name: Upload the installer for signing
+        if: env.HAS_SIGNPATH == 'true'
+        id: upload-installer
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sign-installer
+          path: dist/releases/DataverseDocent-${{ env.CHANNEL }}-Setup.exe
+          if-no-files-found: error
+
+      - name: Sign the installer
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ secrets.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: dist/signed/installer
+
+      - name: Use the signed installer
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          $setup = "dist/releases/DataverseDocent-$env:CHANNEL-Setup.exe"
+          $signed = Get-ChildItem dist/signed/installer -Recurse -Filter "*Setup.exe" | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no Setup.exe" }
+          Copy-Item -Force $signed.FullName $setup
+          Write-Output "signed: $($signed.FullName) -> $setup"
+
+      - name: Verify the signed installer
+        if: env.HAS_SIGNPATH == 'true'
+        shell: pwsh
+        run: |
+          & signtool verify /pa /v "dist/releases/DataverseDocent-$env:CHANNEL-Setup.exe"
+          if ($LASTEXITCODE -ne 0) { throw "signtool verify failed on the installer ($LASTEXITCODE)" }
+
 
       - name: SHA256SUMS
         shell: pwsh
