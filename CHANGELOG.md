@@ -8,6 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Repeated update checks wait out a short cooldown (dv-4t6.5)** - pressing **Check for updates** again within a minute no longer re-queries the public release feed; About says "Checked just now - try again in a moment" and the daily automatic check is unchanged. Check, download and apply failures are each classified into one Log line instead of a traceback.
 - **Sensitivity & ethics as dataset checks (dv-6z9t)** - the five Response-page judgment calls are now scored dataset-scoped checks in the Auto-Checks card. Each row shows a 0-100 score and band (Likely no / Maybe - review / Likely yes), an expandable evidence list, and a disposition sign-off (Checked and no / Checked and yes / Acknowledged / Information requested). Q4/Q5 appear only when Q1 scores ≥ 40; the generic Approve gate requires a human disposition, and machine bands never change the verdict. REB terminology throughout; headless and the curation record carry the same results.
 
 ### Changed (Response page)

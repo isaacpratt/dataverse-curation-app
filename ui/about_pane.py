@@ -448,8 +448,8 @@ class AboutPane(QWidget):
         if self._update_state == "unavailable":
             self._set_update_controls(status=t("about.updates.unavailable"), button=None)
             return
-        if self._update_state == "failed":
-            # The status line already shows details; only refresh the clock.
+        if self._update_state in ("failed", "cooldown"):
+            # The status line already says what happened; only refresh the clock.
             self._update_last_checked.setText(self._format_checked())
             return
         if self._update_state in ("available", "checking"):
@@ -511,6 +511,14 @@ class AboutPane(QWidget):
                     status=t(
                         "about.updates.failed", reason=self._reason_text(outcome.get("reason"))
                     ),
+                    button=t("about.updates.check_now"),
+                )
+            elif status == "cooldown":
+                # A second press inside the manual cooldown: keep the offer
+                # calm and say the check just happened, no error state.
+                self._update_state = "cooldown"
+                self._set_update_controls(
+                    status=t("about.updates.checked_just_now"),
                     button=t("about.updates.check_now"),
                 )
             else:  # up_to_date | cached

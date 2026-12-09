@@ -98,6 +98,7 @@
       "title": "Updates",
       "check_now": "Check for updates",
       "checking": "Checking for updates…",
+      "checked_just_now": "Checked just now — try again in a moment.",
       "up_to_date": "You're on the latest version.",
       "last_checked": "Last checked: {when}",
       "never_checked": "Not checked yet.",

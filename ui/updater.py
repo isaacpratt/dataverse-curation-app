@@ -14,7 +14,8 @@ Two layers, split so the policy is testable without Qt or a running app:
 
 The feed is the repo's own public releases via ``GithubSource`` with no
 token - 60 requests per hour per IP, so the automatic check is cached for
-24 h and the manual button cannot hammer it. Only an installed Velopack
+24 h and a manual press waits out a short cooldown (``MANUAL_CHECK_PREF``,
+60 s) that a forced check honours as well. Only an installed Velopack
 build may apply an update: a portable zip or a source checkout reports
 "updates are unavailable in this build" - never an exception, never a
 modal, never a traceback.
@@ -32,9 +33,11 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
 LAST_CHECK_PREF = "update_check_last"  # epoch seconds (ui_prefs.json)
+MANUAL_CHECK_PREF = "update_check_manual"  # epoch seconds of the last button press
 PENDING_PREF = "update_pending_version"  # downloaded, waiting for a restart
 
 CHECK_INTERVAL_S = 24 * 60 * 60
+MANUAL_COOLDOWN_S = 60
 
 _LOG_TAG = "Update check:"
 
@@ -90,6 +93,25 @@ def is_check_due(now_s: float | None = None, workspace: Path | str | None = None
 
 def record_check(now_s: float | None = None, workspace: Path | str | None = None) -> None:
     _pref_set(LAST_CHECK_PREF, int(now_s if now_s is not None else _now_s()), workspace=workspace)
+
+
+def manual_check_allowed(now_s: float | None = None, workspace: Path | str | None = None) -> bool:
+    """Return True when a manual (forced) check is outside the short press cooldown.
+
+    The daily rule above decides the automatic check; this one only stops a
+    run of button presses from hitting the unauthenticated feed.
+    """
+    last = _pref_get(MANUAL_CHECK_PREF, workspace=workspace)
+    if last is None:
+        return True
+    try:
+        return (now_s if now_s is not None else _now_s()) - float(last) >= MANUAL_COOLDOWN_S
+    except (TypeError, ValueError):
+        return True
+
+
+def record_manual_check(now_s: float | None = None, workspace: Path | str | None = None) -> None:
+    _pref_set(MANUAL_CHECK_PREF, int(now_s if now_s is not None else _now_s()), workspace=workspace)
 
 
 def last_checked_at(workspace: Path | str | None = None) -> int | None:
@@ -163,15 +185,24 @@ def check_for_updates(
     """Check once and return a plain-dict outcome (never raises).
 
     Outcome keys:
-      status:  unavailable | cached | up_to_date | update_available | failed
+      status:  unavailable | cooldown | cached | up_to_date | update_available | failed
       version: target version when status == update_available
       reason:  classification tag when status == failed
+
+    ``force`` skips the 24 h cache but not the manual cooldown: a click
+    inside the window returns ``cooldown`` without touching the feed.
     """
     try:
         manager = manager if manager is not None else make_update_manager()
         if manager is None:
             return {"status": "unavailable"}
-        if not force and not is_check_due(workspace=workspace):
+        if force:
+            if not manual_check_allowed(workspace=workspace):
+                return {"status": "cooldown"}
+            # Recorded before the query: the cooldown is per press, so a
+            # feed that is failing cannot be retried into a rate limit.
+            record_manual_check(workspace=workspace)
+        elif not is_check_due(workspace=workspace):
             return {"status": "cached"}
         try:
             info = manager.check_for_updates()
@@ -211,7 +242,8 @@ def download_update(
             set_pending_version(str(version), workspace=workspace)
         return True, info
     except Exception as exc:
-        _log_failure(f"download failed: {exc}")
+        reason = classify_error(exc)
+        _log_failure(f"download failed: {reason} ({exc})")
         return False, None
 
 
@@ -224,7 +256,8 @@ def apply_update_on_restart(manager: Any, info: Any = None) -> bool:
         manager.wait_exit_then_apply_updates(target, silent=False, restart=True)
         return True
     except Exception as exc:
-        _log_failure(f"apply failed: {exc}")
+        reason = classify_error(exc)
+        _log_failure(f"apply failed: {reason} ({exc})")
         return False
 
 
