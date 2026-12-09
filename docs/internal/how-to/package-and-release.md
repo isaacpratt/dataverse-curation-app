@@ -61,7 +61,7 @@ Build the Windows artefacts, verify them locally, then publish from CI. For the 
    git push origin v0.2.0
    ```
 
-   The workflow runs the full gate, checks the tag against `engine.__version__`, builds, packs, and publishes. It attaches the portable zip and `SHA256SUMS.txt`.
+   The workflow runs the full gate, checks the tag against `engine.__version__`, builds, packs, and publishes. `vpk` uploads the setup executable, the portable zip, the packages, and the feed as a draft; the workflow then attaches `SHA256SUMS.txt` and publishes that draft. Nothing is publicly visible until every asset is attached.
 
 7. Choose the channel with the tag. A plain `v0.2.0` publishes the stable `win` channel. A prerelease tag such as `v0.2.0-rc.1` or `v0.2.0-beta.1` packs the `win-beta` channel and publishes a pre-release; its assets and feed are named separately so prereleases never reach the stable updater.
 

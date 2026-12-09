@@ -9,8 +9,10 @@ name: Release
 # Channels: a plain vX.Y.Z builds for the `win` channel and publishes a
 # stable release; a prerelease vX.Y.Z-rc.N (or -beta.N) builds for `win-beta`
 # and publishes a pre-release. The in-app updater asks for one channel, so
-# the two feeds never mix. The portable zip and SHA256SUMS are attached with
-# `gh release upload` (vpk owns the Setup.exe and .nupkg files).
+# the two feeds never mix. vpk uploads the draft (Setup.exe, portable zip and
+# .nupkg files), `gh release upload` adds SHA256SUMS, and only then does
+# `gh release edit` publish it: an aborted run leaves a draft, not a release
+# missing its checksums.
 on:
   push:
     tags: ["v*"]
@@ -149,7 +151,10 @@ jobs:
           Get-Content SHA256SUMS.txt
           Pop-Location
 
-      - name: Publish release
+      # No --publish: vpk leaves the release as a draft, so nothing is visible
+      # until SHA256SUMS is attached. --merge lets a re-run add to the draft an
+      # aborted run left behind (without it vpk refuses the existing tag).
+      - name: Upload draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -157,27 +162,57 @@ jobs:
           $preArgs = @()
           if ($env:PRERELEASE -eq "true") { $preArgs += "--pre" }
           $vpk = Join-Path $env:USERPROFILE ".dotnet\tools\vpk.exe"
-          & $vpk upload github -o dist/releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --publish --channel "$env:CHANNEL" --releaseName "Dataverse Docent $env:VERSION" --tag "$env:TAG" --targetCommitish "${{ github.sha }}" @preArgs
+          & $vpk upload github -o dist/releases --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" --merge --channel "$env:CHANNEL" --releaseName "Dataverse Docent $env:VERSION" --tag "$env:TAG" --targetCommitish "${{ github.sha }}" @preArgs
           if ($LASTEXITCODE -ne 0) { throw "vpk upload failed ($LASTEXITCODE)" }
           # vpk attaches Setup.exe, the portable zip and the nupkg from the pack's
           # assets file; only SHA256SUMS is attached by hand.
           gh release upload "$env:TAG" dist/releases/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { throw "attaching SHA256SUMS.txt failed ($LASTEXITCODE)" }
+
+      # The only step that makes the release public, and it runs after every
+      # asset is attached. A prerelease tag marks it as a pre-release too.
+      - name: Publish the draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $promote = @("--draft=false")
+          if ($env:PRERELEASE -eq "true") { $promote += "--prerelease" }
+          gh release edit "$env:TAG" @promote
+          if ($LASTEXITCODE -ne 0) { throw "publishing the draft failed ($LASTEXITCODE)" }
+          if ((gh release view "$env:TAG" --json isDraft --jq .isDraft) -ne "false") {
+            throw "release $env:TAG is still a draft"
+          }
 
       - name: Job summary
         shell: pwsh
         run: |
           $lines = @("## Release $env:TAG (channel $env:CHANNEL)", "")
           $current = "-$env:VERSION-"
+          # vpk names every asset after the channel, so a win-beta run must not
+          # look for the stable Setup/Portable names.
+          $setup = "DataverseDocent-$env:CHANNEL-Setup.exe"
+          $portable = "DataverseDocent-$env:CHANNEL-Portable.zip"
           Get-ChildItem dist/releases -File | Where-Object {
-            $_.Name.Contains($current) -or $_.Name -in @('DataverseDocent-win-Setup.exe', 'DataverseDocent-win-Portable.zip', 'SHA256SUMS.txt')
+            $_.Name.Contains($current) -or $_.Name -in @($setup, $portable, 'SHA256SUMS.txt')
           } | Sort-Object Name | ForEach-Object {
             $lines += "- ``$($_.Name)`` — $([math]::Round($_.Length / 1e6, 1)) MB"
           }
-          $delta = Get-ChildItem dist/releases -Name "*-delta.nupkg" | Select-Object -First 1
+          # Both sizes read from the files on disk: a delta that is not visibly
+          # smaller than the full package means the base was not downloaded.
+          $packages = Get-ChildItem dist/releases -File | Where-Object {
+            $_.Name.Contains($current) -and $_.Name -like "*.nupkg"
+          }
+          $full = $packages | Where-Object { $_.Name -like "*-full.nupkg" } | Select-Object -First 1
+          $delta = $packages | Where-Object { $_.Name -like "*-delta.nupkg" } | Select-Object -First 1
+          $lines += ""
+          if ($full) {
+            $lines += "Full package: ``$($full.Name)`` — $([math]::Round($full.Length / 1e6, 1)) MB ($('{0:N0}' -f $full.Length) bytes)"
+          }
           if ($delta) {
-            $full = [double]((Get-ChildItem dist/releases -Filter "*-full.nupkg" | Select-Object -First 1).Length)
-            $lines += ""
-            $lines += "Delta package: $delta (full package: $([math]::Round($full / 1e6, 1)) MB)"
+            $lines += "Delta package: ``$($delta.Name)`` — $([math]::Round($delta.Length / 1e6, 2)) MB ($('{0:N0}' -f $delta.Length) bytes)"
+          } else {
+            $lines += "Delta package: none (no previous $env:CHANNEL package to diff against)"
           }
           $lines += ""
           $lines += "https://github.com/${{ github.repository }}/releases/tag/$env:TAG"
