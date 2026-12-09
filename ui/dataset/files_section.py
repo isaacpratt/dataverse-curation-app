@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
 
 from curation.staged_scan import scan_staged_tree
 from ui import dialogs
-from ui.checks_tree import empty_tree_model
 from ui.dataset.helpers import (
     _human_size,
     _manifest_display_for_entry,
@@ -283,7 +282,7 @@ class FilesSection(DetailState):
             self._populate_file_table_staged(files)
             self._set_status(t("detail.status.staged", count=len(files), path=staged))
         else:
-            self._file_tree.setModel(empty_tree_model())
+            self._set_file_tree_empty()
             self._file_footer_left.setText(t("detail.files.no_files_hint"))
             self._file_checks_summary.setText("")
             self._file_footer_right.setText("")

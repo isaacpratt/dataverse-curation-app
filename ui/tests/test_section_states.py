@@ -107,6 +107,50 @@ def test_metadata_finished_inventory_failed_generic(detail: Any) -> None:
     assert t("detail.status.file_list_failed") in detail._status_widget.text()
 
 
+def test_metadata_finished_inventory_failed_refits_file_tree(detail: Any, monkeypatch: Any) -> None:
+    # dv-42ah: the empty model re-arms the content-fit latch, so the
+    # inventory-failure paths must fit the columns immediately instead of
+    # leaving the widths of the rows that are gone.
+    tree = detail._file_tree
+    fits: list[dict[str, Any]] = []
+    original_fit = tree.fit_columns_to_contents
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        fits.append(kwargs)
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(tree, "fit_columns_to_contents", spy)
+    detail._on_metadata_finished(_metadata(), [], extra={"inventory_failed": True})
+    assert tree.model() is not None
+    assert tree.model().rowCount() == 0
+    assert {"floors": {0: 260}} in fits
+
+
+def test_metadata_finished_inventory_refused_refits_file_tree(
+    detail: Any, monkeypatch: Any
+) -> None:
+    tree = detail._file_tree
+    fits: list[dict[str, Any]] = []
+    original_fit = tree.fit_columns_to_contents
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        fits.append(kwargs)
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(tree, "fit_columns_to_contents", spy)
+    detail._on_metadata_finished(
+        _metadata(),
+        [],
+        extra={
+            "inventory_failed": True,
+            "refusals": {"inventory": {"reason": "draft_not_readable"}},
+        },
+    )
+    assert tree.model() is not None
+    assert tree.model().rowCount() == 0
+    assert {"floors": {0: 260}} in fits
+
+
 def test_metadata_finished_zero_files(detail: Any) -> None:
     metadata = _metadata()
     metadata["latestVersion"]["versionState"] = "RELEASED"

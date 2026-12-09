@@ -264,6 +264,34 @@ class DetailState(TimerOwnerMixin, QWidget):
     _follow_up_checks_btn: AppButton
     _follow_up_changes_btn: AppButton
 
+    # -- the manifest tree's empty state -----------------------------------
+    def _set_file_tree_empty(self) -> None:
+        """Swap the manifest tree to the shared empty model and re-fit.
+
+        The empty model is a deliberate reset: ``AppTree.setModel`` re-arms
+        the content-fit latch, so without an immediate fit the columns
+        keep the widths they were fitted to for the rows that are gone.
+        The saved user layout is restored afterwards, mirroring the
+        rebuild path in the files section.
+        """
+        from ui.checks_tree import empty_tree_model
+
+        try:
+            layout = self._layout_for("dataset_files", self._file_tree.header())
+            with layout.suppressed():
+                self._file_tree.setModel(empty_tree_model())
+                self._file_tree.fit_columns_to_contents(floors={0: 260})
+        except Exception:
+            try:
+                self._file_tree.setModel(empty_tree_model())
+            except Exception:
+                pass
+            return
+        try:
+            self._track_table_widths("dataset_files", self._file_tree.header())
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------
     # The cross-section API: each method is implemented by the section
     # that owns it.  The bodies here never run — the assembled page

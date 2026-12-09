@@ -3,7 +3,6 @@
 from typing import Any
 
 from ui import dialogs
-from ui.checks_tree import empty_tree_model
 from ui.dataset.helpers import _format_metadata
 from ui.dataset.state import DetailState
 from ui.i18n import t
@@ -168,7 +167,7 @@ class MetadataLoadSection(DetailState):
                 # dataset's curation scope — an expected answer, not a
                 # broken load.
                 self._set_status(t("detail.status.file_list_not_readable"))
-                self._file_tree.setModel(empty_tree_model())
+                self._set_file_tree_empty()
                 self._all_file_rows = []
                 footer = t("detail.status.file_list_not_readable_footer")
                 self._file_footer_left.setText(
@@ -177,7 +176,7 @@ class MetadataLoadSection(DetailState):
                 self._file_footer_right.setText("")
             else:
                 self._set_status(t("detail.status.file_list_failed"), tone="error")
-                self._file_tree.setModel(empty_tree_model())
+                self._set_file_tree_empty()
                 self._all_file_rows = []
                 footer = t("detail.status.file_list_failed_footer")
                 self._file_footer_left.setText(
@@ -208,7 +207,7 @@ class MetadataLoadSection(DetailState):
                 else ""
             )
             self._set_status(t("detail.status.no_files_version", version=ver_note))
-            self._file_tree.setModel(empty_tree_model())
+            self._set_file_tree_empty()
             self._all_file_rows = []
             self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
             self._file_footer_right.setText("")
