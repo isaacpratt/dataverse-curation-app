@@ -24,6 +24,49 @@ _STAGE_LOCKS: dict[str, threading.Lock] = {}
 _STAGE_LOCKS_GUARD = threading.Lock()
 
 
+class _CumulativeProgress:
+    """Aggregate per-stream cumulative byte reports into a run-wide total.
+
+    Every download stream reports its own cumulative byte count (see
+    ``_stream_to_file``), which restarts at zero for each stream and on
+    every retry attempt. Callers that render one progress indicator for a
+    bundle + originals run therefore see the counter run backwards. This
+    adapter sums the per-stream high-water marks so the sink receives one
+    run-wide, never-decreasing byte counter. Re-streamed bytes after a
+    retry are not double counted. Safe to share across the originals
+    thread pool: deltas are applied under one lock and the sink is called
+    under the same lock, so emitted totals cannot interleave out of order.
+    """
+
+    def __init__(self, sink: Callable[[int], None] | None) -> None:
+        self._sink = sink
+        self._lock = threading.Lock()
+        self._total = 0
+
+    def stream(self) -> Callable[[int], None]:
+        """Return a per-stream reporter bound to this aggregator."""
+        high = 0
+
+        def report(received: int) -> None:
+            nonlocal high
+            try:
+                received = int(received)
+            except (TypeError, ValueError):
+                return
+            with self._lock:
+                if received > high:
+                    self._total += received - high
+                    high = received
+                total = self._total
+                if self._sink is not None:
+                    try:
+                        self._sink(total)
+                    except Exception:
+                        pass
+
+        return report
+
+
 def _http_status(exc: BaseException) -> int:
     try:
         return int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
@@ -321,6 +364,14 @@ class DownloadManager:
         `guestbook_response` carries the curator's answers for a dataset
         whose guestbook must be filled in before Dataverse serves the ZIP.
         """
+        # One run-wide byte counter across the bundle and the originals.
+        # Per-stream callbacks report their own cumulative bytes, which
+        # restarts per stream, so aggregate here before handing bytes to
+        # the caller (a progress ring would otherwise run backwards). The
+        # bundle wrapper covers the whole zip stream including the version
+        # fallback inside download_dataset_zip; the originals each get a
+        # fresh wrapper inside download_originals.
+        aggregate = _CumulativeProgress(progress) if progress is not None else None
         with _stage_lock(persistent_id):
             dest_dir = self.dataset_dir(persistent_id)
             part = dest_dir / "_bundle.zip.part"
@@ -329,7 +380,7 @@ class DownloadManager:
                 self._client.download_dataset_zip(
                     persistent_id,
                     part,
-                    progress=progress,
+                    progress=aggregate.stream() if aggregate is not None else None,
                     is_cancelled=is_cancelled,
                     guestbook_response=guestbook_response,
                 )
@@ -353,7 +404,7 @@ class DownloadManager:
             try:
                 self.download_originals(
                     persistent_id,
-                    progress=progress,
+                    progress=aggregate if aggregate is not None else None,
                     max_workers=min(4, os.cpu_count() or 4),
                     is_cancelled=is_cancelled,
                 )
@@ -373,7 +424,7 @@ class DownloadManager:
         self,
         persistent_id: str,
         inventory: list[Any] | None = None,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[[int], None] | _CumulativeProgress | None = None,
         max_workers: int = 1,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> list[str]:
@@ -386,6 +437,11 @@ class DownloadManager:
         cancellation is deliberate, and an auth failure must not look like a
         successful download. The in-flight partial is removed and files already
         staged are kept. `max_workers>1` fetches originals in parallel.
+
+        `progress` may also be a ``_CumulativeProgress`` (what
+        ``approve_and_download`` passes): each file then reports through its
+        own per-stream reporter so the run-wide byte count stays monotonic
+        across the parallel originals.
         """
         try:
             inv: Any = inventory if inventory is not None else self.inventory(persistent_id)
@@ -397,6 +453,11 @@ class DownloadManager:
         self._original_failures = []
 
         def _fetch_one(item: Any) -> str | None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+            # A shared _CumulativeProgress is fanned out to one reporter per
+            # stream so parallel originals never interleave their byte counts.
+            stream_progress = (
+                progress.stream() if isinstance(progress, _CumulativeProgress) else progress
+            )
             dest: Path | None = None
             file_id = ""
             try:
@@ -431,7 +492,7 @@ class DownloadManager:
                         return dest.relative_to(root).as_posix()
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self._client.download_datafile_original(
-                    file_id, dest, progress=progress, is_cancelled=is_cancelled
+                    file_id, dest, progress=stream_progress, is_cancelled=is_cancelled
                 )
                 return dest.relative_to(root).as_posix()
             except DownloadCancelled:

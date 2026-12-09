@@ -740,9 +740,13 @@ class DownloadWorker(QThread):
     # Emitted when the curator cancels (or cancel wins a race at the tail
     # of a run) — the UI resets via _on_download_cancelled, never a dialog.
     cancelled = Signal()
-    # Overall download fraction (0..1) for a progress ring. The bundle
-    # size is known up front, so this is determinate; a None target
-    # (unknown size) leaves the ring indeterminate.
+    # Overall download fraction (0..1) for a progress ring. The denominator
+    # is the quote total (the size the curator approved, known up front);
+    # the numerator is a run-wide cumulative byte count across the bundle
+    # and the originals (aggregated in DownloadManager), so the ring is
+    # determinate, monotonic, and clamped to [0, 1]. The closing 1.0 emit
+    # below marks completion. A None target (unknown size) leaves the ring
+    # indeterminate.
     progressFraction = Signal(float)
     # Post-download checksum verification, run on this worker (never the GUI
     # thread): (ok, problems, warnings). Emitted before `finished`, while the
@@ -788,7 +792,10 @@ class DownloadWorker(QThread):
             if self._stop_requested():
                 self.cancelled.emit()
                 return
-            # Bundle size up front makes the ring determinate.
+            # The approved quote total makes the ring determinate. `n` is a
+            # run-wide cumulative byte count (bundle + originals), aggregated
+            # by the download manager, so it never runs backwards across
+            # streams; the fraction is clamped and ends at the emit(1.0) below.
             try:
                 quote = mgr.quote(self._pid)
                 total_bytes = int(quote.total_size_bytes or 0)
