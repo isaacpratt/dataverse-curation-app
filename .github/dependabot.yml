@@ -16,8 +16,11 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
+  # composite actions are not read from "/"
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: weekly
       day: monday
