@@ -1,0 +1,29 @@
+﻿name: Python env
+description: >-
+  The one Python/uv setup shared by the gate and release workflows:
+  Python 3.11, uv with cache, lockfile check, locked dev install.
+  Callers check out the workspace first (actions/checkout stays at the
+  call site; a repo-local composite action cannot run before the
+  workspace is checked out).
+
+runs:
+  using: composite
+  steps:
+    # checkout v5, setup-python v6 and setup-uv are pinned to commit SHAs
+    # (with the tag they moved to recorded) - tags are mutable, SHAs are
+    # not. Note: the bare `v10` tag no longer exists on astral-sh/setup-uv;
+    # v10.3.3 is the current v10 release.
+    # checkout v5 and setup-python v6 run on Node 24; earlier pairs
+    # targeted Node 20, which GitHub now forces onto a newer runtime and
+    # reports as a deprecation warning on every run.
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.11"
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        enable-cache: true
+        cache-dependency-glob: uv.lock
+    - name: Lockfile check
+      run: uv lock --check
+    - name: Install
+      run: uv sync --locked --group dev
