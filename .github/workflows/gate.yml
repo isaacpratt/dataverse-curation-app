@@ -20,25 +20,9 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      # checkout v5, setup-python v6 and setup-uv are pinned to commit SHAs
-      # (with the tag they moved to recorded) - tags are mutable, SHAs are
-      # not. Note: the bare `v10` tag no longer exists on astral-sh/setup-uv;
-      # v10.3.3 is the current v10 release.
-      # checkout v5 and setup-python v6 run on Node 24; earlier pairs
-      # targeted Node 20, which GitHub now forces onto a newer runtime and
-      # reports as a deprecation warning on every run.
+      # The Python/uv setup (setup-python, setup-uv, lock check, install) lives in ./.github/actions/python-env.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - name: Lockfile check
-        run: uv lock --check
-      - name: Install
-        run: uv sync --locked --group dev
+      - uses: ./.github/actions/python-env
       - name: Workflow lint (actionlint)
         run: uv run --group dev actionlint
       - name: Dependency vulnerability scan (uv.lock via OSV)
@@ -97,17 +81,7 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - name: Lockfile check
-        run: uv lock --check
-      - name: Install
-        run: uv sync --locked --group dev
+      - uses: ./.github/actions/python-env
       - name: Engine tests
         # The engine suite is Qt-free by design (dv-hcg.26), so pytest-qt
         # (installed in the dev group, auto-loaded) must not initialize
@@ -138,18 +112,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      # Same pinned actions as the test job (Node 24).
+      # Same checkout pin as the test job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - name: Lockfile check
-        run: uv lock --check
-      - name: Install
-        run: uv sync --locked --group dev
+      - uses: ./.github/actions/python-env
       - name: UI probes
         run: uv run --group dev python tools/probes/run_all.py
