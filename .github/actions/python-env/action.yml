@@ -25,5 +25,7 @@ runs:
         cache-dependency-glob: uv.lock
     - name: Lockfile check
       run: uv lock --check
+      shell: bash
     - name: Install
       run: uv sync --locked --group dev
+      shell: bash
