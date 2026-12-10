@@ -23,28 +23,6 @@ def extract_title(dataset_version: dict[str, Any]) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _extract_contact(dataset_version: dict[str, Any]) -> str:
-    value = _field_value(dataset_version, "datasetContact")
-    if isinstance(value, list) and value:
-        first = value[0] or {}
-        name = (
-            first.get("datasetContactName", {}).get("value", "")
-            if isinstance(first.get("datasetContactName"), dict)
-            else first.get("datasetContactName", "")
-        )
-        email = (
-            first.get("datasetContactEmail", {}).get("value", "")
-            if isinstance(first.get("datasetContactEmail"), dict)
-            else first.get("datasetContactEmail", "")
-        )
-        if name and email:
-            return f"{name} <{email}>"
-        return name or email or ""
-    if isinstance(value, str):
-        return value
-    return ""
-
-
 def normalize_files(dataset_version: dict[str, Any]) -> list[dict[str, Any]]:
     """Normalize a datasetVersion.files array into flat file records."""
     records: list[dict[str, Any]] = []
@@ -314,7 +292,7 @@ def top_level_collection(collection: str | None) -> str:
     Allowed curation labels are shared across a first-level collection and
     everything under it ("mcmaster/x" uses "mcmaster"'s list), so the
     allowed-set cache is keyed by this segment, not the full alias.
-    "" means the whole repository.
+    An empty alias means the whole repository.
     """
     try:
         seg = (collection or "").strip().strip("/")

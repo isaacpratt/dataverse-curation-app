@@ -22,6 +22,7 @@ This report records the intended quadrant and TGDP template of every page after 
 | `reference/dataverse-api.md` | reference | Reference | Native/Search API endpoints and auth. |
 | `reference/cli.md` | reference | Reference | Command-line arguments and exit codes. |
 | `reference/entry-checks.md` | reference | Reference | Entry-correctness check catalogue. |
+| `reference/shortcuts.md` | reference | Reference | Keyboard shortcuts and the command palette. |
 | `internal/reference/project-layout.md` | reference | Reference | Repository layout and suite locations. |
 | `internal/reference/tech-stack.md` | reference | Reference | Generated dependency versions and toolchain pins. |
 | `reference/glossary.md` | reference | Glossary | Alphabetical term definitions. |

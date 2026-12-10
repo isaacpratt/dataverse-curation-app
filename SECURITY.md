@@ -72,30 +72,30 @@ reissue, and update the app via Settings.
 
 ## Signing
 
-**Decision (2026-11-17): distributed Windows builds are to be signed
-through a managed signing service — SignPath Foundation.** SignPath
-Foundation signs open-source Windows software for free; the publisher
-name Windows would show is *SignPath Foundation*, not an individual
-maintainer. This is a policy decision, not a shipped feature: wiring
-the signing step into `.github/workflows/release.yml` is tracked in bead
-`dv-4t6.6` and has not landed. The workflow consumes no `SIGNPATH_*`
-secrets today, so **every published build is currently unsigned**.
+**Decision (2026-11-17): distributed Windows builds are signed through a
+managed signing service — SignPath Foundation.** SignPath Foundation signs
+open-source Windows software for free; the publisher name Windows would show
+is *SignPath Foundation*, not an individual maintainer. The release workflow
+carries the signing step: it signs the built executable before packing and
+the packed installer after the pack is verified, and every signing and
+`signtool verify` step is gated on the `SIGNPATH_*` repository secrets. No
+`SIGNPATH_*` secrets are configured in this repository today, so the signing
+steps skip (the run logs `signing skipped`) and **every published build is
+currently unsigned**. Releases will be signed once the SignPath secrets are
+configured.
 
-- **Planned cert source:** SignPath Foundation (managed). There is no
-  institutional certificate to buy or hold, and no key material in this
-  repository — the service holds the signing key and signs on request.
-- **Renewal:** nothing to renew. SignPath's published signing policy
-  governs what may be signed; each release is to be approved manually in
-  the SignPath dashboard, so a release cannot be signed without a
-  deliberate human action.
-- **Planned scope:** the built executable and the packed installer. The
-  update package is not signed (the feed hashes the package, not the
-  installer).
+- **Cert source:** SignPath Foundation (managed). There is no institutional
+  certificate to buy or hold, and no key material in this repository — the
+  service holds the signing key and signs on request.
+- **Renewal:** nothing to renew. SignPath's published signing policy governs
+  what may be signed; each release is approved manually in the SignPath
+  dashboard, so a release cannot be signed without a deliberate human action.
+- **Scope:** the built executable and the packed installer. The update
+  package is not signed (the feed hashes the package, not the installer).
 
-Until signing ships, every release publishes a `SHA256SUMS.txt` next to
-its artefacts, and Windows SmartScreen or institutional AV tools may
-flag an unsigned build as an unknown publisher. Verify an artefact before
-running it:
+Every release publishes a `SHA256SUMS.txt` next to its artefacts, and
+Windows SmartScreen or institutional AV tools may flag an unsigned build as
+an unknown publisher. Verify an artefact before running it:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
@@ -104,9 +104,13 @@ Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
 and compare the digest with the matching line in `SHA256SUMS.txt`. The
 click-through is documented in the
 [installation guide](https://isaacpratt.github.io/dataverse-curation-app/how-to/install/).
+Once a release is signed, `Get-AuthenticodeSignature` reports `Status`
+`Valid` with a `SignerCertificate.Subject` containing `SignPath Foundation`,
+and no click-through should appear.
 
-The release workflow (`.github/workflows/release.yml`) publishes the
-checksums and will carry the signing step when `dv-4t6.6` lands.
+The release workflow (`.github/workflows/release.yml`) runs the gated signing
+step and publishes the checksums; with the secrets absent it publishes an
+unsigned build and logs why.
 
 ## Threat model
 
@@ -117,8 +121,8 @@ In scope:
 - Token theft via malicious dependencies is covered by the pinned lock,
   CI OSV audit and Dependabot.
 - Tampering with the installed exes is mitigated by checksum comparison
-  today, and will also be covered by the Authenticode signature once the
-  signing step in `dv-4t6.6` lands.
+  today, and is covered by the Authenticode signature once the signing
+  secrets are configured.
 
 Out of scope / accepted risks:
 

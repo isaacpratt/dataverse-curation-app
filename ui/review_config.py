@@ -18,9 +18,20 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import (
+    QAbstractItemModel,
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QPoint,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import QMouseEvent, QPainter
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -32,6 +43,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QScrollArea,
     QSplitter,
+    QStyleOptionViewItem,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -50,11 +62,11 @@ from ui.theme import ACTIVE_THEME, selectable_labels, transparent_surface_qss
 from ui.widgets import (
     AppTreeWidget,
     PaneFooter,
+    SelectionDelegate,
     add_info_tip,
     fit_tree_height,
     make_action_button,
     make_card,
-    make_cell_control,
     make_checkbox,
     make_combo,
     make_line_edit,
@@ -96,11 +108,245 @@ _HANDLER_LABEL_KEYS = {
     "geo": "review.handler_geo",
 }
 
-# The cell host's margins, matching make_cell_control's defaults in the kit
-# (dv-7zv). The column widths are measured with the same numbers, so a
-# dropdown always has its 8px either side inside its column.
+# The closed combo face's margins inside its cell (dv-7zv). The column
+# widths are measured with the same numbers, so a dropdown always has its
+# 8px either side inside its column and 4px above and below in the 40px row.
 _CELL_V_MARGIN = 4
 _CELL_H_MARGIN = 8
+
+
+class _RuleCellDelegate(SelectionDelegate):
+    """Paint the rules table's two dropdown faces and edit one cell on demand.
+
+    dv-qxpu: each of the 36 field rows used to carry two permanent QComboBox
+    cell widgets (plus their hosts and event filters), ~780 widgets on a page
+    whose table is mostly static. The delegate paints the closed face through
+    a shared hidden prototype, so the theme's own QSS chrome (fill, border,
+    chevron) is what the cell shows, and builds a real ``make_combo`` only
+    while a cell is being edited. One editor exists at a time.
+
+    The row's UserRole data stays the identity: the editor's ``currentData``
+    is written back through the view's existing ``_on_field_level_changed`` /
+    ``_on_handler_changed`` slots, so rule edits behave exactly as before.
+    """
+
+    def __init__(self, view: ReviewConfigView) -> None:
+        super().__init__(view._field_tree)
+        self._view = view
+        self._faces: dict[int, QComboBox] = {}
+        self._face_items: dict[int, tuple[tuple[str, str], ...]] = {}
+        self._editor: QComboBox | None = None
+        self._editor_index = QPersistentModelIndex()
+        self._popup_next_editor = False
+
+    # -- editing -----------------------------------------------------------
+
+    def createEditor(  # type: ignore[override]
+        self,
+        parent: QWidget,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> QWidget | None:
+        # PySide's stub says QWidget, but Qt's contract allows "no editor"
+        # (nullptr), which is how the Field column stays read-only.
+        column = index.column()
+        if column not in (1, 2):
+            return None
+        view = self._view
+        item = view._field_tree.itemFromIndex(index)
+        data = view._row_data(item)
+        if data.get("kind") != "field":
+            return None
+        block = str(data.get("block") or "")
+        field = str(data.get("field") or "")
+        handler = str(data.get("handler") or "nonempty")
+        if column == 1:
+            combo = make_combo(
+                view._level_items(),
+                parent,
+                height=32,
+                min_width=110,
+                tip=t("review.column_level_tip"),
+            )
+            combo.setCurrentIndex(max(0, combo.findData(str(data.get("level") or "unchecked"))))
+            combo.currentIndexChanged.connect(view._on_field_level_changed)
+        else:
+            combo = make_combo(
+                view._handler_items(handler),
+                parent,
+                height=32,
+                min_width=180,
+                tip=t("review.column_check_tip"),
+            )
+            combo.setCurrentIndex(max(0, combo.findData(handler)))
+            combo.currentIndexChanged.connect(view._on_handler_changed)
+        combo.setProperty("block", block)
+        combo.setProperty("field", field)
+        combo.setProperty("handler", handler)
+        combo.setToolTip(
+            t("review.column_level_tip") if column == 1 else t("review.column_check_tip")
+        )
+        # Presses on the editor must reach the same row-routing filter the
+        # old cell combos used (dv-ud0).
+        combo.installEventFilter(view)
+        combo.destroyed.connect(self._on_editor_destroyed)
+        self._editor = combo
+        self._editor_index = QPersistentModelIndex(index)
+        if self._popup_next_editor:
+            # A press in the closed face opens the picker in one gesture,
+            # which is what the permanent combos did. Deferred: the press
+            # that created this editor is still being delivered. The timer
+            # is owned by the combo, so it dies with the editor.
+            self._popup_next_editor = False
+            timer = QTimer(combo)
+            timer.setSingleShot(True)
+            timer.timeout.connect(combo.showPopup)
+            timer.start(0)
+        return combo
+
+    def setEditorData(self, editor: QWidget, index: QModelIndex | QPersistentModelIndex) -> None:
+        if not isinstance(editor, QComboBox):
+            return
+        view = self._view
+        item = view._field_tree.itemFromIndex(index)
+        data = view._row_data(item)
+        value = data.get("level") if index.column() == 1 else data.get("handler")
+        editor.blockSignals(True)
+        try:
+            found = editor.findData(str(value or ""))
+            if found >= 0:
+                editor.setCurrentIndex(found)
+        finally:
+            editor.blockSignals(False)
+
+    def setModelData(
+        self,
+        editor: QWidget,
+        model: QAbstractItemModel,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        """Keep the live edit: ``currentIndexChanged`` already wrote the rule.
+
+        Writing the value through the model would only repeat that write and
+        could overwrite the row identity after a level change created a rule.
+        """
+
+    def updateEditorGeometry(
+        self,
+        editor: QWidget,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        editor.setGeometry(
+            option.rect.adjusted(_CELL_H_MARGIN, _CELL_V_MARGIN, -_CELL_H_MARGIN, -_CELL_V_MARGIN)
+        )
+
+    # -- painting ----------------------------------------------------------
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        super().paint(painter, option, index)
+        column = index.column()
+        if column not in (1, 2):
+            return
+        item = self._view._field_tree.itemFromIndex(index)
+        data = self._view._row_data(item)
+        if data.get("kind") != "field":
+            return
+        face = self._face(column, data)
+        face.resize(
+            max(0, option.rect.width() - 2 * _CELL_H_MARGIN),
+            max(0, option.rect.height() - 2 * _CELL_V_MARGIN),
+        )
+        painter.save()
+        try:
+            face.render(
+                painter,
+                QPoint(
+                    option.rect.x() + _CELL_H_MARGIN,
+                    option.rect.y() + _CELL_V_MARGIN,
+                ),
+            )
+        finally:
+            painter.restore()
+
+    def _face(self, column: int, data: dict[str, Any]) -> QComboBox:
+        """Return the shared hidden combo that paints one column's closed face."""
+        view = self._view
+        face = self._faces.get(column)
+        if face is None:
+            # Parented to the viewport, like the editors: the app's QSS gives
+            # the tree and its viewport different font sizes, and the face
+            # must resolve the same one the old cell widgets did.
+            face = make_combo(
+                parent=view._field_tree.viewport(),
+                height=32,
+                min_width=110 if column == 1 else 180,
+            )
+            face.setObjectName("RuleCellFace")
+            face.setAccessibleName("")
+            self._faces[column] = face
+        if column == 1:
+            items = view._level_items()
+            value = str(data.get("level") or "unchecked")
+        else:
+            items = view._handler_items(str(data.get("handler") or "nonempty"))
+            value = str(data.get("handler") or "nonempty")
+        key = tuple(items)
+        if self._face_items.get(column) != key:
+            face.blockSignals(True)
+            try:
+                face.clear()
+                for label, entry in items:
+                    face.addItem(str(label), entry)
+            finally:
+                face.blockSignals(False)
+            self._face_items[column] = key
+        index = face.findData(value)
+        face.setCurrentIndex(index if index >= 0 else 0)
+        face.ensurePolished()
+        return face
+
+    def destroyEditor(
+        self,
+        editor: QWidget,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        """Forget the editor the view is closing (before the next one opens)."""
+        if editor is self._editor:
+            self._editor = None
+            self._editor_index = QPersistentModelIndex()
+        super().destroyEditor(editor, index)
+
+    # -- public lookups used by the view, tests and probes ------------------
+
+    def editor_for(self, item: QTreeWidgetItem | None, column: int) -> QComboBox | None:
+        """Return the open editor for exactly this cell, or None."""
+        combo = self._editor
+        index = self._editor_index
+        if combo is None or item is None or not index.isValid() or index.column() != column:
+            return None
+        try:
+            if self._view._field_tree.itemFromIndex(index) is not item:
+                return None
+        except RuntimeError:
+            return None
+        return combo
+
+    def index_for_editor(self, editor: QComboBox) -> QPersistentModelIndex | None:
+        """Return the cell index an open editor edits, or None."""
+        if editor is self._editor and self._editor_index.isValid():
+            return self._editor_index
+        return None
+
+    def _on_editor_destroyed(self, obj: QObject | None = None) -> None:
+        if obj is self._editor:
+            self._editor = None
+            self._editor_index = QPersistentModelIndex()
 
 
 class ContentRuleDialog(QDialog):
@@ -269,11 +515,20 @@ class ReviewConfigView(QWidget):
         # Two scroll areas: Checks (stretch 3) and Response (stretch 2).
         # Each holds a card that grows to its content, moving the scrollbar
         # to the pane's own right edge — the dataset page's two-column idiom.
-        def make_pane(*card_builders: Callable[[], QWidget]) -> QScrollArea:
+        def make_pane(name: str, *card_builders: Callable[[], QWidget]) -> QScrollArea:
             """One scroll pane holding a vertical stack of cards (dv-gcn)."""
             scroll = QScrollArea()
+            scroll.setObjectName(name)
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
+            # The pane scrolls the page surface, so its lane takes the page
+            # colour rather than the card default (dv-nvt4).
+            set_sheet(
+                scroll,
+                "scrollbar_surface",
+                f"QScrollArea#{name}",
+                "SURFACE_PAGE",
+            )
             host = QWidget()
             host_lay = QVBoxLayout(host)
             host_lay.setContentsMargins(0, 0, 0, 0)
@@ -283,8 +538,12 @@ class ReviewConfigView(QWidget):
             scroll.setWidget(host)
             return scroll
 
-        left_pane = make_pane(self._build_field_rules_card, self._build_content_rules_card)
-        right_pane = make_pane(self._build_templates_card)
+        left_pane = make_pane(
+            "ReviewChecksPane",
+            self._build_field_rules_card,
+            self._build_content_rules_card,
+        )
+        right_pane = make_pane("ReviewTemplatesPane", self._build_templates_card)
         split.addWidget(left_pane)
         split.addWidget(right_pane)
         split.setStretchFactor(0, 3)
@@ -419,7 +678,6 @@ class ReviewConfigView(QWidget):
             header_lay,
             t("review.checks_hint"),
             name=t("review.card_field_rules"),
-            group=t("review.card_field_rules"),
         )
         # The title bar keeps title + (i) only; the filters and actions are
         # tools, so they sit on their own row under it (file-manifest pattern).
@@ -469,9 +727,15 @@ class ReviewConfigView(QWidget):
         body.setSpacing(0)
         # Block-grouped tree (replaces the flat table): block parents with
         # native expand/collapse, one child row per field rule with its level
-        # and check dropdowns. Sorting stays OFF on purpose - children are
-        # cell *widgets*, which Qt does not move when rows sort.
+        # and check dropdowns. Sorting stays OFF on purpose - the row's data
+        # is its identity, and a stable block order is what the headings mean.
         self._field_tree = AppTreeWidget(row_height=40, flush=True, hover_tint=False)
+        self._cell_delegate = _RuleCellDelegate(self)
+        self._field_tree.setItemDelegate(self._cell_delegate)
+        self._cell_edit_timer = QTimer(self)
+        self._cell_edit_timer.setSingleShot(True)
+        self._cell_edit_timer.timeout.connect(self._open_pending_cell_editor)
+        self._pending_cell_edit: QPersistentModelIndex | None = None
         self._field_tree.setColumnCount(3)
         # The three labels stay (a screen reader and any future re-show use
         # them) but the band is not painted: the two dropdown columns say
@@ -504,8 +768,10 @@ class ReviewConfigView(QWidget):
         # Keyboard navigation is a deliberate act: arrow keys move the current
         # row and the Response pane follows. A mere pointer move never does.
         self._field_tree.currentItemChanged.connect(self._on_current_item_changed)
-        # Cell widgets swallow presses before the tree sees them, so the
-        # combos and their hosts have to route a press to the same helper.
+        # An editor is a child of the viewport, so its presses never reach the
+        # viewport's filter; the delegate installs this filter on each editor.
+        # The viewport filter catches presses on the painted faces and routes
+        # them to the row helper (dv-ud0).
         self._field_tree.viewport().installEventFilter(self)
 
         # The Collapse/Expand button follows manual expand/collapse too:
@@ -530,7 +796,6 @@ class ReviewConfigView(QWidget):
             header_lay,
             t("review.content_rules_hint"),
             name=t("review.card_content_rules"),
-            group=t("review.card_content_rules"),
         )
         body.setContentsMargins(16, 12, 16, 12)
         body.setSpacing(8)
@@ -579,7 +844,6 @@ class ReviewConfigView(QWidget):
             title_row,
             t("review.params_title_tip"),
             name=t("review.params_title"),
-            group=t("review.params_title"),
         )
         title_row.addStretch(1)
         params_lay.addLayout(title_row)
@@ -687,9 +951,9 @@ class ReviewConfigView(QWidget):
 
     # -- the two dropdown items (dv-7zv) -------------------------------------
     #
-    # One list per column, used both to build the cell combos and to measure
-    # the column, so a column can never be narrower than the widest thing it
-    # has to show.
+    # One list per column, used by the delegate (face and editor) and to
+    # measure the column, so a column can never be narrower than the widest
+    # thing it has to show.
 
     @staticmethod
     def _level_items() -> list[tuple[str, str]]:
@@ -918,9 +1182,9 @@ class ReviewConfigView(QWidget):
     ) -> None:
         """Re-point one row at a handler in place (never rebuild the tree).
 
-        Both dropdowns carry the handler property and the row's data owns
-        it, so the level combo keeps editing the same rule after its check
-        changes.
+        The row's data owns the handler and an open editor carries it as a
+        property, so the Level picker keeps editing the same rule after its
+        check changes.
         """
         data = self._row_data(item)
         if not data:
@@ -933,6 +1197,7 @@ class ReviewConfigView(QWidget):
             combo = self._cell_combo(item, column)
             if combo is not None:
                 combo.setProperty("handler", new_handler)
+        self._field_tree.viewport().update()
         item.setToolTip(
             0,
             t(
@@ -1103,6 +1368,9 @@ class ReviewConfigView(QWidget):
                 )
         tree = self._field_tree
         try:
+            # The editor's index dies with the rows it edits; close it first
+            # so the rebuild cannot leave the view in an editing state.
+            self._close_cell_editor()
             # Block the header too (not just the tree): adding/clearing rows
             # toggles the vertical scrollbar, which recomputes the stretch
             # column and would otherwise persist a mid-rebuild width.
@@ -1141,8 +1409,6 @@ class ReviewConfigView(QWidget):
                     ),
                 )
                 top.setExpanded(True)
-                # Top item joins the tree first: setItemWidget needs the
-                # child row present before the combo is attached.
                 tree.addTopLevelItem(top)
 
                 # Dotted field paths ("author.authorIdentifier") nest under a
@@ -1173,8 +1439,8 @@ class ReviewConfigView(QWidget):
                         + (f"\n{e['req']}" if e["req"] else ""),
                     )
                     # The row's data is the one place that says which rule
-                    # this row edits: selection and both dropdowns read it,
-                    # so they cannot drift apart (dv-7zv).
+                    # this row edits: selection and the delegate's editor read
+                    # it, so they cannot drift apart (dv-7zv).
                     child.setData(
                         0,
                         Qt.ItemDataRole.UserRole,
@@ -1183,34 +1449,17 @@ class ReviewConfigView(QWidget):
                             "block": block,
                             "field": field,
                             "handler": handler,
+                            "level": str(e["level"] or "unchecked"),
                             "rule_kind": e["kind"],
                         },
                     )
-                    level = make_combo(self._level_items(), height=32, min_width=110)
-                    level.setCurrentIndex(max(0, level.findData(str(e["level"] or "unchecked"))))
-                    level.setProperty("kind", e["kind"])
-                    level.setProperty("block", block)
-                    level.setProperty("field", field)
-                    level.setProperty("handler", handler)
-                    level.setToolTip(t("review.column_level_tip"))
-                    level.currentIndexChanged.connect(self._on_field_level_changed)
-                    check = make_combo(self._handler_items(handler), height=32, min_width=180)
-                    check.setCurrentIndex(max(0, check.findData(handler)))
-                    check.setProperty("block", block)
-                    check.setProperty("field", field)
-                    check.setProperty("handler", handler)
-                    check.setToolTip(t("review.column_check_tip"))
-                    check.currentIndexChanged.connect(self._on_handler_changed)
+                    # Only the two editor columns are editable; the field name
+                    # is not. The delegate refuses any other column anyway.
+                    child.setFlags(child.flags() | Qt.ItemFlag.ItemIsEditable)
+                    child.setToolTip(1, t("review.column_level_tip"))
+                    child.setToolTip(2, t("review.column_check_tip"))
                     target = parent_item if parent_item is not None else block_item
                     cast(QTreeWidgetItem, target).addChild(child)
-                    level_host = make_cell_control(level, v_margin=_CELL_V_MARGIN)
-                    check_host = make_cell_control(check, v_margin=_CELL_V_MARGIN)
-                    tree.setItemWidget(child, 1, level_host)
-                    tree.setItemWidget(child, 2, check_host)
-                    # A press on a cell widget never reaches the tree: route
-                    # it through the view's filter to the row helper (dv-ud0).
-                    for widget in (level, check, level_host, check_host):
-                        widget.installEventFilter(self)
                     return child
 
                 groups_by_prefix: dict[str, list[dict[str, Any]]] = {}
@@ -1310,28 +1559,73 @@ class ReviewConfigView(QWidget):
             stack.extend(item.child(i) for i in range(item.childCount()))
 
     def _cell_combo(self, item: QTreeWidgetItem, column: int) -> QComboBox | None:
-        """Return the dropdown in one of a row's two cell hosts (None if absent).
+        """Return the open editor for one cell (None while the face is closed).
 
-        The cell widget is the transparent host ``make_cell_control`` builds,
-        not the combo itself, so the lookup goes through the host.
+        dv-qxpu replaced the permanent per-row cell combos with a delegate
+        editor, so a cell has no combo until it is being edited. Tests and
+        probes that need a live dropdown open it with ``_open_cell_editor``.
         """
+        return self._cell_delegate.editor_for(item, column)
+
+    def _open_cell_editor(
+        self, item: QTreeWidgetItem, column: int, *, popup: bool = False
+    ) -> QComboBox | None:
+        """Open the delegate editor on one cell and return it.
+
+        ``popup=False`` leaves the picker closed (the test/probe path);
+        ``popup=True`` is the user's single press on a closed face, which
+        opens the options once the press has been delivered.
+        """
+        if column not in (1, 2) or self._row_data(item).get("kind") != "field":
+            return None
+        delegate = self._cell_delegate
+        open_editor = delegate.editor_for(item, column)
+        if open_editor is not None:
+            return open_editor
+        # QAbstractItemView.edit() refuses while another editor is open, so
+        # hand over explicitly (tests and probes call this in sequence).
+        current = delegate._editor
+        if current is not None:
+            self._field_tree.closeEditor(current, QAbstractItemDelegate.EndEditHint.NoHint)
+        delegate._popup_next_editor = popup
+        self._field_tree.editItem(item, column)
+        return self._cell_combo(item, column)
+
+    def _schedule_cell_editor(self, item: QTreeWidgetItem, column: int) -> None:
+        """Open a cell editor after the press that asked for it is delivered."""
+        index = self._field_tree.indexFromItem(item, column)
+        if not index.isValid():
+            return
+        self._pending_cell_edit = QPersistentModelIndex(index)
+        self._cell_edit_timer.start(0)
+
+    def _close_cell_editor(self) -> None:
+        """Close the delegate's open editor, if there is one."""
+        editor = self._cell_delegate._editor
+        if editor is None:
+            return
         try:
-            host = self._field_tree.itemWidget(item, column)
-        except Exception:
-            return None
-        if isinstance(host, QComboBox):
-            return host
-        if host is None:
-            return None
-        return host.findChild(QComboBox)
+            self._field_tree.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        except RuntimeError:
+            # Already deleted (the view was reset underneath it).
+            self._cell_delegate._editor = None
+            self._cell_delegate._editor_index = QPersistentModelIndex()
+
+    def _open_pending_cell_editor(self) -> None:
+        index = self._pending_cell_edit
+        self._pending_cell_edit = None
+        if index is None or not index.isValid():
+            return
+        item = self._field_tree.itemFromIndex(index)
+        if item is not None:
+            self._open_cell_editor(item, index.column(), popup=True)
 
     def _row_for_combo(self, combo: QComboBox) -> QTreeWidgetItem | None:
-        """Return the field row hosting a given dropdown (a signal sender)."""
-        for item in self._iter_rows():
-            for column in (1, 2):
-                if self._cell_combo(item, column) is combo:
-                    return item
-        return None
+        """Return the field row whose cell an open editor edits."""
+        index = self._cell_delegate.index_for_editor(combo)
+        if index is None or not index.isValid():
+            return None
+        return self._field_tree.itemFromIndex(index)
 
     def _selected_field_row(self) -> QTreeWidgetItem | None:
         """Return the selected field row (None while a block heading is selected)."""
@@ -1455,30 +1749,41 @@ class ReviewConfigView(QWidget):
     # -- selecting a row is a deliberate act (dv-ud0) ------------------------
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        """Route a press on a cell widget to the row it belongs to.
+        """Route a press on a dropdown cell to the row it belongs to.
 
-        QComboBox (and the transparent cell host) eat the press before the
-        tree sees it, so a click on a dropdown used to leave the Response
-        pane pointing at whichever row was edited before. Hover is never a
-        selection: only ``MouseButtonPress`` is handled here.
+        A press on a painted combo face reaches the tree viewport; a press on
+        the open delegate editor reaches that combo. Both make the row the one
+        the Response pane edits, and a press inside the closed face also opens
+        the picker (the delegate builds the editor on demand). Hover is never
+        a selection: only ``MouseButtonPress`` is handled here.
         """
         if event.type() == QEvent.Type.MouseButtonPress:
             event = cast(QMouseEvent, event)
             item = None
+            column = -1
+            pos = None
             if obj is self._field_tree.viewport():
-                try:
-                    pos = event.position().toPoint()
-                except Exception:
-                    pos = event.pos()
+                pos = event.position().toPoint()
                 item = self._field_tree.itemAt(pos)
+                column = self._field_tree.columnAt(pos.x())
             elif isinstance(obj, QComboBox):
                 item = self._row_for_combo(obj)
-            elif getattr(obj, "objectName", lambda: "")() == "CellControlHost":
-                combo = obj.findChild(QComboBox)
-                if combo is not None:
-                    item = self._row_for_combo(combo)
             if item is not None and self._row_data(item):
                 self._select_row(item)
+                if (
+                    pos is not None
+                    and column in (1, 2)
+                    and self._row_data(item).get("kind") == "field"
+                ):
+                    # Only the painted face, not its 8px/4px cell padding:
+                    # the padding is a plain press that selects the row.
+                    rect = self._field_tree.visualRect(self._field_tree.indexFromItem(item, column))
+                    in_face = (
+                        rect.left() + _CELL_H_MARGIN <= pos.x() <= rect.right() - _CELL_H_MARGIN
+                        and rect.top() + _CELL_V_MARGIN <= pos.y() <= rect.bottom() - _CELL_V_MARGIN
+                    )
+                    if in_face:
+                        self._schedule_cell_editor(item, column)
         return super().eventFilter(obj, event)
 
     def _on_row_pressed(self, item: QTreeWidgetItem, _column: int = 0) -> None:
@@ -1572,9 +1877,10 @@ class ReviewConfigView(QWidget):
             self._sel_kind = "field"
             self._sel_key = self._rule_sel_key(block, field, handler)
             # Update this row in place (never rebuild the tree here: the
-            # emitting combo would be destroyed mid-signal).
+            # emitting editor would be destroyed mid-signal).
             data["rule_kind"] = "rule" if found is not None and level != "unchecked" else "new"
             data["handler"] = handler
+            data["level"] = level
             item.setData(0, Qt.ItemDataRole.UserRole, data)
             self._update_field_row_handler(
                 item, handler, str(found.get("requirement") or "") if found else ""

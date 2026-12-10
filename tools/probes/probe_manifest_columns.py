@@ -1,11 +1,12 @@
-"""Probe: the file manifest's columns fit, persist and reset.
+"""Probe: the file manifest's columns fit and persist.
 
 Three contracts in one place:
 * the content fit gives every column a real width (Name keeps a floor);
 * a user's column width survives a refresh (the app's own fit must not
   overwrite the saved layout);
-* the reset button puts the columns back to the fitted defaults and
-  clears the saved layout.
+* the reset capability puts the columns back to the fitted defaults and
+  clears the saved layout (no header button any more; the probe calls
+  the internal reset directly).
 
 Run: python tools/probes/probe_manifest_columns.py
 """
@@ -81,14 +82,15 @@ def main() -> int:
         f"entry={state.get('dataset_files')}",
     )
 
-    # The reset button puts the fitted defaults back.
-    view._file_reset_btn.click()
+    # The reset capability (no header button any more) puts the fitted
+    # defaults back.
+    reset_ok = view._reset_table_view("dataset_files", tree.header())
     for _ in range(8):
         app.processEvents()
     report.check(
-        hdr.sectionSize(1) != 220,
+        reset_ok and hdr.sectionSize(1) != 220,
         "the reset restored the fitted width",
-        f"width={hdr.sectionSize(1)}",
+        f"ok={reset_ok} width={hdr.sectionSize(1)}",
     )
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     report.check(

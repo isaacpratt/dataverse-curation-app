@@ -95,7 +95,6 @@ class LogRail(DetailState):
             _header,
             t("detail.dataset_log.tip"),
             name=t("detail.sections.dataset_log"),
-            group="Queue",
         )
         self._dataset_log = make_list(flush=True)
         # Tall timeline: minimum keeps it readable on short screens, the
@@ -246,7 +245,6 @@ class LogRail(DetailState):
             "disposition": t("detail.dataset_log.action_disposition"),
             "curation_record_exported": t("detail.dataset_log.action_record"),
             "sensitivity_reviewed": t("detail.dataset_log.action_sensitivity"),
-            "dictionary_drafted": t("detail.dataset_log.action_dictionary"),
             "follow_up_opened": t("detail.dataset_log.action_follow_up_opened"),
             "follow_up_closed": t("detail.dataset_log.action_follow_up_closed"),
         }

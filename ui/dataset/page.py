@@ -1,8 +1,8 @@
 """The dataset detail page: the facade that assembles the sections.
 
 The page owns the layout (the top bar, the stacked review and response
-pages, the scrolling main column and the sticky sidebar) and nothing
-else; every section's behaviour lives in its own module next door.
+pages, the scrolling main column and the sticky sidebar); every section's
+behaviour lives in its own module next door.
 """
 
 from typing import Any, cast
@@ -30,6 +30,7 @@ from curation.download_manager import DownloadManager
 from curation.metadata_check import DEFAULT_PROFILE
 from ui.dataset.actions_section import ActionsSection
 from ui.dataset.checks_section import ChecksSection
+from ui.dataset.commands_section import CommandsSection
 from ui.dataset.files_section import FilesSection
 from ui.dataset.header_section import HeaderSection
 from ui.dataset.helpers import _format_metadata
@@ -37,6 +38,7 @@ from ui.dataset.log_rail import LogRail
 from ui.dataset.metadata_load import MetadataLoadSection
 from ui.dataset.metadata_section import MetadataSection
 from ui.dataset.response_section import ResponseSection
+from ui.dataset.restore_section import RestoreSection
 from ui.dataset.state import DetailState
 from ui.dataset.versions_section import VersionsSection
 from ui.dataset.workflow_section import WorkflowSection
@@ -54,16 +56,19 @@ from ui.widgets import (
     StatusWidget,
     WorkflowRail,
     WrapRow,
+    ancestor_named,
     make_action_button,
     make_badge,
     make_body_label,
     make_multiline_input,
     make_page_heading,
     set_icon,
+    set_scroll_lane,
     set_sheet,
 )
 from ui.workers import (
     CheckWorker,
+    DownloadPreflightWorker,
     DownloadWorker,
     MetadataWorker,
 )
@@ -78,7 +83,9 @@ class DatasetDetailView(
     VersionsSection,
     LogRail,
     ResponseSection,
+    RestoreSection,
     ActionsSection,
+    CommandsSection,
     HeaderSection,
     DetailState,
 ):
@@ -112,9 +119,9 @@ class DatasetDetailView(
         self._config = config
         self._pid = persistent_id
         self._title = title or persistent_id
-        # What the dashboard already knew about this dataset (the search
-        # payload's state and access facts). It saves the detail view from
-        # asking for versions that cannot exist.
+        # What the dashboard already knew about this dataset (its state and
+        # access facts): it saves the detail view asking for versions that
+        # cannot exist.
         self._dataset_hint: dict[str, Any] = dataset_hint if isinstance(dataset_hint, dict) else {}
         self._report = None
         self._inventory: list[dict[str, Any]] = cached_inventory or []
@@ -132,7 +139,8 @@ class DatasetDetailView(
         # storage on load and after a decision commits; None when closed.
         self._follow_up: dict[str, Any] | None = None
         self._review_submissions: list[Any] = []
-        self._in_review: bool = False
+        self._in_review: bool | None = False
+        self._in_review_refusal: dict[str, Any] = {}
         self._profile = DEFAULT_PROFILE
         # Workflow-rail state (all cheap flags/counts; the rail never stats
         # files or touches the network, see ui/workflow.py).
@@ -144,12 +152,13 @@ class DatasetDetailView(
         self._decision_committed: bool = False
         self._check_worker: CheckWorker | None = None
         self._dl_worker: DownloadWorker | None = None
+        self._dl_preflight_worker: DownloadPreflightWorker | None = None
         self._meta_worker: MetadataWorker | None = None
         # Pressing Run checks with nothing staged starts a download first;
         # this flag resumes the check pass when that download finishes.
         self._run_after_download: bool = False
-        # Response pane state: full rule results (with rule_id/level/pending),
-        # assembled sections, and whether the draft has manual edits.
+        # Response pane state: full rule results, assembled sections, and
+        # whether the draft has manual edits.
         self._completeness_full: list[Any] = []
         self._ruleset: dict[str, Any] = {}
         self._response_sections: list[Any] = []
@@ -158,27 +167,23 @@ class DatasetDetailView(
         self._response_save_timer: QTimer | None = None
         # The first metadata load is deferred by a beat (so the view is on
         # screen before the network calls start). It must belong to THIS
-        # view: `QTimer.singleShot` keeps a functor, not a connection, so
-        # it would still fire after the view was destroyed — calling a
-        # method on a deleted QObject aborts the process (dv-n1d).
+        # view: a functor keeps firing after the view was destroyed, which
+        # aborts the process (dv-n1d, dv-qwr8).
         self._auto_load_timer = QTimer(self)
         self._auto_load_timer.setSingleShot(True)
         self._auto_load_timer.timeout.connect(self._on_load_metadata)
         # Sensitivity & ethics review (dv-3c2): answers load with the card.
         self._sensitivity_answers: dict[str, Any] = {}
-
         self._client = DataverseClient(config.dataverse.base_url, config.dataverse.api_token)
         self._dl_mgr = DownloadManager(self._client, config.app.workspace)
-        # Auto-cached checks report: saved into the dataset's workspace
-        # folder after every run and re-loaded here so results survive
-        # re-opening the dataset (no re-run needed; re-run refreshes it).
+        # Auto-cached checks report: saved into the dataset's workspace folder
+        # after every run and re-loaded here so results survive re-opening.
         self._report = self._load_cached_report()
         # Scoped to self: a bare `background` rule would act subtree-wide
         # and override app-level backgrounds (tables, lists, scrollbars).
         self.setObjectName("DetailView")
         # One page-background rule for the view and every page surface it
-        # hosts (top bar, stacked pages, canvases); the scroll areas that
-        # carry them come with the rule.
+        # hosts; the scroll areas that carry them come with the rule.
         set_sheet(
             self,
             "page_background",
@@ -193,7 +198,6 @@ class DatasetDetailView(
             ),
         )
         self.setAutoFillBackground(False)
-
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -203,14 +207,16 @@ class DatasetDetailView(
         # column (2026-11-24), so only the rail stays pinned here.
         top = QWidget()
         top.setObjectName("DetailTopBar")
-        # The strip around the rail is the rail's own surface, not the page:
-        # an 8px page-coloured band above and below it read as a second,
-        # tinted bar under the app navbar (dv-4dhk).
-        set_sheet(top, "rule", "QWidget#DetailTopBar", "SURFACE_CARD")
+        # The strip around the rail is the page, not a second card: the rail
+        # band is the card surface, and its shadow falls on the page colour
+        # instead of fading to white (dv-4dhk, dv-ux0z).
+        set_sheet(top, "rule", "QWidget#DetailTopBar", "SURFACE_PAGE")
         top_lay = QVBoxLayout(top)
-        # Breathe around the rail: it is a white band on the page, not a
-        # second nav bar glued to the window chrome (2026-11-25).
-        top_lay.setContentsMargins(0, 8, 0, 8)
+        # Flush under the app nav bar: no gap above, so the rail's separators
+        # run from the nav's bottom rule to the rail's own (dv-ttd7). The
+        # bottom margin gives the rail's drop shadow room to fall on the page
+        # colour instead of being clipped by the strip (dv-lcaw).
+        top_lay.setContentsMargins(0, 0, 0, 16)
         top_lay.setSpacing(0)
         root.addWidget(top)
 
@@ -235,6 +241,7 @@ class DatasetDetailView(
         main_scroll = QScrollArea()
         main_scroll.setWidgetResizable(True)
         main_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        set_scroll_lane(main_scroll, "DetailMainScroll")
         self._scroll = main_scroll
         canvas = QWidget()
         canvas.setObjectName("Canvas")
@@ -256,6 +263,7 @@ class DatasetDetailView(
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_scroll.setMinimumWidth(280)
         side_scroll.setMaximumWidth(400)
+        set_scroll_lane(side_scroll, "DetailSideScroll")
         # The host owns the left/right air around the card. It folds with
         # the scroll area so no empty gutter remains at narrow widths.
         side_host = QWidget()
@@ -292,8 +300,24 @@ class DatasetDetailView(
             ]
         )
         self._rail.stepClicked.connect(self._on_workflow_step)
-        top_lay.addWidget(self._rail)
-
+        # Match the app top-nav bar height (48px, main_window) so the two bars
+        # line up (dv-zx3a).
+        self._rail.setFixedHeight(48)
+        # The folded sidebar's "show" control lives in this pinned band, not in
+        # the scrolling header: a control in the scrolling column disappears
+        # above the fold the moment the user scrolls (dv-0doy).
+        rail_row = QHBoxLayout()
+        rail_row.setContentsMargins(0, 0, 12, 0)
+        rail_row.setSpacing(8)
+        rail_row.addWidget(self._rail, 1)
+        self._rail_toggle_host = QWidget()
+        self._rail_toggle_host.setObjectName("DetailRailToggleHost")
+        rail_toggle_lay = QHBoxLayout(self._rail_toggle_host)
+        rail_toggle_lay.setContentsMargins(0, 0, 0, 0)
+        rail_toggle_lay.setSpacing(0)
+        self._rail_toggle_lay = rail_toggle_lay
+        rail_row.addWidget(self._rail_toggle_host, 0, Qt.AlignmentFlag.AlignVCenter)
+        top_lay.addLayout(rail_row)
         header_row = WrapRow()
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
@@ -357,7 +381,10 @@ class DatasetDetailView(
         self._check_btn.setToolTip(t("detail.header.run_checks_tip"))
         self._check_btn.clicked.connect(self._on_run_checks)
         try:
-            set_icon(self._check_btn, "run", size=14)
+            # The glyph wears the label's ink: the primary face is dark blue in
+            # light mode and lighter in dark mode, so the page ink inverted the
+            # play mark (dv-ps89).
+            set_icon(self._check_btn, "run", color="TEXT_ON_ACCENT", size=14)
         except Exception:
             pass
         actions_row.addWidget(self._check_btn)
@@ -384,18 +411,32 @@ class DatasetDetailView(
         self._sidebar_toggle_btn.setToolTip(t("detail.sidebar.collapse_tip"))
         self._sidebar_toggle_btn.setAccessibleName(t("detail.sidebar.collapse_a11y"))
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
-        actions_row.addWidget(self._sidebar_toggle_btn)
+        # Placed by _place_sidebar_toggle: the tab corner while the sidebar is
+        # open, this pinned band while it is folded (dv-0doy).
+        self._rail_toggle_lay.addWidget(self._sidebar_toggle_btn)
         actions_host = QWidget()
         actions_host.setLayout(actions_row)
+        self._actions_host = actions_host
+        self._actions_row = actions_row
         header_row.add(actions_host)
-        self._canvas_lay.addWidget(header_row)
+
+        # The chips row and the identity row are one header block with an 8px
+        # gap (dv-4f43): the canvas' 20px spacing is for the sections, so the
+        # two header rows get their own tight layout instead of inheriting it.
+        header_group = QWidget()
+        header_group.setObjectName("DetailHeaderGroup")
+        header_group_lay = QVBoxLayout(header_group)
+        header_group_lay.setContentsMargins(0, 0, 0, 0)
+        header_group_lay.setSpacing(8)
+        header_group_lay.addWidget(header_row)
+        self._header_group = header_group
 
         # Middle band: identity left, compact status widget right. The widget
         # is hidden while idle, so this band costs the same as the old title
         # row; running/complete/error states use the space that was empty.
         middle_row = QHBoxLayout()
         middle_row.setSpacing(16)
-        middle_row.setContentsMargins(0, 2, 0, 0)
+        middle_row.setContentsMargins(0, 0, 0, 0)
         identity_col = QVBoxLayout()
         identity_col.setSpacing(2)
         self._title_lbl, _subtitle = make_page_heading(self._title)
@@ -404,7 +445,8 @@ class DatasetDetailView(
         self._depositor_lbl = make_body_label(t("detail.header.loading_metadata"), wrap=False)
         identity_col.addWidget(self._depositor_lbl)
         middle_row.addLayout(identity_col, 1)
-        self._canvas_lay.addLayout(middle_row)
+        header_group_lay.addLayout(middle_row)
+        self._canvas_lay.addWidget(header_group)
         # The status owns a full-width row of its own: words, then bar, then
         # the findings buttons — never squeezed beside the title (2026-11-25).
         self._status_widget = StatusWidget()
@@ -477,9 +519,7 @@ class DatasetDetailView(
 
         # File checks section — Verify Files sits on the tools row with
         # the other controls (dv-3d0.5).
-        self._dl_btn = make_action_button(
-            t("detail.header.download_all"), kind="secondary", size="md"
-        )
+        self._dl_btn = make_action_button(t("detail.header.download_all"), kind="cell", size="sm")
         self._dl_btn.setToolTip(t("detail.header.download_dataset_tip"))
         self._dl_btn.clicked.connect(self._on_download)
         self._file_card = self._build_file_manifest_card(download_button=self._dl_btn)
@@ -524,6 +564,8 @@ class DatasetDetailView(
 
         self._side_tabs = QTabWidget()
         self._side_tabs.setObjectName("DetailSideTabs")
+        # The tab strip is the sidebar's header; it matches the nav bar height (dv-w89n).
+        self._side_tabs.tabBar().setFixedHeight(48)
 
         # In-app file preview (dv-koz): shows the head of the file the
         # curator clicked in the manifest; degrades to Missing-library
@@ -545,11 +587,9 @@ class DatasetDetailView(
         side_card = QFrame()
         side_card.setObjectName("Card")
         side_card_lay = QVBoxLayout(side_card)
-        # A hairline of the card's own face stays visible around the tab
-        # widget: the tab bar (and its selected tab) is a rectangular child
-        # and would otherwise paint over the card's rounded corners on the
-        # left, leaving only the top-right arc intact (dv-f9ii).
-        side_card_lay.setContentsMargins(1, 1, 1, 1)
+        # No inset: the tab strip is clipped by the card radius, so a ring of
+        # card face around it read as a second outline (dv-qmpp).
+        side_card_lay.setContentsMargins(0, 0, 0, 0)
         side_card_lay.setSpacing(0)
         side_card_lay.addWidget(self._side_tabs)
         set_sheet(side_card, "card")
@@ -623,12 +663,11 @@ class DatasetDetailView(
                     )
             elif isinstance(self._inventory, list) and len(self._inventory) == 0:
                 # Cached, and genuinely zero files — say so plainly
-                from ui.checks_tree import build_tree_model
-
-                self._file_tree.setModel(build_tree_model([], None))
+                self._set_file_tree_empty()
                 self._all_file_rows = []
                 self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
                 self._file_footer_right.setText("")
+                self._show_file_empty(True)
                 self._set_status(t("detail.status.no_files"))
             else:
                 self._refresh_files_placeholder()
@@ -640,6 +679,8 @@ class DatasetDetailView(
         else:
             self._refresh_files_placeholder()
             self._refresh_dataset_log()
+            # No metadata yet: the version log says so (dv-wmcp).
+            self._populate_version_diff()
             self._auto_load_timer.start(100)
 
         # The general message strip became the compact StatusWidget (dv-3d0.4):
@@ -812,8 +853,45 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
+            # The close control rides with the sidebar when it is open (the
+            # tab header's right corner); when folded, the same button stays
+            # pinned in the rail band so it never scrolls out of reach
+            # (dv-lx5t, dv-0doy).
+            self._place_sidebar_toggle(collapsed)
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.
+        except Exception:
+            pass
+
+    def _place_sidebar_toggle(self, collapsed: bool) -> None:
+        """Move the sidebar toggle between the tab header and the rail band."""
+        btn = getattr(self, "_sidebar_toggle_btn", None)
+        tabs = getattr(self, "_side_tabs", None)
+        if btn is None or tabs is None:
+            return
+        try:
+            corner = getattr(self, "_tab_corner", None)
+            if collapsed:
+                if corner is not None and tabs.cornerWidget(Qt.Corner.TopRightCorner) is corner:
+                    tabs.setCornerWidget(None, Qt.Corner.TopRightCorner)
+                if btn.parentWidget() is not self._rail_toggle_host:
+                    self._rail_toggle_lay.addWidget(btn)
+                btn.setVisible(True)
+            else:
+                # The corner widget is wrapped with a margin: a bare button
+                # sits on the card's edge and clips its outline (dv-kcvk).
+                if corner is None:
+                    corner = QWidget()
+                    corner_lay = QHBoxLayout(corner)
+                    corner_lay.setContentsMargins(0, 6, 8, 0)
+                    corner_lay.setSpacing(0)
+                    self._tab_corner = corner
+                    self._tab_corner_lay = corner_lay
+                if btn.parentWidget() is not corner:
+                    self._tab_corner_lay.addWidget(btn)
+                if tabs.cornerWidget(Qt.Corner.TopRightCorner) is not corner:
+                    tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+                btn.setVisible(True)
         except Exception:
             pass
 
@@ -826,24 +904,28 @@ class DatasetDetailView(
             pass
 
     def _goto_section(self, attr: str) -> None:
-        """Scroll so the section's top sits at the main column's top (+ margin)."""
+        """Scroll so the section's card top sits at the main column's top."""
         try:
             if getattr(self, "_in_response", False):
                 self._show_review_page()
         except Exception:
             pass
+        self._goto_section_attr(getattr(self, attr, None))
+
+    def _goto_section_attr(self, widget: Any) -> None:
+        """Scroll so the target section's card top is at the main column's top."""
         try:
             from PySide6.QtCore import QPoint
 
-            widget = getattr(self, attr, None)
             bar = self._scroll.verticalScrollBar() if self._scroll is not None else None
             canvas = getattr(self, "_canvas", None)
             if widget is None or bar is None or canvas is None:
                 if widget is not None and self._scroll is not None:
                     self._scroll.ensureWidgetVisible(widget, 0, 0)
                 return
-            y = widget.mapTo(canvas, QPoint(0, 0)).y()
-            bar.setValue(max(0, y - 12))
+            target = ancestor_named(widget, "Card") or widget
+            y = target.mapTo(canvas, QPoint(0, 0)).y()
+            bar.setValue(max(0, y))
         except Exception:
             pass
 
@@ -858,7 +940,7 @@ class DatasetDetailView(
     def take_running_workers(self) -> list[Any]:
         """QThreads still running (for the owner to adopt before teardown)."""
         out = []
-        for attr in ("_meta_worker", "_dl_worker", "_check_worker"):
+        for attr in ("_meta_worker", "_dl_preflight_worker", "_dl_worker", "_check_worker"):
             try:
                 worker = getattr(self, attr, None)
                 if worker is not None and worker.isRunning():
@@ -870,9 +952,9 @@ class DatasetDetailView(
     def _install_shortcuts(self) -> None:
         """Power-path accelerators for the per-dataset loop.
 
-        Scoped to this view (WidgetWithChildrenShortcut): the chords fire
-        only while focus is inside the detail view, never from the dashboard
-        or a pane. Consistent with the app-level shortcuts in main_window.py.
+        Scoped to this view (WidgetWithChildrenShortcut): the chords fire only
+        while focus is inside the detail view; the app-level chords live in
+        main_window.py.
         """
         from PySide6.QtGui import QKeySequence, QShortcut
 
@@ -906,10 +988,12 @@ class DatasetDetailView(
         The auto-load timer is bound to this view, but the view may be
         replaced before the timer fires: the pending callback would then
         start a worker on a view that is about to be destroyed, and
-        destroying a view with a running QThread child aborts the
-        process (dv-n1d).
+        destroying a view with a running QThread child aborts the process
+        (dv-n1d).
         """
         try:
             self._auto_load_timer.stop()
         except Exception:
             pass
+        # The deferred section timers belong to this view too (dv-qwr8).
+        self._stop_owned_timers()

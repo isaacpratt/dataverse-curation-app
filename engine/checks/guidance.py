@@ -98,10 +98,6 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "XML files are parsed for well-formedness.",
         "Address the XML-specific findings below.",
     ),
-    "inventory.access": (
-        "Access restrictions and embargoes from the inventory are surfaced for the review.",
-        "Address the access findings below.",
-    ),
     # -- sensitivity & ethics (dv-6z9t) -----------------------------------
     "sensitivity.questions": (
         "Sensitivity and ethics questions flag what the automated PII and access scans cannot judge on their own.",
@@ -118,6 +114,10 @@ GUIDANCE: dict[str, tuple[str, str]] = {
     "sensitivity.restricted-terms": (
         "Files held under restricted terms cannot simply be published; the terms decide who may use them and how.",
         "Read the terms of use, keep the restricted files restricted, and describe access in the dataset documentation.",
+    ),
+    "sensitivity.embargoed-files": (
+        "Embargoed files unlock on a stated date; the deposit page should say when, and the terms decide who may use them.",
+        "Read the terms of access, confirm the release dates, and state the embargo reason and end date in the dataset documentation.",
     ),
     "sensitivity.consent-reb": (
         "Research-ethics approval and participant consent limit what may be shared and in which form.",
@@ -384,6 +384,10 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "OS junk (.DS_Store, Thumbs.db, __MACOSX) is noise that clutters the deposit and leaks local paths.",
         "Delete the junk files and re-upload a clean folder.",
     ),
+    "inventory.access": (
+        "Access restrictions and embargoes from the inventory are surfaced for the review.",
+        "Address the access findings below.",
+    ),
     "inventory.restricted_files": (
         "Restricted files are invisible to the public; reuse depends on the terms of access being complete.",
         "Confirm the terms of access explain how to request the restricted files.",
@@ -503,7 +507,8 @@ TITLES: dict[str, str] = {
     "sensitivity.questions": "Sensitivity & Ethics",
     "sensitivity.human-participants": "Human Participants",
     "sensitivity.indigenous-data": "Indigenous Data",
-    "sensitivity.restricted-terms": "Restricted Terms",
+    "sensitivity.restricted-terms": "Restricted Files",
+    "sensitivity.embargoed-files": "Embargoed Files",
     "sensitivity.consent-reb": "Consent & REB",
     "sensitivity.identifier-risk": "Identifier Risk",
 }

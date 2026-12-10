@@ -77,7 +77,6 @@ class MetadataSection(DetailState):
             header_lay,
             t("detail.metadata_check.tip"),
             name=t("detail.sections.dataset_checks"),
-            group="Checks",
         )
         # x/xx summary lives in the header, right next to the title (the
         # old in-body summary line was removed).
@@ -359,41 +358,22 @@ class MetadataSection(DetailState):
 
     def _populate_completeness(self, metadata: dict[str, Any]) -> None:
         # Rule-driven evaluation (keeps rule_id/level/pending for Response).
-        try:
-            from curation.metadata_check import check_with_ruleset
+        # The engine is the only evaluator, so there is no second path to
+        # fall back to.
+        from curation.metadata_check import check_with_ruleset
 
-            full, ruleset = check_with_ruleset(
-                metadata,
-                self._profile,
-                self._inventory,
-                self._staged_dir_or_none(),
-                include_unchecked=True,
-                title=getattr(self, "_title", None) or None,
-            )
-            self._completeness_full = [r for r in full if r.get("status") != "skipped"]
-            self._unchecked_results = [r for r in full if r.get("status") == "skipped"]
-            self._ruleset = ruleset
-            results = [dict(r) for r in self._completeness_full]
-        except Exception:
-            from curation.metadata_check import check_metadata_completeness
-
-            results = check_metadata_completeness(
-                metadata,
-                profile=self._profile,
-                inventory=self._inventory,
-                title=getattr(self, "_title", None) or None,
-            )
-            self._unchecked_results = []
-            self._completeness_full = [
-                {
-                    **r,
-                    "rule_id": r.get("field", ""),
-                    "level": "required",
-                    "pending": False,
-                    "response_template": "",
-                }
-                for r in results
-            ]
+        full, ruleset = check_with_ruleset(
+            metadata,
+            self._profile,
+            self._inventory,
+            self._staged_dir_or_none(),
+            include_unchecked=True,
+            title=getattr(self, "_title", None) or None,
+        )
+        self._completeness_full = [r for r in full if r.get("status") != "skipped"]
+        self._unchecked_results = [r for r in full if r.get("status") == "skipped"]
+        self._ruleset = ruleset
+        results = [dict(r) for r in self._completeness_full]
         complete = sum(1 for r in results if r["status"] == "complete")
         total = len(results)
         color = (

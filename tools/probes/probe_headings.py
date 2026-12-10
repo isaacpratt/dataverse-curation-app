@@ -5,6 +5,11 @@ style their own title, so they drifted apart. They now share
 ``make_page_heading`` and the theme's ``HeadlineLG`` token; this probe
 checks that contract on the live pages.
 
+The Settings pane schedules an off-thread scan of every bundled package's
+size. That scan is unrelated to headings and can outlive the probe, which
+destroys its widgets at exit; the probe switches it off, like
+``probe_extensions_rows`` does.
+
 Run: python tools/probes/probe_headings.py
 """
 
@@ -20,6 +25,11 @@ def main() -> int:
     from PySide6.QtWidgets import QLabel
 
     from ui.main_window import MainWindow
+    from ui.settings_dialog import SettingsPane
+
+    # Avoid the size worker touching the real environment and outliving
+    # this probe's widgets.
+    SettingsPane._start_size_worker = lambda self, **_kwargs: None
 
     report = Report("page headings")
     win = MainWindow(cfg)
@@ -34,11 +44,7 @@ def main() -> int:
         app.processEvents()
     pages.append(("Settings", settings))
 
-    about = win._ensure_about()
-    for _ in range(5):
-        app.processEvents()
-    pages.append(("About", about))
-
+    # About is a Settings page now (dv-mqts): its heading is the card header's.
     log = win._ensure_log()
     for _ in range(5):
         app.processEvents()

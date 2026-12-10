@@ -17,9 +17,7 @@ from ui import dialogs
 from ui.dataset.response_composer import ResponseComposer
 from ui.dataset.state import DetailState
 from ui.i18n import t
-from ui.widgets import (
-    make_small_body_label,
-)
+from ui.widgets import set_sheet
 
 
 class ResponseSection(DetailState):
@@ -35,8 +33,17 @@ class ResponseSection(DetailState):
         outer_lay.setContentsMargins(0, 0, 0, 0)
         outer_lay.setSpacing(0)
         scroll = QScrollArea()
+        scroll.setObjectName("DetailResponseScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The page surface shows behind the response page, so its lane takes
+        # the page colour rather than the card default (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#DetailResponseScroll",
+            "SURFACE_PAGE",
+        )
         outer_lay.addWidget(scroll)
         page = QWidget()
         page.setObjectName("DetailResponseInner")
@@ -44,9 +51,6 @@ class ResponseSection(DetailState):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(24, 12, 24, 24)
         lay.setSpacing(12)
-
-        intro = make_small_body_label(t("detail.response.intro"))
-        lay.addWidget(intro)
 
         # The composer owns both columns: the letter on the left and the
         # finding cards (with their switches and order) on the right. Its
@@ -82,6 +86,7 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        self._emit_location("review")
 
     def _show_response_page(self) -> None:
         # The swap is one painted frame: without the suspend the stack shows
@@ -102,6 +107,18 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        self._emit_location("response")
+
+    def _emit_location(self, page: str, section: str = "") -> None:
+        """Announce (page, section) so the app can remember it (dv-y9ev).
+
+        Never raises: a section that cannot announce itself must not break
+        navigation.
+        """
+        try:
+            self.locationChanged.emit(str(page), str(section or ""))
+        except Exception:
+            pass
 
     def _refresh_response(self, force: bool = False) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
         """Rebuild findings + draft (skips overwriting manual edits unless forced)."""

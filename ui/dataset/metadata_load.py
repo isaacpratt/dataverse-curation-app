@@ -70,6 +70,18 @@ class MetadataLoadSection(DetailState):
         self._meta_worker.error.connect(self._meta_worker.deleteLater)
         self._meta_worker.start()
 
+    @staticmethod
+    def _review_probe_state(extra: dict[str, Any]) -> tuple[bool | None, dict[str, Any]]:
+        """Preserve the tri-state probe value and the reason an unknown failed."""
+        in_review = extra.get("in_review")
+        if in_review is not None:
+            return bool(in_review), {}
+        refusals = extra.get("refusals")
+        if not isinstance(refusals, dict):
+            return None, {}
+        refusal = refusals.get("in_review")
+        return None, dict(refusal) if isinstance(refusal, dict) else {}
+
     def _on_metadata_finished(
         self,
         metadata: dict[str, Any],
@@ -107,7 +119,7 @@ class MetadataLoadSection(DetailState):
             if isinstance(submissions, list)
             else []
         )
-        self._in_review = bool(extra.get("in_review", False))
+        self._in_review, self._in_review_refusal = self._review_probe_state(extra)
         self._update_header_link(metadata)
         self._update_curation_pill()
         self._refresh_header_actions()
@@ -129,6 +141,7 @@ class MetadataLoadSection(DetailState):
         except Exception:
             refusal = {}
         not_readable = str((refusal or {}).get("reason") or "") == "draft_not_readable"
+        refusal_action = str((refusal or {}).get("action") or "").strip()
         if not inv_failed:
             try:
                 from curation.storage import write_size_entry
@@ -161,22 +174,26 @@ class MetadataLoadSection(DetailState):
         if inv_failed:
             # Network/auth failure is not an empty dataset — say so plainly
             # and offer the retry instead of implying zero files.
-            from ui.checks_tree import build_tree_model as _btm
-
             if not_readable:
                 # The server refused because this account is not in the
                 # dataset's curation scope — an expected answer, not a
                 # broken load.
                 self._set_status(t("detail.status.file_list_not_readable"))
-                self._file_tree.setModel(_btm([], None))
+                self._set_file_tree_empty()
                 self._all_file_rows = []
-                self._file_footer_left.setText(t("detail.status.file_list_not_readable_footer"))
+                footer = t("detail.status.file_list_not_readable_footer")
+                self._file_footer_left.setText(
+                    f"{footer} {refusal_action}".strip() if refusal_action else footer
+                )
                 self._file_footer_right.setText("")
             else:
                 self._set_status(t("detail.status.file_list_failed"), tone="error")
-                self._file_tree.setModel(_btm([], None))
+                self._set_file_tree_empty()
                 self._all_file_rows = []
-                self._file_footer_left.setText(t("detail.status.file_list_failed_footer"))
+                footer = t("detail.status.file_list_failed_footer")
+                self._file_footer_left.setText(
+                    f"{footer} {refusal_action}".strip() if refusal_action else footer
+                )
                 self._file_footer_right.setText("")
         elif self._inventory:
             self._populate_from_inventory()
@@ -202,9 +219,7 @@ class MetadataLoadSection(DetailState):
                 else ""
             )
             self._set_status(t("detail.status.no_files_version", version=ver_note))
-            from ui.checks_tree import build_tree_model as _btm2
-
-            self._file_tree.setModel(_btm2([], None))
+            self._set_file_tree_empty()
             self._all_file_rows = []
             self._file_footer_left.setText(t("detail.files.no_files_in_dataverse"))
             self._file_footer_right.setText("")

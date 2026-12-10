@@ -88,7 +88,6 @@ class ChecksSection(DetailState):
             t("detail.auto_checks.intro"),
             t("detail.auto_checks.legend"),
             name=t("detail.sections.auto_checks"),
-            group="Checks",
         )
         # Named pre-run state, never "—" (2026-10-02 P2); refreshed to
         # "N check(s) will run"/counts/"No file checks" as data lands.

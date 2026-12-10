@@ -24,11 +24,41 @@ from engine.constants import CAPS
 # Fixed seed for any sampled row selection (determinism rule, plan §6).
 SAMPLE_SEED = 0
 
-# Documentation suffixes read fully (small text files).
-DOC_SUFFIXES = {".md", ".txt", ".rst", ".json", ".xml", ".yaml", ".yml", ".ddi"}
+# Rows kept from a tabular file for phrase matching (dv-kw6m). The header is
+# always kept; the sample is bounded so a wide file stays cheap.
+SAMPLE_ROWS = 50
 
-# Tabular suffixes profiled for columns/rows.
-TABULAR_SUFFIXES = {".csv", ".tsv", ".txt"}
+# Documentation suffixes read fully (small text files). Scripts are text too:
+# the sensitivity questions read them like any other document (dv-kw6m).
+DOC_SUFFIXES = {
+    ".md",
+    ".txt",
+    ".rst",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".ddi",
+    ".py",
+    ".r",
+    ".rmd",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".sql",
+    ".js",
+    ".ts",
+    ".pl",
+    ".jl",
+    ".do",
+    ".sas",
+    ".m",
+    ".ipynb",
+}
+
+# Delimited suffixes profiled for columns/rows. A prose ``.txt`` is a
+# document, not a one-column table (dv-kw6m).
+TABULAR_SUFFIXES = {".csv", ".tsv"}
 
 
 @dataclass
@@ -50,6 +80,7 @@ class TabularProfile:
     total_rows: int
     sampled: bool
     readable: bool
+    sample_rows: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -64,6 +95,20 @@ class DatasetEvidence:
     def doc_text(self) -> list[tuple[str, str]]:
         """(path, text) for every documentation file read."""
         return [(d.path, d.text) for d in self.docs]
+
+    def text_sources(self) -> list[tuple[str, str]]:
+        """(path, text) for every source the phrase evaluators search.
+
+        Documentation is read whole; a tabular file contributes its header and
+        a bounded sample of rows, so a phrase in the data is found without
+        reading every cell (dv-kw6m).
+        """
+        out = [(d.path, d.text) for d in self.docs]
+        for t in self.tabular:
+            parts = ["\t".join(t.columns)]
+            parts.extend(t.sample_rows)
+            out.append((t.path, "\n".join(p for p in parts if p)))
+        return out
 
     def manifest(self) -> dict[str, Any]:
         """Return a serializable summary of what was scanned (no raw values)."""
@@ -114,10 +159,13 @@ def _profile_tabular(path: Path) -> TabularProfile:
     total = 0
     scanned = 0
     cap = CAPS.max_rows_scanned
-    for _row in reader:
+    sample: list[str] = []
+    for row in reader:
         total += 1
         if scanned < cap:
             scanned += 1
+            if len(sample) < SAMPLE_ROWS:
+                sample.append("\t".join(str(c) for c in row))
     sampled = total > cap
     return TabularProfile(
         path=str(path),
@@ -126,6 +174,7 @@ def _profile_tabular(path: Path) -> TabularProfile:
         total_rows=total,
         sampled=sampled,
         readable=True,
+        sample_rows=sample,
     )
 
 

@@ -65,6 +65,7 @@ from ui.widgets import (
     make_card,
     make_checkbox,
     make_combo,
+    make_empty_state,
     make_field_label,
     make_line_edit,
     make_list,
@@ -78,6 +79,7 @@ from ui.widgets import (
     make_section_heading,
     make_split_chip,
     make_value_list,
+    set_sheet,
 )
 
 __all__ = ["GalleryWindow", "build_gallery"]
@@ -411,6 +413,24 @@ def _container_section() -> QWidget:
     tile_lay.addWidget(make_field_label(t("gallery.containers.metric_label")))
     tile_lay.addWidget(make_metric_value("12"))
     lay.addWidget(tile)
+
+    # The one empty/error block (dv-wmcp): with an action, and without.
+    lay.addWidget(make_field_label(t("gallery.containers.empty_label")))
+    lay.addWidget(
+        make_empty_state(
+            "database",
+            t("gallery.containers.empty_title"),
+            t("gallery.containers.empty_body"),
+            t("gallery.containers.empty_action"),
+        )
+    )
+    lay.addWidget(
+        make_empty_state(
+            "folder-open",
+            t("gallery.containers.empty_title"),
+            t("gallery.containers.empty_body"),
+        )
+    )
     return host
 
 
@@ -564,8 +584,17 @@ class GalleryWindow(QWidget):
             outer.addWidget(subtitle)
 
         scroll = QScrollArea()
+        scroll.setObjectName("GalleryScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The gallery draws the page surface, so its lane takes the page
+        # colour rather than the card default (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#GalleryScroll",
+            "SURFACE_PAGE",
+        )
         content = QWidget()
         content.setObjectName("GalleryContent")
         content.setStyleSheet(page_background_qss("GalleryContent"))
@@ -774,8 +803,15 @@ class GalleryWindow(QWidget):
         light_col_lay.addWidget(light_label)
 
         light_scroll = QScrollArea()
+        light_scroll.setObjectName("GalleryLightScroll")
         light_scroll.setWidgetResizable(True)
         light_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        set_sheet(
+            light_scroll,
+            "scrollbar_surface",
+            "QScrollArea#GalleryLightScroll",
+            "SURFACE_PAGE",
+        )
         light_scroll.setWidget(light_content)
         light_col_lay.addWidget(light_scroll, 1)
 
@@ -792,8 +828,15 @@ class GalleryWindow(QWidget):
         dark_col_lay.addWidget(dark_label)
 
         dark_scroll = QScrollArea()
+        dark_scroll.setObjectName("GalleryDarkScroll")
         dark_scroll.setWidgetResizable(True)
         dark_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        set_sheet(
+            dark_scroll,
+            "scrollbar_surface",
+            "QScrollArea#GalleryDarkScroll",
+            "SURFACE_PAGE",
+        )
         dark_scroll.setWidget(dark_content)
         dark_col_lay.addWidget(dark_scroll, 1)
 

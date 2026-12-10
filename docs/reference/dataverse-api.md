@@ -21,6 +21,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | Missing token | A credential-store token is loaded even when `config.json` is absent; a keyring miss warns in the Log and sets `token_missing`. Dataset metadata/inventory reads are refused locally (no anonymous request is sent) with a "add a token in Settings" message |
 | Guest 401 | `User :guest is not permitted…` or `Bad API key` means the request had no API key. These are logged as ERROR, never as an EXPECTED curation-scope refusal (dv-6rdy) |
 | Base URL validation | Must be `https://` with a host; plain HTTP and trailing slashes are rejected/normalised in `curation/config.py` |
+| Redirects | GETs are followed one hop at a time; `X-Dataverse-key` is dropped when scheme/host/port changes and kept for same-origin redirects. JSON reads, CSV reads and streaming downloads share this rule |
 
 ## Endpoints used
 
@@ -28,7 +29,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | --- | --- | --- |
 | Version check | `GET /api/info/version` | Settings' **Test connection** button displays the instance version; this request is made directly by the Settings pane, not through the client |
 | Discovery | `GET /api/search?q=*&type=dataset&per_page=1000&start=<n>&subtree=<alias>` | `start` is an offset, not a page. Empty or `:root`/`root` = whole repo (no subtree). First response carries `total_count`, so paging is total-driven; dedup by persistent ID |
-| In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`); `list_datasets_in_review()` filters the draft superset |
+| In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`) |
 | Metadata | `GET /api/datasets/:persistentId?persistentId=<doi>` | Citation blocks; `versionState` drives the header link |
 | File inventory | `GET …/versions/:draft` (fallback `:latest`, `:latest-published`) | `normalize_files` keeps filename, directoryLabel, filesize, contentType, checksum, UNF, tabular/original-format fields |
 | Bundle download | `GET /api/access/dataset/:persistentId?…&version=draft` | No `Accept: application/json` (406); streamed `iter_content(1 MB)` with progress; tries draft → latest → unversioned |
@@ -86,7 +87,7 @@ Termination conditions for the search loop: the collected count reaches `total_c
 
 | Case | Behavior |
 | --- | --- |
-| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3× retry, 1.5·(attempt+1) s backoff; 429/503 honors `Retry-After` (≤30 s), then a plain-language ConnectionError (VPN/proxy hint) |
+| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3× retry, 1.5·(attempt+1) s backoff with ±20% jitter; 429/500/502/503/504 honor `Retry-After` (numeric seconds or an HTTP-date, ≤30 s), then a plain-language ConnectionError (VPN/proxy hint) |
 | Bad collection alias (400/404 on subtree) | "The Dataverse URL or collection looks wrong (404). Check the Base URL and collection alias in Settings (Ctrl+,)." Try an empty alias for the whole repository |
 | Discovery cap | None in practice: paging is driven by the server's `total_count`, and a short/empty page ends the crawl. `max_pages=100` is a runaway guard only; a genuine mismatch between collected and total is logged loudly |
 | Guestbook required (400) | The approval window renders the dataset's guestbook (from `GET /api/guestbooks/{id}`, account details prefilled) and POSTs the answers; Dataverse returns `data.signedUrl`, which streams the ZIP. A missing required field is caught before sending; a server rejection shows its reason. No version retries, no "Base URL" hint |

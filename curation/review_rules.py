@@ -91,6 +91,7 @@ from pathlib import Path
 from typing import Any
 
 from curation.config import base_url_key
+from curation.staged_scan import scan_staged_tree
 
 RULESETS_VERSION = 2
 
@@ -358,15 +359,6 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "The dataset is missing a Subject classification. Please select at least one subject area.",
         ),
         fr(
-            "dataset",
-            "license",
-            "License",
-            "required",
-            _mc_req("McMaster — Required (Checklist: Data License)"),
-            "license",
-            "No data license is set. Please choose an appropriate license for the dataset.",
-        ),
-        fr(
             "citation",
             "depositor",
             "Depositor",
@@ -424,19 +416,10 @@ def _builtin_mcmaster() -> dict[str, Any]:
             "license",
             "license",
             "License and Terms of Use",
-            "optional",
-            _mc_req("McMaster — Recommended (Checklist: Data License)"),
+            "required",
+            _mc_req("McMaster — Required (Checklist: Data License)"),
             "license_terms",
             "No data license is set. Please choose an appropriate license for the dataset.",
-        ),
-        fr(
-            "license",
-            "termsOfAccess",
-            "Access, Embargo & Terms of Access",
-            "optional",
-            _mc_req("McMaster — Recommended (Checklist: Data License / Access)"),
-            "access_conditions",
-            "Please confirm the access conditions for this dataset, including any embargo date and terms of access.",
         ),
         fr(
             "citation",
@@ -1370,17 +1353,16 @@ def _eval_handler(  # noqa: C901 - grandfathered; complexity burns down as dv-hc
                 pass
         return ok, val or "—"
     if handler == "license_terms":
-        # License + Terms of Use / Access from latestVersion (API surface).
+        # One license row carries the license and its optional terms of use.
+        # Terms of access belong to sensitivity.restricted-terms, not here.
         latest = metadata.get("latestVersion") or {}
         lic = latest.get("license") or metadata.get("license")
         lic_name = lic.get("name", "") if isinstance(lic, dict) else m._display_value(lic)
         tou = latest.get("termsOfUse") or metadata.get("termsOfUse") or ""
-        toa = latest.get("termsOfAccess") or metadata.get("termsOfAccess") or ""
         tou_s = tou.get("value", "") if isinstance(tou, dict) else str(tou or "")
-        toa_s = toa.get("value", "") if isinstance(toa, dict) else str(toa or "")
-        parts = [p for p in (lic_name, tou_s, toa_s) if p]
+        parts = [p for p in (lic_name, tou_s) if p]
         val = " · ".join(parts) if parts else "—"
-        ok = bool(lic_name)  # license required; terms are optional context
+        ok = bool(lic_name)  # license required; terms of use are optional context
         return ok, val
     if handler == "terms_of_use":
         latest = metadata.get("latestVersion") or {}
@@ -1538,16 +1520,19 @@ def _match_file_content(rule: dict[str, Any], staged_dir: Any) -> tuple[bool | N
     match = rule.get("match") or "substring"
     case = bool(rule.get("case_sensitive"))
     try:
-        sig = _staged_signature(root)
+        # The shared scan (dv-t5b7 part B): the open/refresh path walked
+        # the tree once, so the signature and the files are already here.
+        scan = scan_staged_tree(root)
     except Exception:
         return None, "— (download dataset to check file contents)"
+    sig = scan.signature
     if sig is None:
         return None, "— (download dataset to check file contents)"
     memo_key = (str(root), sig, pattern, match, case)
     hit = _CONTENT_MEMO.get(memo_key)
     if hit is not None:
         return hit
-    result = _scan_staged_files(root, pattern, match, case)
+    result = _scan_staged_files(scan, pattern, match, case)
     try:
         if len(_CONTENT_MEMO) >= 64:
             _CONTENT_MEMO.clear()
@@ -1621,43 +1606,16 @@ _MAX_CONTENT_FILE_SIZE = 5 * 1024 * 1024
 _CONTENT_MEMO: dict[Any, tuple[bool | None, str]] = {}
 
 
-def _staged_signature(root: Any) -> tuple[int, int, int] | None:
-    """Cheap (count, bytes, max-mtime) fingerprint of a staged tree."""
-    try:
-        n = total = newest = 0
-        for p in root.rglob("*"):
-            try:
-                if p.is_file():
-                    st = p.stat()
-                    n += 1
-                    total += st.st_size
-                    mt = st.st_mtime_ns
-                    if mt > newest:
-                        newest = mt
-            except OSError:
-                continue
-        if n == 0:
-            return None
-        return (n, total, newest)
-    except OSError:
-        return None
-
-
-def _scan_staged_files(root: Any, pattern: str, match: str, case: bool) -> tuple[bool | None, str]:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+def _scan_staged_files(scan: Any, pattern: str, match: str, case: bool) -> tuple[bool | None, str]:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
 
     candidates = []
-    try:
-        for p in sorted(root.rglob("*")):
-            try:
-                if not p.is_file():
-                    continue
-                if p.suffix.lower() in _BINARY_SUFFIXES:
-                    continue
-                candidates.append(p)
-            except OSError:
+    for p in scan.files:
+        try:
+            if p.suffix.lower() in _BINARY_SUFFIXES:
                 continue
-    except OSError:
-        return None, "— (download dataset to check file contents)"
+            candidates.append(p)
+        except OSError:
+            continue
     if not candidates:
         return None, "— (no searchable text files staged)"
     checked = 0

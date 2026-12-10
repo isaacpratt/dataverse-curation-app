@@ -1,4 +1,4 @@
-"""Tests for rule-driven completeness (review_rules) + legacy parity."""
+"""Tests for rule-driven completeness (review_rules) and its legacy contract."""
 
 import copy
 from typing import Any
@@ -20,7 +20,7 @@ def _f(name: Any, value: Any) -> Any:
     return {"typeName": name, "value": value}
 
 
-def test_mcmaster_set_parity_with_legacy():
+def test_mcmaster_contract_rows_come_from_the_ruleset_engine():
     meta = _meta(
         [
             _f("title", "T"),
@@ -32,19 +32,105 @@ def test_mcmaster_set_parity_with_legacy():
             _f("dateOfDeposit", "2026-01-01"),
         ]
     )
-    inv = [{"path": "README.md"}]
-    new = mc.check_metadata_completeness(meta, "McMaster", inv)
-    old = mc._check_mcmaster(meta, meta["latestVersion"]["metadataBlocks"], inv)
-    assert sorted((r["field"], r["requirement"], r["value"], r["status"]) for r in new) == sorted(
-        (r["field"], r["requirement"], r["value"], r["status"]) for r in old
-    )
+    rows = mc.check_metadata_completeness(meta, "McMaster", [{"path": "README.md"}])
+    assert [r["field"] for r in rows] == [
+        "Title",
+        "Description",
+        "Author Name & Affiliation",
+        "Dataset Contact",
+        "Subject",
+        "Depositor",
+        "Deposit Date",
+        "Related Publication (title + journal)",
+        "Related Publication ID",
+        "ORCiD for authors",
+        "Author count",
+        "License and Terms of Use",
+        "Time Period / Date of Collection",
+        "Geographic Coverage",
+        "README file",
+    ]
+    assert all(r["requirement"].startswith("McMaster \u2014 ") for r in rows)
+    by_field = {r["field"]: r for r in rows}
+    assert by_field["Title"]["status"] == "complete"
+    assert by_field["README file"]["status"] == "complete"
+    assert by_field["ORCiD for authors"]["status"] == "incomplete"
+    assert by_field["License and Terms of Use"]["value"] == "CC0"
+    assert by_field["Author count"]["value"] == "1 author(s): J"
 
 
-def test_minimal_exact_parity_with_legacy():
+def test_minimal_contract_rows_come_from_the_ruleset_engine():
     meta = _meta([_f("title", "T")])
-    assert mc.check_metadata_completeness(meta, "Minimal", []) == mc._check_minimal(
-        meta, meta["latestVersion"]["metadataBlocks"], []
+    assert mc.check_metadata_completeness(meta, "Minimal", []) == [
+        {
+            "field": "title",
+            "requirement": "Minimal \u2014 Required: Title",
+            "value": "T",
+            "status": "complete",
+        },
+        {
+            "field": "author",
+            "requirement": "Minimal \u2014 Required: Author",
+            "value": "\u2014",
+            "status": "incomplete",
+        },
+        {
+            "field": "datasetContact",
+            "requirement": "Minimal \u2014 Required: Contact",
+            "value": "\u2014",
+            "status": "incomplete",
+        },
+        {
+            "field": "dsDescription",
+            "requirement": "Minimal \u2014 Required: Description",
+            "value": "\u2014",
+            "status": "incomplete",
+        },
+        {
+            "field": "subject",
+            "requirement": "Minimal \u2014 Required: Subject",
+            "value": "\u2014",
+            "status": "incomplete",
+        },
+    ]
+
+
+def test_unknown_profile_falls_back_to_the_default_ruleset():
+    rows = mc.check_metadata_completeness(_meta([_f("title", "T")]), "no-such-profile", [])
+    assert rows
+    assert all(r["requirement"].startswith("McMaster \u2014 ") for r in rows)
+
+
+def test_completeness_evaluates_through_the_engine(monkeypatch):
+    seen: dict[str, Any] = {}
+
+    def fake_evaluate(metadata, ruleset, inventory, staged_dir, **kwargs):
+        seen.update(
+            metadata=metadata,
+            ruleset=ruleset,
+            inventory=inventory,
+            staged_dir=staged_dir,
+            title=kwargs.get("title"),
+        )
+        return [
+            {
+                "field": "Title",
+                "requirement": "R",
+                "value": "T",
+                "status": "complete",
+                "rule_id": "field:citation.title:nonempty",
+                "level": "required",
+                "pending": False,
+            }
+        ]
+
+    monkeypatch.setattr(rr, "evaluate_ruleset", fake_evaluate)
+    rows = mc.check_metadata_completeness(
+        _meta([_f("title", "T")]), "Minimal", [], title="Override"
     )
+    assert rows == [{"field": "Title", "requirement": "R", "value": "T", "status": "complete"}]
+    assert seen["ruleset"] == rr.get_ruleset("minimal")
+    assert seen["title"] == "Override"
 
 
 def test_unchecked_field_is_skipped():
@@ -279,17 +365,22 @@ def test_author_count_handler_bounds_and_display():
     assert ac1["level"] == "optional"
 
 
-def test_license_terms_handler_reads_version_surface():
+def test_license_terms_handler_reads_version_surface_once():
     rs = copy.deepcopy(rr.get_ruleset("mcmaster-default"))
     meta = _meta([])
     meta["latestVersion"]["termsOfUse"] = {"value": "CC BY 4.0 attribution"}
     meta["latestVersion"]["termsOfAccess"] = {"value": "contact curator"}
     res = rr.evaluate_ruleset(meta, rs, [])
-    lt = next(r for r in res if r["rule_id"].endswith(":license_terms"))
+    licenses = [r for r in res if "license" in r["field"].lower()]
+    assert len(licenses) == 1
+    lt = licenses[0]
+    assert lt["rule_id"].endswith(":license_terms")
+    assert lt["level"] == "required"
     assert lt["status"] == "complete"  # license CC0 present in _meta()
     assert "CC0" in lt["value"]
     assert "CC BY 4.0" in lt["value"]
-    assert "contact curator" in lt["value"]
+    # Terms of access have their own sensitivity assessment, not a third row.
+    assert "contact curator" not in lt["value"]
 
 
 def test_orcid_handler_requires_every_author():

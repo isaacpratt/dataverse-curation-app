@@ -86,6 +86,52 @@ def test_metadata_finished_with_inventory(detail: Any) -> None:
     assert t("detail.status.metadata_loaded", count=1) in detail._status_widget.text()
 
 
+def _apply_review_extra(detail: Any, extra: dict[str, Any]) -> None:
+    """Exercise the review probe/header path without unrelated refresh work."""
+    detail._in_review, detail._in_review_refusal = detail._review_probe_state(extra)
+    detail._update_header_link(_metadata())
+
+
+def test_in_review_pill_true_false_unknown_and_defensive_states(detail: Any) -> None:
+    from ui.theme import STATE_WARNING_SURFACE, colour
+
+    _apply_review_extra(detail, {"in_review": True})
+    assert detail._status_pill.text() == t("dashboard.display_state.review")
+    assert detail._status_pill.toolTip() == ""
+
+    for in_review in (False, None):
+        # None without a refusal keeps the defensive legacy no-pill behaviour.
+        _apply_review_extra(detail, {"in_review": in_review})
+        assert detail._status_pill.text() == t("dashboard.display_state.draft")
+        assert detail._status_pill.toolTip() == ""
+
+    detail._on_metadata_finished(
+        _metadata(),
+        [],
+        extra={
+            "in_review": None,
+            "refusals": {
+                "in_review": {
+                    "state": "unreadable",
+                    "reason": "not_readable",
+                    "detail": "503 Service Unavailable",
+                    "status": 503,
+                }
+            },
+        },
+    )
+    pill = detail._status_pill
+    assert not pill.isHidden()
+    assert pill.text() == t("detail.header.review_state_unknown")
+    assert "not_readable" in pill.toolTip()
+    assert "503 Service Unavailable" in pill.toolTip()
+    assert colour(STATE_WARNING_SURFACE) in pill.styleSheet()
+
+    _apply_review_extra(detail, {"in_review": True})
+    assert pill.text() == t("dashboard.display_state.review")
+    assert pill.toolTip() == ""
+
+
 def test_metadata_finished_inventory_refused(detail: Any) -> None:
     detail._on_metadata_finished(
         _metadata(),
@@ -105,6 +151,50 @@ def test_metadata_finished_inventory_failed_generic(detail: Any) -> None:
     detail._on_metadata_finished(_metadata(), [], extra={"inventory_failed": True})
     assert detail._inventory_ok is False
     assert t("detail.status.file_list_failed") in detail._status_widget.text()
+
+
+def test_metadata_finished_inventory_failed_refits_file_tree(detail: Any, monkeypatch: Any) -> None:
+    # dv-42ah: the empty model re-arms the content-fit latch, so the
+    # inventory-failure paths must fit the columns immediately instead of
+    # leaving the widths of the rows that are gone.
+    tree = detail._file_tree
+    fits: list[dict[str, Any]] = []
+    original_fit = tree.fit_columns_to_contents
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        fits.append(kwargs)
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(tree, "fit_columns_to_contents", spy)
+    detail._on_metadata_finished(_metadata(), [], extra={"inventory_failed": True})
+    assert tree.model() is not None
+    assert tree.model().rowCount() == 0
+    assert {"floors": {0: 260}} in fits
+
+
+def test_metadata_finished_inventory_refused_refits_file_tree(
+    detail: Any, monkeypatch: Any
+) -> None:
+    tree = detail._file_tree
+    fits: list[dict[str, Any]] = []
+    original_fit = tree.fit_columns_to_contents
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        fits.append(kwargs)
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(tree, "fit_columns_to_contents", spy)
+    detail._on_metadata_finished(
+        _metadata(),
+        [],
+        extra={
+            "inventory_failed": True,
+            "refusals": {"inventory": {"reason": "draft_not_readable"}},
+        },
+    )
+    assert tree.model() is not None
+    assert tree.model().rowCount() == 0
+    assert {"floors": {0: 260}} in fits
 
 
 def test_metadata_finished_zero_files(detail: Any) -> None:
@@ -427,9 +517,13 @@ def test_download_fully_staged_and_inventory_error(
     detail: Any, monkeypatch: Any, tmp_path: Path
 ) -> None:
     import ui.dialogs as dialogs
+    from ui.workers import DownloadPreflightWorker
 
     warnings: list[Any] = []
     monkeypatch.setattr(dialogs, "show_warning", lambda *a, **k: warnings.append(a))
+    # Run the preflight inline: the worker's signals are direct-connected, so
+    # its slots run before start() returns.
+    monkeypatch.setattr(DownloadPreflightWorker, "start", lambda self: self.run())
 
     class _Manager:
         def inventory(self, _pid: str) -> list[dict[str, Any]]:
@@ -438,7 +532,7 @@ def test_download_fully_staged_and_inventory_error(
         def missing_files(self, _pid: str, inv: Any = None) -> list[Any]:
             return []
 
-        def verify(self, _pid: str) -> tuple[bool, list[Any], list[Any]]:
+        def verify(self, _pid: str, inventory: Any = None) -> tuple[bool, list[Any], list[Any]]:
             return True, [], []
 
         def files_dir(self, _pid: str) -> Path:
@@ -448,15 +542,54 @@ def test_download_fully_staged_and_inventory_error(
     detail._on_download()
     assert t("detail.download.all_verified_skip", count=1) in detail._status_widget.text()
     assert detail._dl_worker is None
+    assert detail._dl_preflight_worker is None
 
     class _Broken:
         def inventory(self, _pid: str) -> list[dict[str, Any]]:
             raise RuntimeError("offline")
 
+    warnings.clear()
     detail._dl_mgr = _Broken()
     detail._on_download()
     assert warnings
     assert any("offline" in str(arg) for arg in warnings[0])
+
+
+def test_download_preflight_runs_off_the_gui_thread(detail: Any, qapp: Any, tmp_path: Path) -> None:
+    import threading
+    import time
+
+    main = threading.current_thread()
+    seen: dict[str, Any] = {}
+
+    class _SlowManager:
+        def inventory(self, _pid: str) -> list[dict[str, Any]]:
+            seen["thread"] = threading.current_thread()
+            time.sleep(0.3)
+            return [{"path": "a.csv", "size_bytes": 1}]
+
+        def missing_files(self, _pid: str, inv: Any = None) -> list[Any]:
+            return []
+
+        def verify(self, _pid: str, inventory: Any = None) -> tuple[bool, list[Any], list[Any]]:
+            return True, [], []
+
+        def files_dir(self, _pid: str) -> Path:
+            return tmp_path
+
+    detail._dl_mgr = _SlowManager()
+    started = time.monotonic()
+    detail._on_download()
+    elapsed = time.monotonic() - started
+    # The click returns at once; the slow read is on the worker thread.
+    assert elapsed < 0.2, elapsed
+    worker = detail._dl_preflight_worker
+    assert worker is not None
+    worker.wait(5000)
+    for _ in range(5):
+        qapp.processEvents()
+    assert seen["thread"] is not main
+    assert detail._dl_preflight_worker is None
 
 
 def test_set_disposition_persists(detail: Any) -> None:

@@ -16,7 +16,7 @@ dataverse-curation-app/
 │   ├── reports/          # tracked historical reports (audit, proposal snapshots)
 │   └── adr/              # architecture decision records
 ├── engine/               # Python check engine (ports of the R inspectors)
-│   ├── checks/           # one module per format (22), plus base.py/_util.py
+│   ├── checks/           # one module per format (25), plus base.py/_util.py
 │   ├── report.py         # DatasetReport JSON contract
 │   ├── dispatcher.py     # extension -> check mapping
 │   ├── runner.py         # run_report / list_planned_checks
@@ -37,6 +37,7 @@ dataverse-curation-app/
 │   └── tests/              # tool-script suites (pack checks, SBOM/NOTICE, complexity report)
 ├── curation/             # the app core: no Qt, no view imports (import-linter enforces both)
 │   ├── client/           # Native/Search API client (constants/errors/http/parsers/caches/downloads/errors/refusals/access/DataverseClient; total-driven paginated search + pooled inventory enrichment, versions/compare/timestamps/notifications/curation labels)
+│   ├── staged_scan.py    # one walk of the staged tree (files, relative paths, names, bytes, newest mtime) shared by the header card, the file manifest and the content rules
 │   ├── download_manager.py # approval-gated downloads, originals, skip-if-staged, verify (ok/problems/warnings)
 │   ├── dashboard_cache.py  # Qt-free dashboard cache helpers (slot keys, fingerprints, diffing, load/save)
 │   ├── metadata_check.py   # citation-block completeness (McMaster / Minimal profiles)
@@ -148,7 +149,7 @@ blocking step below is enforced there, so a step skipped locally fails in CI:
 - `uv run poe contracts` — import-linter contracts must stay green: `engine/` and `curation/` may not import `ui/` or `PySide6`, and the operational helpers in `tools/` may not import `ui/` (the UI probes are the documented exception)
 - `uv run --group dev python -m compileall -q engine curation ui main.py` — compile check
 - `uv run --group dev python main.py --headless --help` — headless smoke (the Linux job also runs a staged CSV/PII probe)
-- `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 22); mandatory for UI/theme changes, and cheap enough to always run
+- `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 27); mandatory for UI/theme changes, and cheap enough to always run
 - headless box? set `QT_QPA_PLATFORM=offscreen` first, or the probes fail for the wrong reason
 - probes run against a throwaway temp workspace (see `tools/probes/README.md`) — never against the configured instance or the real `workspace/table_layout.json`
 - probe screenshots land in `reports/probes/` (ad-hoc shots can go to `%TEMP%\opencode`). A text-only agent cannot read an image: assert the geometry in the probe itself (see the header assertion in `tools/probes/probe_dataset_header.py`) and ask the user for the visual pass, rather than treating a saved PNG as verification

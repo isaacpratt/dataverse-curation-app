@@ -41,6 +41,7 @@ class FakeManager:
         self.download_ok = download_ok
         self.error = error
         self.download_calls = 0
+        self.check_calls = 0
         self.progress_seen: list[int] = []
         self.pending_queries = 0
         self.apply_calls = 0
@@ -53,6 +54,7 @@ class FakeManager:
         return "0.1.0"
 
     def check_for_updates(self):
+        self.check_calls += 1
         if self.error is not None:
             raise self.error
         if self.info_version is None:
@@ -119,6 +121,48 @@ def test_forced_check_bypasses_the_daily_cache(tmp_path: Path) -> None:
 
     assert outcome["status"] == "update_available"
     assert outcome["version"] == "9.9.9"
+
+
+def test_a_second_forced_check_waits_out_the_cooldown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manual button cannot hammer the unauthenticated feed."""
+    clock = {"now": 10_000.0}
+    monkeypatch.setattr(updater, "_now_s", lambda: clock["now"])
+    manager = FakeManager(info="9.9.9")
+
+    first = updater.check_for_updates(manager=manager, force=True, workspace=tmp_path)
+    second = updater.check_for_updates(manager=manager, force=True, workspace=tmp_path)
+
+    assert first["status"] == "update_available"
+    assert second == {"status": "cooldown"}
+    assert manager.check_calls == 1
+
+    clock["now"] += updater.MANUAL_COOLDOWN_S + 1
+    third = updater.check_for_updates(manager=manager, force=True, workspace=tmp_path)
+
+    assert third["status"] == "update_available"
+    assert manager.check_calls == 2
+
+
+def test_the_cooldown_does_not_touch_the_daily_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = {"now": 10_000.0}
+    monkeypatch.setattr(updater, "_now_s", lambda: clock["now"])
+    manager = FakeManager(info="9.9.9")
+
+    updater.check_for_updates(manager=manager, force=True, workspace=tmp_path)
+    updater.record_check(now_s=clock["now"] - updater.CHECK_INTERVAL_S - 1, workspace=tmp_path)
+
+    # A press inside the manual window is a no-op, not a daily check that
+    # resets the automatic cadence.
+    outcome = updater.check_for_updates(manager=manager, force=True, workspace=tmp_path)
+
+    assert outcome == {"status": "cooldown"}
+    assert updater.last_checked_at(workspace=tmp_path) == int(
+        clock["now"] - updater.CHECK_INTERVAL_S - 1
+    )
 
 
 # ------------------------------------------------------------------
@@ -226,6 +270,38 @@ def test_a_failure_writes_one_log_line(tmp_path: Path, monkeypatch: pytest.Monke
     assert len(matching) == 1
 
 
+def test_a_download_failure_is_classified_once(tmp_path: Path) -> None:
+    import curation.applog as applog
+
+    applog.clear()
+    ok, info = updater.download_update(
+        FakeManager(info="0.2.0", download_ok=False), workspace=tmp_path
+    )
+    matching = [line for line in applog.lines() if "Update check:" in line]
+
+    assert (ok, info) == (False, None)
+    assert [(line.count("unknown"), "download failed" in line) for line in matching] == [(1, True)]
+
+
+def test_an_apply_failure_is_classified_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import curation.applog as applog
+
+    manager = FakeManager(info="0.2.0")
+
+    def _boom(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionResetError("reset by peer")
+
+    monkeypatch.setattr(manager, "wait_exit_then_apply_updates", _boom)
+    applog.clear()
+
+    assert updater.apply_update_on_restart(manager, FakeInfo("0.2.0")) is False
+    matching = [line for line in applog.lines() if "Update check:" in line]
+    assert len(matching) == 1
+    assert "apply failed: network" in matching[0]
+
+
 # ------------------------------------------------------------------
 # Workers: off-GUI-thread contract (run synchronously, no thread needed)
 # ------------------------------------------------------------------
@@ -236,6 +312,7 @@ def test_the_check_worker_emits_its_outcome(
 ) -> None:
     monkeypatch.setattr(updater, "make_update_manager", lambda: FakeManager(info="0.2.0"))
     monkeypatch.setattr(updater, "is_check_due", lambda **_: True)
+    monkeypatch.setattr(updater, "_resolve_workspace", lambda ws: tmp_path)
     outcomes: list[dict[str, Any]] = []
 
     worker = updater.UpdateCheckWorker(force=True)
@@ -243,6 +320,40 @@ def test_the_check_worker_emits_its_outcome(
     worker.run()
 
     assert outcomes == [{"status": "update_available", "version": "0.2.0"}]
+
+
+def test_a_closed_about_pane_is_safe_to_finish_into(
+    qapp, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A check that lands after About closed must not touch a dead widget.
+
+    The pane deletes its worker's receiver on close; Qt has to drop the
+    connection, so the emit is a no-op instead of a RuntimeError into a
+    deleted C++ object (the dv-n1d abort class).
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    from ui.about_pane import AboutPane
+
+    monkeypatch.setattr(updater, "_resolve_workspace", lambda ws: tmp_path)
+    monkeypatch.setattr(updater, "make_update_manager", lambda: FakeManager(info="0.2.0"))
+    pane = AboutPane()
+    pane.show()
+    qapp.processEvents()
+
+    worker = updater.UpdateCheckWorker(force=False)
+    worker.finished.connect(pane._on_check_finished)
+
+    pane.close()
+    pane.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    assert not isValid(pane), "the test pane must really be gone"
+
+    worker.run()  # emits into the dropped connection: nothing may raise
+
+    assert updater.last_checked_at(workspace=tmp_path) is not None
 
 
 def test_the_download_worker_reports_progress_in_order(

@@ -77,9 +77,6 @@ def test_check_titles_and_tooltips() -> None:
     ("wanted", "state", "expected"),
     [
         ("All", "DRAFT", True),
-        ("PENDING", "DRAFT", True),
-        ("PENDING", "IN REVIEW", True),
-        ("PENDING", "RELEASED", False),
         ("PUBLISHED", "RELEASED", True),
         ("DRAFT", "DRAFT", True),
         ("IN REVIEW", "IN REVIEW", True),

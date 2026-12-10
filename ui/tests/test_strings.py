@@ -301,6 +301,13 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "dashboard: ready (no token)": "startup-probe label (opt-in temp file)",
         "dashboard: crawl started": "startup-probe label (opt-in temp file)",
         "JetBrains Mono": "font family name for the mono face",
+        "permission denied": "destructive-failure classifier token (never shown)",
+        "no space": "destructive-failure classifier token (never shown)",
+        "errno 28": "destructive-failure classifier token (never shown)",
+        "errno 13": "destructive-failure classifier token (never shown)",
+        "local download timestamps unavailable (": "Log line prefix for a best-effort local-state read",
+        "local columns refresh failed (": "Log line prefix for a best-effort local-state read",
+        "dashboard cache save failed (": "Log line prefix for a best-effort cache write",
     },
     "ui/dataset/header_section.py": {
         "<a href='": "rich-text link markup",
@@ -313,12 +320,11 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "not executed": "needle matched against an engine check description",
         "DatasetReport | None": "quoted forward-reference return annotation (TYPE_CHECKING import)",
     },
+    "ui/main_window.py": {
+        "Ctrl+,": "key chord shown by the command map (the catalogue spells it out in prose)",
+    },
     "ui/gallery.py": {
         "gallery: could not persist theme view ": "Log line prefix for a failed config save",
-    },
-    "ui/help_index.py": {
-        "metadata check": "keyword match for grouping tips under the Checks task",
-        "auto-check": "keyword match for grouping tips under the Checks task",
     },
     "ui/log_panel.py": {
         "(?:→|->|=>)\\s*(\\d{3})\\b": "regex for HTTP status codes after arrows",
@@ -336,6 +342,10 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "AppState | None": "quoted forward-reference return annotation (TYPE_CHECKING import)",
     },
     "ui/dialogs.py": {
+        "[refusal: terms_required]": "stable refusal code matched against raw exception text",
+        "[refusal: restricted_file]": "stable refusal code matched against raw exception text",
+        "[refusal: download_not_permitted]": "stable refusal code matched against raw exception text",
+        "[refusal: permission_denied]": "stable refusal code matched against raw exception text",
         "max retries exceeded": "needle matched against raw exception text",
         "failed to establish a new connection": "needle matched against raw exception text",
         "name or service not known": "needle matched against raw exception text",

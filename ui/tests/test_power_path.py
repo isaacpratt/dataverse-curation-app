@@ -183,7 +183,7 @@ class _FakeBulk:
         raise AttributeError(name)
 
 
-def test_context_menu_enqueues_up_to_the_painting_cap(win, qapp, monkeypatch):
+def test_context_menu_enqueues_every_row_without_a_cap(win, qapp, monkeypatch):
     import curation.applog as applog
 
     dash = win._dashboard
@@ -201,16 +201,16 @@ def test_context_menu_enqueues_up_to_the_painting_cap(win, qapp, monkeypatch):
         menu = dash._build_queue_context_menu()
         actions = [a for a in menu.actions() if not a.isSeparator()]
         assert len(actions) == 1, "one item: bulk checks for the visible rows"
-        assert "2,000" in actions[0].text()
+        assert "2,100" in actions[0].text()
         actions[0].trigger()
 
         assert len(_FakeBulk.instances) == 1
         worker = _FakeBulk.instances[0]
         assert worker.started
-        assert len(worker.jobs) == 2000, "the painting window caps the enqueue"
-        assert len(dash._bulk_enqueued) == 2000
+        assert len(worker.jobs) == 2100, "the virtual queue has no paint cap"
+        assert len(dash._bulk_enqueued) == 2100
         logged = "\n".join(applog.lines())
-        assert "2,000" in logged
+        assert "2,100" in logged
         assert "Bulk checks enqueued" in logged
     finally:
         dash._datasets = original_datasets

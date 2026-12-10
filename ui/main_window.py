@@ -16,6 +16,8 @@ from __future__ import annotations
 # ctypes at module level: only struct *layouts* live here (no handles), so
 # this is safe on every platform; all real Win32 calls stay Windows-gated.
 import ctypes
+from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from PySide6.QtCore import (
@@ -31,6 +33,7 @@ from PySide6.QtGui import (
     QColor,
     QEnterEvent,
     QIcon,
+    QKeyEvent,
     QKeySequence,
     QMouseEvent,
     QPainter,
@@ -54,10 +57,12 @@ from PySide6.QtWidgets import (
 )
 
 from curation.config import Config
+from ui.commands import Command, CommandRegistry
 from ui.dashboard import DashboardView
 from ui.dialogs import show_warning
 from ui.i18n import t
 from ui.theme import (
+    ACTIVE_THEME,
     role,
     transparent_surface_qss,
 )
@@ -421,15 +426,17 @@ class MainWindow(QMainWindow):
         self._config = config
         self._metadata_cache: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
         self._open_pids: list[tuple[str, str]] = []
+        # One restore attempt per window (dv-y9ev).
+        self._last_view_restored = False
         self.setWindowTitle(t("main.window_title"))
         # Window-level icon so the Windows taskbar always shows the 16x16
         # mark (main.py also sets it on QApplication; dialogs inherit).
         try:
             from PySide6.QtGui import QIcon
 
-            from ui.theme import ACTIVE_THEME, mark_icon_path
+            from ui.theme import mark_icon_path
 
-            _icon = mark_icon_path(ACTIVE_THEME)
+            _icon = mark_icon_path()
             if _icon:
                 self.setWindowIcon(QIcon(_icon))
         except Exception:
@@ -485,8 +492,8 @@ class MainWindow(QMainWindow):
         sep.setFixedWidth(1)
         nav_lay.addWidget(sep)
 
-        # Nav group: Settings, Review configuration, Log, About (moved
-        # left). Icon-only: Lucide glyph, label lives in the tooltip.
+        # Nav group: Settings, Review configuration, Log. Icon-only: Lucide
+        # glyph, label lives in the tooltip. (Help and About live in Settings.)
         self._nav_settings = AppButton("", kind="nav", size=None)
         self._nav_settings.setCheckable(True)
         self._nav_settings.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -513,23 +520,11 @@ class MainWindow(QMainWindow):
         self._nav_log.toggled.connect(self._on_log_toggled)
         nav_lay.addWidget(self._nav_log)
 
-        self._nav_help_index = AppButton("", kind="nav", size=None)
-        self._nav_help_index.setCheckable(True)
-        self._nav_help_index.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_help_index.setFixedSize(32, 32)
-        self._nav_help_index.setToolTip(t("main.nav.help"))
-        self._nav_help_index.setAccessibleName(t("main.nav.help"))
-        self._nav_help_index.toggled.connect(self._on_help_toggled)
-        nav_lay.addWidget(self._nav_help_index)
-
-        self._nav_help = AppButton("", kind="nav", size=None)
-        self._nav_help.setCheckable(True)
-        self._nav_help.setFixedSize(32, 32)
-        self._nav_help.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._nav_help.setToolTip(t("main.nav.about"))
-        self._nav_help.setAccessibleName(t("main.nav.about"))
-        self._nav_help.toggled.connect(self._on_about_toggled)
-        nav_lay.addWidget(self._nav_help)
+        # Help and About are settings pages now (dv-mqts): they are no longer
+        # separate top-level destinations, so the nav bar carries no buttons
+        # for them. ``_show_pane("help"/"about")`` still routes to Settings.
+        self._nav_help_index = None
+        self._nav_help = None
         self._sync_nav_icons()
 
         sep2 = QFrame()
@@ -585,6 +580,8 @@ class MainWindow(QMainWindow):
 
         # Keyboard shortcuts previously on menu actions. Keep refs so Qt
         # does not garbage-collect them (required on some bindings).
+        # The list is the app-level half of the shortcut map (dv-khjy): the
+        # palette and the ? overlay are built from the same commands.
         try:
             self._shortcuts = [
                 QShortcut(
@@ -601,6 +598,11 @@ class MainWindow(QMainWindow):
                     QKeySequence("Alt+Left", QKeySequence.SequenceFormat.PortableText),
                     self,
                     self._show_dashboard,
+                ),
+                QShortcut(
+                    QKeySequence("Ctrl+K", QKeySequence.SequenceFormat.PortableText),
+                    self,
+                    self.open_command_palette,
                 ),
             ]
         except Exception:
@@ -626,12 +628,12 @@ class MainWindow(QMainWindow):
         self._review_config: Any = None
         self._settings: Any = None
         self._settings_page: Any = None
+        # Help and About are hosted inside Settings now (dv-mqts); these are
+        # aliases to the hosted panes, kept for callers that reach for them.
         self._about: Any = None
-        self._about_page: Any = None
         self._help: Any = None
-        self._help_page: Any = None
         self._log_page: Any = None
-        # Content role to return to when a settings/about/help page closes.
+        # Content role to return to when a settings/log page closes.
         self._pane_return: str | None = None
         self._detail: Any = None
 
@@ -697,11 +699,210 @@ class MainWindow(QMainWindow):
         overflow scrolls instead.
         """
         scroll = QScrollArea()
+        scroll.setObjectName("PanePageScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         set_sheet(scroll, "page_background")
+        # The pane draws the page surface, so its lane takes the page colour
+        # (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#PanePageScroll",
+            "SURFACE_PAGE",
+        )
         scroll.setWidget(pane)
         return scroll
+
+    # -- command palette and shortcut map (dv-lv0m, dv-khjy) --------------
+
+    def command_registry(self) -> CommandRegistry:
+        """Every action the palette and the shortcut map can run right now.
+
+        Built fresh on each open: the recent datasets and the detail page's
+        commands change with where the curator is, and a stale list is how a
+        palette starts lying.
+        """
+        registry = CommandRegistry()
+        registry.extend(self._app_commands())
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            try:
+                registry.extend(detail.commands())
+            except Exception:
+                pass
+        return registry
+
+    def _app_commands(self) -> list[Command]:
+        """Return the commands that do not depend on an open dataset."""
+        app = t("command.group.app")
+        review = t("command.group.review")
+        recent = t("command.group.recent")
+        commands = [
+            Command(
+                "cmd.palette",
+                t("command.palette.title"),
+                app,
+                self.open_command_palette,
+                "Ctrl+K",
+            ),
+            Command(
+                "cmd.settings",
+                t("main.nav.settings"),
+                app,
+                self._open_settings,
+                "Ctrl+,",
+            ),
+            Command(
+                "cmd.review_config",
+                t("review.title"),
+                app,
+                self._show_review_config,
+            ),
+            Command("cmd.log", t("main.nav.log"), app, self._show_log, "Ctrl+L"),
+            Command(
+                "cmd.dashboard",
+                t("main.nav.dashboard"),
+                app,
+                self._show_dashboard,
+                "Alt+Left",
+            ),
+            Command(
+                "cmd.shortcuts",
+                t("command.shortcuts.title"),
+                app,
+                self.show_shortcut_overlay,
+                "?",
+            ),
+        ]
+        if getattr(self, "_detail", None) is not None:
+            commands.append(
+                Command(
+                    "cmd.next_unreviewed",
+                    t("command.label.next_unreviewed"),
+                    review,
+                    self._next_unreviewed,
+                )
+            )
+            commands.append(
+                Command(
+                    "cmd.previous_unreviewed",
+                    t("command.label.previous_unreviewed"),
+                    review,
+                    self._previous_unreviewed,
+                )
+            )
+        for index, (pid, title) in enumerate(list(getattr(self, "_open_pids", []) or [])):
+            label = str(title or pid).strip() or pid
+            commands.append(
+                Command(
+                    f"cmd.recent.{index}",
+                    label,
+                    recent,
+                    self._open_recent(pid, label),
+                    tip=pid,
+                )
+            )
+        return commands
+
+    def _open_recent(self, pid: str, title: str) -> Callable[[], None]:
+        """Return a closure that reopens one recent dataset (never a lambda)."""
+
+        def _open() -> None:
+            self._open_dataset(pid, title)
+
+        return _open
+
+    def open_command_palette(self) -> None:
+        """Show the searchable action list (Ctrl+K)."""
+        from ui.command_palette import build_command_palette
+
+        # The palette runs each command's own handler; keep a reference so
+        # the dialog (and its registry) outlives this call.
+        palette = build_command_palette(self.command_registry(), self)
+        self._palette = palette
+        palette.show()
+
+    def show_shortcut_overlay(self) -> None:
+        """Show the shortcut map (?) - the palette's own list of chords."""
+        from ui.command_palette import build_shortcut_overlay
+
+        overlay = build_shortcut_overlay(self.command_registry(), self)
+        self._shortcuts_overlay = overlay
+        overlay.show()
+
+    def _run_command(self, command_id: str) -> None:
+        """Run one palette entry through the registry it came from."""
+        command = self.command_registry().find(command_id)
+        if command is None:
+            return
+        try:
+            command.handler()
+        except Exception:
+            pass
+
+    # -- the review loop (dv-lv0m) ----------------------------------------
+
+    def _reviewed_pids(self) -> set[str]:
+        """Datasets that already carry a committed decision."""
+        from curation.storage import open_state
+
+        try:
+            return open_state(Path(self._config.app.workspace)).list_action_datasets("decision")
+        except Exception:
+            return set()
+
+    def _queue_pids(self) -> list[str]:
+        """Return the queue in the order the curator sees it."""
+        out: list[str] = []
+        try:
+            for row in getattr(self._dashboard, "_datasets", None) or []:
+                if isinstance(row, dict):
+                    pid = str(row.get("persistent_id") or "")
+                    if pid:
+                        out.append(pid)
+        except Exception:
+            pass
+        return out
+
+    def _step_unreviewed(self, step: int) -> None:
+        """Open the next/previous dataset in the queue without a decision."""
+        pids = self._queue_pids()
+        if not pids:
+            self._dashboard.show_note(t("command.note.queue_empty"))
+            return
+        reviewed = self._reviewed_pids()
+        current = ""
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            current = str(getattr(detail, "_pid", "") or "")
+        start = 0
+        if current in pids:
+            start = (pids.index(current) + step) % len(pids)
+        ordered = [pids[(start + i * step) % len(pids)] for i in range(len(pids))]
+        for pid in ordered:
+            if pid not in reviewed:
+                self._open_dataset(pid, self._title_for(pid))
+                return
+        self._dashboard.show_note(t("command.note.nothing_unreviewed"))
+
+    def _title_for(self, pid: str) -> str:
+        row = None
+        try:
+            row = self._dashboard.dataset_row(pid)
+        except Exception:
+            row = None
+        if isinstance(row, dict):
+            return str(row.get("title") or "").strip() or pid
+        return pid
+
+    def _next_unreviewed(self) -> None:
+        """Open the next dataset in the queue that still needs a decision."""
+        self._step_unreviewed(1)
+
+    def _previous_unreviewed(self) -> None:
+        """Open the previous dataset in the queue that still needs a decision."""
+        self._step_unreviewed(-1)
 
     # -- lazy pages -----------------------------------------------------
     #
@@ -724,25 +925,18 @@ class MainWindow(QMainWindow):
         return cast("SettingsPane", self._settings)
 
     def _ensure_about(self) -> QWidget:
-        """Build the About pane on first use and return it."""
-        if self._about is None:
-            from ui.about_pane import AboutPane
-
-            self._about = AboutPane(self)
-            self._about.discarded.connect(lambda: self._show_pane(None))
-            self._about_page = self._wrap_pane_page(self._about)
-            self._stack.addWidget(self._about_page)
-        return cast(QWidget, self._about)
+        """Return the About page, hosted inside Settings (dv-mqts)."""
+        self._show_pane("about")
+        pane = getattr(getattr(self, "_settings", None), "_about_pane", None)
+        self._about = pane
+        return cast(QWidget, pane)
 
     def _ensure_help(self) -> QWidget:
-        """Build the Help page on first use and return it."""
-        if self._help is None:
-            from ui.help_page import HelpPane
-
-            self._help = HelpPane(self)
-            self._help_page = self._wrap_pane_page(self._help)
-            self._stack.addWidget(self._help_page)
-        return cast(QWidget, self._help)
+        """Return the Help page, hosted inside Settings (dv-mqts)."""
+        self._show_pane("help")
+        pane = getattr(getattr(self, "_settings", None), "_help_pane", None)
+        self._help = pane
+        return cast(QWidget, pane)
 
     def _ensure_log(self) -> QWidget:
         """Build the full-page log view on first use and return it."""
@@ -765,6 +959,11 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+        # The cached queue is in place now, so the last open dataset can be
+        # resolved against it (dv-y9ev). A miss is quiet: the dashboard is
+        # where the curator already is.
+        self.restore_last_view()
+
         # The Settings module pulls in curation.client/requests on first
         # import (~400ms). Warm it while the dashboard paints so clicking
         # Settings never pays that cost (dv-sfkb).
@@ -776,20 +975,139 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, _warm_settings)
 
+    # -- last open dataset (dv-y9ev) --------------------------------------
+
+    def _last_view_record(self) -> dict[str, Any] | None:
+        """Return the persisted last view when it belongs to this instance+token."""
+        from curation.storage import last_view_for
+
+        try:
+            workspace = Path(self._config.app.workspace)
+            base_url = str(getattr(self._config.dataverse, "base_url", "") or "")
+            token = str(getattr(self._config.dataverse, "api_token", "") or "")
+            return last_view_for(workspace, base_url, token)
+        except Exception:
+            return None
+
+    def _remember_last_view(self, persistent_id: str, page: str, section: str) -> None:
+        """Persist where the curator is (best-effort, never raises)."""
+        from curation.storage import write_last_view
+
+        try:
+            title = ""
+            detail = getattr(self, "_detail", None)
+            if detail is not None and getattr(detail, "_pid", None) == persistent_id:
+                title = str(getattr(detail, "_title", "") or "")
+            write_last_view(
+                Path(self._config.app.workspace),
+                str(getattr(self._config.dataverse, "base_url", "") or ""),
+                str(getattr(self._config.dataverse, "api_token", "") or ""),
+                persistent_id,
+                page,
+                section,
+                title,
+            )
+        except Exception:
+            pass
+
+    def _forget_last_view(self, persistent_id: str = "") -> None:
+        """Drop the record when it is stale or the curator left the dataset."""
+        from curation.storage import clear_last_view, read_last_view
+
+        try:
+            if persistent_id:
+                record = read_last_view(Path(self._config.app.workspace))
+                if record is not None and record.get("pid") != persistent_id:
+                    return
+            clear_last_view(Path(self._config.app.workspace))
+        except Exception:
+            pass
+
+    def _resolve_last_view(self, persistent_id: str) -> tuple[str, dict[str, Any] | None] | None:
+        """(title, queue row) when the dataset still resolves, else None.
+
+        Resolution is local only: the crawled queue first (the row carries
+        the title and the state the header wants), then the metadata this
+        workspace already holds. Nothing here touches the network.
+        """
+        try:
+            row = self._dashboard.dataset_row(persistent_id)
+            if isinstance(row, dict):
+                title = str(row.get("title") or "").strip() or persistent_id
+                return title, row
+        except Exception:
+            pass
+        cached: str | None = None
+        try:
+            from ui.dataset import cached_dataset_title
+
+            cached = cached_dataset_title(self._config, persistent_id)
+        except Exception:
+            cached = None
+        if cached:
+            return str(cached), None
+        return None
+
+    def restore_last_view(self) -> bool:
+        """Reopen the last (dataset, page, section) when it still resolves.
+
+        Returns True when a dataset was reopened. A record from another
+        instance or account is ignored, and a pid that no longer resolves
+        is dropped with one quiet line in the dashboard's status pill
+        (dv-y9ev).
+        """
+        if getattr(self, "_last_view_restored", False):
+            return False
+        self._last_view_restored = True
+        record = self._last_view_record()
+        if record is None:
+            return False
+        pid = str(record.get("pid") or "")
+        resolved = self._resolve_last_view(pid)
+        if resolved is None:
+            self._forget_last_view(pid)
+            try:
+                self._dashboard.show_note(t("main.restore.unavailable"))
+            except Exception:
+                pass
+            return False
+        title, row = resolved
+        try:
+            self._open_dataset(pid, title, row)
+        except Exception:
+            return False
+        detail = getattr(self, "_detail", None)
+        if detail is not None:
+            try:
+                detail.restore_location(
+                    str(record.get("page") or "review"), str(record.get("section") or "")
+                )
+            except Exception:
+                pass
+            self._remember_last_view(
+                pid,
+                str(record.get("page") or "review"),
+                str(record.get("section") or ""),
+            )
+        return True
+
+    def _on_detail_location(self, page: str, section: str) -> None:
+        """Remember where the detail page moved, for the next launch."""
+        detail = getattr(self, "_detail", None)
+        pid = getattr(detail, "_pid", None) if detail is not None else None
+        if pid:
+            self._remember_last_view(str(pid), page, section)
+
     # -- slots ----------------------------------------------------------
 
     def _content_role(self) -> str:
-        """Which content the stack shows: dashboard/detail/review/settings/about/help/log."""
+        """Which content the stack shows: dashboard/detail/review/settings/log."""
         try:
             cur = self._stack.currentWidget()
         except Exception:
             return "dashboard"
         if cur is getattr(self, "_settings_page", None):
             return "settings"
-        if cur is getattr(self, "_about_page", None):
-            return "about"
-        if cur is getattr(self, "_help_page", None):
-            return "help"
         if cur is getattr(self, "_log_page", None):
             return "log"
         if getattr(self, "_review_config", None) is not None and cur is self._review_config:
@@ -830,8 +1148,6 @@ class MainWindow(QMainWindow):
         for btn, on in (
             (self._nav_log, role == "log"),
             (self._nav_settings, role == "settings"),
-            (self._nav_help, role == "about"),
-            (self._nav_help_index, role == "help"),
         ):
             try:
                 btn.blockSignals(True)
@@ -864,12 +1180,6 @@ class MainWindow(QMainWindow):
                 self._nav_requirements.objectName() == "NavActive",
             )
             self._set_nav_icon(self._nav_log, "square-text", self._nav_log.isChecked())
-            self._set_nav_icon(self._nav_help, "info", self._nav_help.isChecked())
-            self._set_nav_icon(
-                self._nav_help_index,
-                "file-text",
-                self._nav_help_index.isChecked(),
-            )
         except Exception:
             pass
 
@@ -886,9 +1196,10 @@ class MainWindow(QMainWindow):
             return True
 
     def _show_pane(self, name: str | None) -> bool:
-        """Show one pane exclusively (settings/about/help) or switch to log page.
+        """Show one pane exclusively (settings/log) or return to content.
 
-        Returns False when a dirty Settings pane cancelled the switch.
+        Help and About are Settings pages now (dv-mqts). Returns False when a
+        dirty Settings pane cancelled the switch.
         """
         try:
             role = self._content_role()
@@ -896,29 +1207,11 @@ class MainWindow(QMainWindow):
                 self._refresh_nav_state()
                 return False
             if name in ("settings", "about", "help"):
-                # Exclusive like before: opening a page switches stack.
-                if role not in ("settings", "about", "help"):
-                    self._pane_return = role
-                if name == "settings":
-                    self._ensure_settings()
-                    target = self._settings_page
-                elif name == "help":
-                    self._ensure_help()
-                    target = self._help_page
-                else:
-                    self._ensure_about()
-                    target = self._about_page
-                if self._stack.currentWidget() is not target:
-                    self._stack.setCurrentWidget(target)
+                self._open_settings_page(name, role)
             elif name == "log":
-                # Switch to log page; remember where we came from.
-                if role not in ("log", "settings", "about", "help"):
-                    self._pane_return = role
-                page = self._ensure_log()
-                if self._stack.currentWidget() is not page:
-                    self._stack.setCurrentWidget(page)
+                self._open_log_page(role)
             elif name is None and role in ("settings", "about", "help", "log"):
-                # Close pane: return to previous content if we're in settings/about/help/log.
+                # Close pane: return to previous content.
                 self._stack.setCurrentWidget(self._role_widget(getattr(self, "_pane_return", None)))
                 self._pane_return = None
             # Any other name: stack untouched.
@@ -926,6 +1219,31 @@ class MainWindow(QMainWindow):
             pass
         self._refresh_nav_state()
         return True
+
+    def _open_settings_page(self, name: str, role: str) -> None:
+        """Show Settings, with Help or About selected when asked (dv-mqts)."""
+        if role not in ("settings", "about", "help"):
+            self._pane_return = role
+        self._ensure_settings()
+        if name in ("about", "help"):
+            try:
+                self._settings.select_page(name)
+                if name == "about":
+                    self._about = self._settings._about_pane
+                else:
+                    self._help = self._settings._help_pane
+            except Exception:
+                pass
+        if self._stack.currentWidget() is not self._settings_page:
+            self._stack.setCurrentWidget(self._settings_page)
+
+    def _open_log_page(self, role: str) -> None:
+        """Switch to the log page, remembering where we came from."""
+        if role not in ("log", "settings", "about", "help"):
+            self._pane_return = role
+        page = self._ensure_log()
+        if self._stack.currentWidget() is not page:
+            self._stack.setCurrentWidget(page)
 
     def _on_log_toggled(self, checked: bool) -> None:
         self._show_pane("log" if checked else None)
@@ -944,22 +1262,44 @@ class MainWindow(QMainWindow):
                     pass
                 self._refresh_nav_state()
 
-    def _on_about_toggled(self, checked: bool) -> None:
-        self._show_pane("about" if checked else None)
-
     def _show_about(self) -> None:
         self._show_pane("about")
-
-    def _on_help_toggled(self, checked: bool) -> None:
-        self._show_pane("help" if checked else None)
+        self._about = getattr(getattr(self, "_settings", None), "_about_pane", None)
 
     def _show_help(self) -> None:
         self._show_pane("help")
+        self._help = getattr(getattr(self, "_settings", None), "_help_pane", None)
 
     def _open_settings(self) -> None:
         self._show_pane("settings")
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Open the shortcut map on "?" - unless a text field is being typed in.
+
+        A QShortcut would fire before the focused widget sees the key, so
+        typing a question mark in the response letter would open the map
+        instead. Key events reach here only when no child handled them,
+        which is exactly "the curator is not typing".
+        """
+        try:
+            modifiers = event.modifiers()
+            typing_modifier = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+            if event.key() == Qt.Key.Key_Question and not (modifiers & typing_modifier):
+                self.show_shortcut_overlay()
+                event.accept()
+                return
+        except Exception:
+            pass
+        try:
+            super().keyPressEvent(event)
+        except Exception:
+            pass
+
     def _on_configuration_changed(self) -> None:
+        # A different server or account invalidates the last open dataset
+        # (dv-y9ev): the record is keyed, so a mismatch is never restored,
+        # and dropping it keeps a later switch back from reopening a stale pid.
+        self._forget_last_view_on_config_change()
         try:
             self._dashboard.reload()
         except Exception as exc:
@@ -970,7 +1310,23 @@ class MainWindow(QMainWindow):
             )
 
     def _on_settings_saved(self) -> None:
+        self._forget_last_view_on_config_change()
         self._show_pane(None)
+
+    def _forget_last_view_on_config_change(self) -> None:
+        """Drop the last view when the instance or the token changed."""
+        from curation.storage import clear_last_view, last_view_for, read_last_view
+
+        try:
+            workspace = Path(self._config.app.workspace)
+            if read_last_view(workspace) is None:
+                return
+            base_url = str(getattr(self._config.dataverse, "base_url", "") or "")
+            token = str(getattr(self._config.dataverse, "api_token", "") or "")
+            if last_view_for(workspace, base_url, token) is None:
+                clear_last_view(workspace)
+        except Exception:
+            pass
 
     def _open_dataset(
         self, persistent_id: str, title: str, row: dict[str, Any] | None = None
@@ -1023,6 +1379,8 @@ class MainWindow(QMainWindow):
         self._detail.backRequested.connect(self._show_dashboard)
         self._detail.metadataLoaded.connect(self._cache_metadata)
         self._detail.titleChanged.connect(self._on_detail_title)
+        # Where the curator is inside the dataset outlives the launch (dv-y9ev).
+        self._detail.locationChanged.connect(self._on_detail_location)
         self._stack.addWidget(self._detail)
         # Swap pages with painting suspended: the new page's first frame would
         # otherwise show the default palette for a moment (the "flash" when
@@ -1038,6 +1396,9 @@ class MainWindow(QMainWindow):
         # Rebuild chips AFTER _detail is set so the active one highlights
         self._rebuild_chips()
         self._style_nav_for_detail(True)
+        # A dataset the curator opened is where the next launch resumes
+        # (dv-y9ev). The page/section refine it as they change.
+        self._remember_last_view(persistent_id, "review", "")
 
     def _on_detail_title(self, pid: str, title: str) -> None:
         for i, (p, _t) in enumerate(self._open_pids):
@@ -1206,6 +1567,8 @@ class MainWindow(QMainWindow):
             elif getattr(self, "_pane_return", None) == "detail":
                 self._pane_return = "dashboard"
             self._style_nav_for_detail(False)
+            # The curator closed this dataset: do not reopen it next launch.
+            self._forget_last_view(pid)
         self._rebuild_chips()
 
     def _style_nav_for_detail(self, in_detail: bool) -> None:
@@ -1224,6 +1587,11 @@ class MainWindow(QMainWindow):
         if not self._can_leave_settings():
             self._refresh_nav_state()
             return
+        # Leaving the dataset on purpose is a decision about the next launch
+        # too: start at the queue (dv-y9ev).
+        detail = getattr(self, "_detail", None)
+        if detail is not None and self._stack.currentWidget() is detail:
+            self._forget_last_view(str(getattr(detail, "_pid", "") or ""))
         self._stack.setCurrentWidget(self._dashboard)
         self._pane_return = None
         self._style_nav_for_detail(False)

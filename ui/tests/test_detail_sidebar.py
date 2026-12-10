@@ -98,15 +98,37 @@ def test_rail_counts_cover_every_check_family(qapp, tmp_path):
 
     The rail no longer shows counts (dv-3d0.2) — counts are available in
     the log and the cards. This test verifies the internal counts are
-    still computed correctly by checking the private method.
+    still computed: with the view's report (dataset-level checks plus
+    per-file checks) the totals fed to the rail union every family.
     """
     view = _view(qapp, tmp_path)
     try:
-        # The rail hint is empty in nav mode (dv-3d0.2)
+        # Nav mode paints no counts on the rail (dv-3d0.2).
         assert view._rail.hint.text() == ""
-        # But the internal _refresh_rail_counts still computes the totals
-        # We can't easily test the private method, so we just verify the
-        # rail doesn't show counts anymore.
+        assert view._rail.hint.isHidden()
+
+        class _RailStub:
+            def __init__(self) -> None:
+                self.calls: list[tuple[int, int, int]] = []
+
+            def set_nav_counts(self, passed: int = 0, warnings: int = 0, errors: int = 0) -> None:
+                self.calls.append((passed, warnings, errors))
+
+        stub = _RailStub()
+        view._rail = stub
+        view._refresh_rail_counts()
+        assert stub.calls, "the rail count feed ran"
+        passed, warnings, errors = stub.calls[0]
+        # The fixture report contributes two passed dataset-level checks
+        # (warnings that passed) and one failed per-file error; the
+        # metadata rows contribute complete -> passed and
+        # incomplete -> warnings.
+        meta_passed = sum(1 for r in view._meta_results if r.get("status") == "complete")
+        meta_incomplete = sum(1 for r in view._meta_results if r.get("status") == "incomplete")
+        assert (passed, warnings, errors) == (2 + meta_passed, meta_incomplete, 1), (
+            stub.calls,
+            (2 + meta_passed, meta_incomplete, 1),
+        )
     finally:
         view.deleteLater()
 

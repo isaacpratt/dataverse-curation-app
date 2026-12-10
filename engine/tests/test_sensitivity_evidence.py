@@ -77,3 +77,34 @@ class TestReadOnce:
         monkeypatch.setattr(Path, "read_bytes", spy)
         scan([d / "README.md", d / "data.csv"])
         assert reads.count(str(d / "README.md")) == 1
+
+
+class TestSources:
+    """Scripts and tabular bodies are searched, prose .txt stays prose (dv-kw6m)."""
+
+    def test_script_is_a_document(self, tmp_path):
+        d = tmp_path / "staged"
+        d.mkdir()
+        (d / "clean.py").write_text("# remove names\nDROP TABLE users;\n", encoding="utf-8")
+        ev = scan([d / "clean.py"])
+        assert [d.path for d in ev.docs] == [str(d / "clean.py")]
+
+    def test_prose_txt_is_not_tabular(self, tmp_path):
+        d = tmp_path / "staged"
+        d.mkdir()
+        (d / "notes.txt").write_text("one line\nsecond line\n", encoding="utf-8")
+        ev = scan([d / "notes.txt"])
+        assert not ev.tabular
+        assert [d.path for d in ev.docs] == [str(d / "notes.txt")]
+
+    def test_tabular_body_is_sampled(self, tmp_path):
+        d = _staged(tmp_path, rows=5)
+        ev = scan([d / "data.csv"])
+        text = dict(ev.text_sources())[str(d / "data.csv")]
+        assert "a\tb" in text
+        assert "1\t2" in text
+
+    def test_sample_is_bounded(self, tmp_path):
+        d = _staged(tmp_path, rows=CAPS.max_rows_scanned + 5)
+        ev = scan([d / "data.csv"])
+        assert len(ev.tabular[0].sample_rows) == 50

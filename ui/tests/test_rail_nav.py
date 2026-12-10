@@ -158,3 +158,48 @@ def test_rail_links_are_left_packed_and_stable(qapp):
     sheet = workflow_rail_qss()
     assert "border-bottom: 1px solid" in sheet
     assert "border: none" in sheet
+
+
+def test_rail_jump_scrolls_to_the_target_card_top(qapp, tmp_path):
+    """After a rail jump, the scroll target is the target card's top (dv-6xzb)."""
+    from PySide6.QtCore import QPoint
+
+    from curation.config import Config
+    from ui.dataset import DatasetDetailView
+    from ui.widgets import ancestor_named
+
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    view = DatasetDetailView(
+        cfg,
+        "doi:10.5072/FK2/NAVR",
+        "Nav scroll",
+        cached_metadata={"id": 1},
+        cached_inventory=[],
+    )
+    view.resize(1200, 800)
+    view.show()
+    for _ in range(8):
+        qapp.processEvents()
+    try:
+        heading = view._file_checks_heading
+        card = ancestor_named(heading, "Card")
+        assert card is not None, "the file-checks heading must sit in a card"
+        # A rail jump targets the section heading; the scroll lands on the
+        # owning card's top, clamped to the scroll range.
+        view._rail.buttons["file_checks"].click()
+        bar = view._scroll.verticalScrollBar()
+        y = card.mapTo(view._canvas, QPoint(0, 0)).y()
+        assert y > 0, "the card must sit below the page top for this test"
+        clamped = min(max(0, y), bar.maximum())
+        assert bar.value() == clamped, (bar.value(), clamped)
+        # The card top is inside the main column viewport, at its top when
+        # the scroll range is not clamped.
+        viewport = view._scroll.viewport()
+        y_view = card.mapTo(viewport, QPoint(0, 0)).y()
+        assert 0 <= y_view <= viewport.height(), y_view
+        if y <= bar.maximum():
+            assert y_view == 0, y_view
+    finally:
+        view.close()
+        view.deleteLater()

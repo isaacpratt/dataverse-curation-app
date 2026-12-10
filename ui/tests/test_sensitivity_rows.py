@@ -190,6 +190,56 @@ def _sensitivity_row_at(page: Any, title: str) -> Any:
     raise AssertionError(f"no {title!r} row")
 
 
+def test_restricted_and_embargoed_rows_read_complete_review_incomplete(qapp, tmp_path):
+    """Both gates read Complete / Review / Incomplete, never a score."""
+    from PySide6.QtWidgets import QLabel
+
+    page = _build_page(qapp, tmp_path)
+    try:
+        files = page._dl_mgr.files_dir(PID)
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "data.csv").write_text("a,b\n1,2\n")
+
+        page._report = _report(
+            [_row("sensitivity.restricted-terms", "likely-no", 0, True, "info", "none")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Restricted Files").findChildren(QLabel)
+        ]
+        assert "Complete" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+
+        page._report = _report(
+            [_row("sensitivity.restricted-terms", "maybe", 50, False, "warning", "terms")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Restricted Files").findChildren(QLabel)
+        ]
+        assert "Review" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+
+        page._report = _report(
+            [_row("sensitivity.embargoed-files", "incomplete", 0, False, "error", "terms")]
+        )
+        page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
+        texts = [
+            lbl.text() for lbl in _sensitivity_row_at(page, "Embargoed Files").findChildren(QLabel)
+        ]
+        assert "Incomplete" in texts, texts
+        assert not any("Evaluated as" in t for t in texts), texts
+    finally:
+        page.close()
+        page.deleteLater()
+
+
 def test_sensitivity_row_puts_disposition_before_the_verdict(qapp, tmp_path):
     """The question row follows the metadata row order (dv-gckw)."""
     from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel, QToolButton
@@ -203,6 +253,8 @@ def test_sensitivity_row_puts_disposition_before_the_verdict(qapp, tmp_path):
             [_row("sensitivity.human-participants", "likely-yes", 82, False, "warning")]
         )
         page._refresh_curation_preview()
+        for _ in range(4):
+            qapp.processEvents()
         row = _sensitivity_row_at(page, "Human Participants")
         line = row.layout().itemAt(0).layout()
         assert line is not None

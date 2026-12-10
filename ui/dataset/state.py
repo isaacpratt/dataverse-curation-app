@@ -46,8 +46,15 @@ from curation.client import DataverseClient
 from curation.config import Config
 from curation.download_manager import DownloadManager
 from ui.table_layout import TableLayout
-from ui.widgets import AppButton, AppTree, ElidedLabel, StatusWidget, WorkflowRail
-from ui.workers import CheckWorker, DownloadWorker, MetadataWorker
+from ui.widgets import (
+    AppButton,
+    AppTree,
+    ElidedLabel,
+    StatusWidget,
+    TimerOwnerMixin,
+    WorkflowRail,
+)
+from ui.workers import CheckWorker, DownloadPreflightWorker, DownloadWorker, MetadataWorker
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QShortcut
@@ -57,7 +64,7 @@ if TYPE_CHECKING:
     from ui.preview import PreviewCard
 
 
-class DetailState(QWidget):
+class DetailState(TimerOwnerMixin, QWidget):
     """The attributes and the cross-section calls the detail page shares."""
 
     # -- the page's signals ------------------------------------------------
@@ -67,6 +74,9 @@ class DetailState(QWidget):
     metadataLoaded = Signal(str, dict, list)
     # emitted when the real title is known (header/metadata), so TopNav chips show titles
     titleChanged = Signal(str, str)
+    #: (page, section) the curator is looking at, so the app can remember
+    #: where to reopen this dataset next launch (dv-y9ev).
+    locationChanged = Signal(str, str)
 
     # -- the dataset --------------------------------------------------------
     _config: Config
@@ -84,7 +94,8 @@ class DetailState(QWidget):
     _versions: list[dict[str, Any]]
     _timestamps: dict[str, Any]
     _review_submissions: list[dict[str, Any]]
-    _in_review: bool
+    _in_review: bool | None
+    _in_review_refusal: dict[str, Any]
     _profile: str
     _ruleset: dict[str, Any]
     #: What the dashboard already knew about this dataset (its search
@@ -130,6 +141,7 @@ class DetailState(QWidget):
     # -- workers ------------------------------------------------------------
     _check_worker: CheckWorker | None
     _dl_worker: DownloadWorker | None
+    _dl_preflight_worker: DownloadPreflightWorker | None
     _meta_worker: MetadataWorker | None
 
     # -- the page frame -----------------------------------------------------
@@ -197,18 +209,19 @@ class DetailState(QWidget):
     _file_tree: AppTree
     _file_filter: QLineEdit
     _scan_filter: QComboBox
-    _file_reset_btn: AppButton
     _open_folder_btn: AppButton
     _expand_btn: AppButton
     _file_footer_left: ElidedLabel
     _file_footer_right: QLabel
     _file_checks_data: dict[str, list[dict[str, Any]]]
     _all_file_rows: list[tuple[str, int, str, str]]
+    #: The rows the file tree is currently built from (the last filtered rows).
+    _file_tree_rows: list[Any]
+    #: Whether the file manifest tree model has been built.
+    _file_tree_built: bool
     _staged_files: list[Path]
     _staged_names_cache: set[str]
     _staged_paths_cache: set[str]
-    #: The button that writes a variable-dictionary draft for a tabular file.
-    _dictionary_btn: AppButton
     #: The card that previews a file's contents.
     _preview_card: PreviewCard | None
 
@@ -252,6 +265,34 @@ class DetailState(QWidget):
     _follow_up_checks_btn: AppButton
     _follow_up_changes_btn: AppButton
 
+    # -- the manifest tree's empty state -----------------------------------
+    def _set_file_tree_empty(self) -> None:
+        """Swap the manifest tree to the shared empty model and re-fit.
+
+        The empty model is a deliberate reset: ``AppTree.setModel`` re-arms
+        the content-fit latch, so without an immediate fit the columns
+        keep the widths they were fitted to for the rows that are gone.
+        The saved user layout is restored afterwards, mirroring the
+        rebuild path in the files section.
+        """
+        from ui.checks_tree import empty_tree_model
+
+        try:
+            layout = self._layout_for("dataset_files", self._file_tree.header())
+            with layout.suppressed():
+                self._file_tree.setModel(empty_tree_model())
+                self._file_tree.fit_columns_to_contents(floors={0: 260})
+        except Exception:
+            try:
+                self._file_tree.setModel(empty_tree_model())
+            except Exception:
+                pass
+            return
+        try:
+            self._track_table_widths("dataset_files", self._file_tree.header())
+        except Exception:
+            pass
+
     # ------------------------------------------------------------------
     # The cross-section API: each method is implemented by the section
     # that owns it.  The bodies here never run — the assembled page
@@ -278,6 +319,10 @@ class DetailState(QWidget):
 
     def _goto_section(self, attr: str) -> None:
         """Scroll the main column to the section with the given anchor."""
+        raise NotImplementedError
+
+    def _goto_section_attr(self, widget: Any) -> None:
+        """Scroll the main column to one widget (a block inside a card)."""
         raise NotImplementedError
 
     # -- the workflow rail (ui/dataset/workflow_section.py) -----------------
@@ -373,6 +418,10 @@ class DetailState(QWidget):
         """Rebuild the findings list and the draft."""
         raise NotImplementedError
 
+    def _emit_location(self, page: str, section: str = "") -> None:
+        """Announce (page, section) so the app can remember where to return."""
+        raise NotImplementedError
+
     def _staged_dir_or_none(self) -> Path | None:
         """Return the staged directory of this dataset, when there is one."""
         raise NotImplementedError
@@ -418,6 +467,18 @@ class DetailState(QWidget):
 
     def _on_download(self) -> None:
         """Open the approval gate and stage the dataset bundle."""
+        raise NotImplementedError
+
+    def _on_open_folder(self) -> None:
+        """Reveal the staged folder in the system file manager."""
+        raise NotImplementedError
+
+    def _on_commit(self) -> None:
+        """Write the chosen decision to Dataverse and the dataset log."""
+        raise NotImplementedError
+
+    def _on_export_record(self) -> None:
+        """Write the dated curation-record bundle."""
         raise NotImplementedError
 
     def _refresh_metadata_button(self) -> None:

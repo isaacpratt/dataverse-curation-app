@@ -3,7 +3,7 @@
 Promoted from the same critique flag as the busy-cancel P3: the detail
 view needs a Cancel affordance wired to the worker's `cancelled` signal,
 and the log page's severity colours need a visible, non-hover legend
-whose chips use the highlighter's exact fills (WYSIWYG).
+with one colour per severity, in a single selectable text label.
 """
 
 from typing import Any, cast
@@ -120,32 +120,83 @@ def test_worker_cancel_before_start_never_touches_network(qapp, tmp_path):
     assert hits == ["cancelled"], f"expected cancelled only, got {hits}"
 
 
-def test_log_legend_is_selectable_and_coloured(win, qapp):
+def test_worker_verifies_before_finished(qapp, tmp_path, monkeypatch):
+    """The worker must still exist while it verifies (dv-t5b7 audit).
+
+    The detail page connects ``finished`` to ``deleteLater`` and drops the
+    worker from the live set, so a verify emitted after ``finished`` could
+    run on a deleted QThread and its result would never reach the curator.
+    """
+    events: list[str] = []
+
+    class _FakeManager:
+        def __init__(self, _client, _workspace):
+            pass
+
+        def quote(self, _pid):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(total_size_bytes=10, missing=[], fully_staged=False)
+
+        def approve_and_download(self, _pid, **_kwargs):
+            events.append("download")
+            return tmp_path / "staged"
+
+        def verify(self, _pid):
+            events.append("verify")
+            return True, [], []
+
+    monkeypatch.setattr("curation.download_manager.DownloadManager", _FakeManager)
+    worker = DownloadWorker(cast(DataverseClient, object()), tmp_path, "doi:10.5072/FK2/W3")
+    worker.verified.connect(lambda *_args: events.append("verified"))
+    worker.finished.connect(lambda *_args: events.append("finished"))
+
+    worker.run()
+
+    assert events == ["download", "verify", "verified", "finished"], events
+
+
+def test_log_legend_is_a_single_selectable_label_with_coloured_spans(win, qapp):
+    import re
+
     from PySide6.QtCore import Qt
 
-    from ui.theme import STATE_ERROR_GRAPHIC, STATE_WARNING_GRAPHIC, TEXT_MUTED
+    from ui.theme import role
 
     win._on_log_toggled(True)
     try:
         for _ in range(20):
             qapp.processEvents()
         page = win._log_page
-        labels = {lbl.text(): lbl for lbl in page.findChildren(QLabel)}
-        assert "Error" in labels
-        assert "Warning" in labels, "severity legend missing"
+        legends = [
+            lbl
+            for lbl in page.findChildren(QLabel)
+            if "Error" in lbl.text() and "Warning" in lbl.text()
+        ]
+        assert len(legends) == 1, f"expected one legend label, found {len(legends)}"
+        legend = legends[0]
+        # The legend is registered for a live theme switch (dv-fzwl).
+        from ui import theme as _theme
 
-        # Verify selectability
-        for text in ["Error", "Warning", "Info · Debug"]:
-            lbl = labels[text]
-            assert lbl.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse, (
-                f"Label {text} should be selectable"
-            )
-
-        # Verify colors (as per dv-2e7 requirements)
-        err, warn, info = labels["Error"], labels["Warning"], labels["Info · Debug"]
-        assert STATE_ERROR_GRAPHIC in err.styleSheet()
-        assert STATE_WARNING_GRAPHIC in warn.styleSheet()
-        assert TEXT_MUTED in info.styleSheet()
+        specs = getattr(legend, _theme.RETHEME_ATTR, None) or []
+        assert any(s[0] == "severity_legend" for s in specs), specs
+        # The single label's rich text carries the four words.
+        text = legend.text()
+        for word in ("Error", "Warning", "Expected", "Info · Debug"):
+            assert word in text, f"legend text missing {word!r}"
+        # Selectable by mouse (dv-2e7).
+        assert legend.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+        # Each word's span colour matches the theme role.
+        spans = {
+            word: color
+            for color, word in re.findall(r"<span style='color:([^']+)'>(.*?)</span>", text)
+        }
+        assert spans["Error"] == role("STATE_ERROR_GRAPHIC"), spans
+        assert spans["Warning"] == role("STATE_WARNING_GRAPHIC"), spans
+        assert spans["Expected"] == role("TEXT_MUTED"), spans
+        assert spans["Info · Debug"] == role("TEXT_MUTED"), spans
+        # No per-word tooltips survive the single label.
+        assert legend.toolTip() == ""
 
     finally:
         win._on_log_toggled(False)
@@ -153,33 +204,28 @@ def test_log_legend_is_selectable_and_coloured(win, qapp):
             qapp.processEvents()
 
 
-def test_log_legend_is_plain_text_in_highlighter_colours(win, qapp):
-    from ui.theme import STATE_ERROR_GRAPHIC, STATE_WARNING_GRAPHIC
-
+def test_log_legend_is_plain_text_with_no_badge_chrome(win, qapp):
     win._on_log_toggled(True)
     try:
         for _ in range(20):
             qapp.processEvents()
         page = win._log_page
-        labels = {lbl.text(): lbl for lbl in page.findChildren(QLabel)}
+        legends = [
+            lbl
+            for lbl in page.findChildren(QLabel)
+            if "Error" in lbl.text() and "Warning" in lbl.text()
+        ]
+        assert len(legends) == 1, f"expected one legend label, found {len(legends)}"
+        legend = legends[0]
         # Ordinary text, not badge chrome (dv-wp1): sentence case, no
         # uppercase transform, tracking, heavy weight or pill face.
-        assert "Error" in labels, "severity legend missing"
-        assert "Warning" in labels, "severity legend missing"
-        err, warn = labels["Error"], labels["Warning"]
-        for lbl in (err, warn, labels["Info · Debug"]):
-            assert lbl.objectName() == "BodySM", "legend must use the body text token"
-            css = lbl.styleSheet()
-            assert "background" not in css, "no pill/badge background"
-            assert "text-transform" not in css
-            assert "letter-spacing" not in css
-            assert "font-weight" not in css, "normal text, not a badge"
-        # lnav-style: severity is the text colour.
-        assert STATE_ERROR_GRAPHIC in err.styleSheet() or "error" in err.styleSheet().lower()
-        assert STATE_WARNING_GRAPHIC in warn.styleSheet()
-        assert labels["Info · Debug"].toolTip(), "plain key needs a tooltip"
-        # Inline in the header: the key sits left of the search box.
-        assert err.x() < page._search.x()
+        assert legend.objectName() == "BodySM", "legend must use the body text token"
+        assert legend.styleSheet() == "", "the legend writes no inline style"
+        # No per-word tooltips (the single label carries none).
+        assert legend.toolTip() == ""
+        # Inline in the header: the legend sits left of the search box.
+        assert legend.x() < page._search.x()
+
     finally:
         win._on_log_toggled(False)
         for _ in range(10):

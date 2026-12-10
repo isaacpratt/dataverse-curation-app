@@ -86,6 +86,7 @@ def _expected_ids() -> dict[str, set[str]]:
             "sensitivity.human-participants",
             "sensitivity.indigenous-data",
             "sensitivity.restricted-terms",
+            "sensitivity.embargoed-files",
             "sensitivity.consent-reb",
             "sensitivity.identifier-risk",
         },

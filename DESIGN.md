@@ -174,7 +174,7 @@ Built through the kit in `ui/widgets.py`; styled through mixins in `ui/theme.py`
 
 ### Inputs / Fields
 - **Style:** white fill, 1px `control-outline`, 8px radius, 7px/10px padding; placeholders are real text at 4.5:1 (never the platform pale grey).
-- **Focus:** 1px brand border + 2px offset focus ring.
+- **Focus:** 2px `ACCENT_FOCUS_RING` outline on the control edge (offset -2px), keyboard focus only.
 - **Search/combo:** 36px tall; combos are owner-drawn with a Lucide chevron, square top corners meeting the field flush; wheel over an unfocused combo never changes its value.
 - **Labels:** 11px semibold on primary ink (`LabelStrongSM`); loaded values are 12px on primary ink (`ValueSM`); unfetched placeholders stay muted (`BodySM`) so "not checked yet" never impersonates data.
 

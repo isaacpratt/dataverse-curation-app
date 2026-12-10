@@ -511,9 +511,7 @@ class PreviewCard(QFrame):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         card, body, _title, _header = make_card(t("detail.preview.title"))
-        add_info_tip(
-            _header, t("detail.preview.tip"), name=t("detail.preview.title"), group="Queue"
-        )
+        add_info_tip(_header, t("detail.preview.tip"), name=t("detail.preview.title"))
         lay.addWidget(card)
         # Edge to edge (dv-gfx.16): the preview fills the card's width
         # instead of sitting in an inset box.

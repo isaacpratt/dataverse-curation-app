@@ -79,7 +79,9 @@ def test_guest_and_bad_key_are_not_expected_refusals(body):
         "/api/datasets/:persistentId",
         "/api/datasets/:persistentId/versions/:draft",
     ):
-        assert refusal_code(path, 401, body) == ""
+        # Auth failures still have a stable support code, but are never
+        # mislabeled as expected curation-scope refusals.
+        assert refusal_code(path, 401, body) == "authentication_failed"
         assert expected_api_reason(path, 401, body) == ""
 
 

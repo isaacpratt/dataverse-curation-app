@@ -27,6 +27,7 @@ def _set_access(
     detail: str = "",
     status: int = 0,
     version: str = "",
+    action: str = "",
 ) -> None:
     """Record what the account could read for this dataset."""
     try:
@@ -36,6 +37,7 @@ def _set_access(
             "detail": str(detail or ""),
             "status": int(status or 0),
             "version": str(version or ""),
+            "action": str(action or ""),
         }
     except Exception:
         pass
@@ -90,6 +92,7 @@ def _mark_restricted(ds: dict[str, Any], exc: BaseException) -> None:
             reason=code or "not_readable",
             detail=detail,
             status=int(status or 0),
+            action=str(getattr(exc, "refusal_action", "") or ""),
         )
     except Exception:
         pass
@@ -125,9 +128,14 @@ def _log_enrichment_refusal(ds: dict[str, Any], exc: BaseException) -> None:
         status = int(getattr(resp, "status_code", 0) or 0)
         code = str(getattr(exc, "refusal_code", "") or "") or "not_readable"
         pid = str(ds.get("persistent_id") or "")
-        get_app_log().expected(
+        line = (
             f"Enrichment refused for {pid}: every version was refused "
-            f"(HTTP {status}, {code}) — the size stays unavailable"
+            f"(HTTP {status}, {code}) — the size stays unavailable. "
+            f"{getattr(exc, 'refusal_action', '') or ''}"
         )
+        if getattr(exc, "refusal_expected", True):
+            get_app_log().expected(line)
+        else:
+            get_app_log().error(line)
     except Exception:
         pass

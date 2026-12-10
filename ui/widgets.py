@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast
 
 from PySide6.QtCore import (
+    QAbstractItemModel,
     QEvent,
     QModelIndex,
     QObject,
@@ -34,6 +35,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QCloseEvent,
     QColor,
     QEnterEvent,
     QFocusEvent,
@@ -80,6 +82,7 @@ from PySide6.QtWidgets import (
 
 from ui import theme as _theme
 from ui.i18n import t
+from ui.icons import icon_label
 from ui.ring import RingProgress
 from ui.theme import (
     ACCENT_PRIMARY,
@@ -111,6 +114,7 @@ from ui.theme import (
     role,
     rule_qss,
     scrollbar_lane_qss,
+    scrollbar_surface_qss,
     selection_qss,
     surface_frame_qss,
     transparent_qss,
@@ -175,6 +179,33 @@ def set_sheet(widget: QWidget, name: str, *args: object, **kwargs: object) -> No
     _register(widget, name, *args, **kwargs)
 
 
+def set_scroll_lane(widget: QWidget, object_name: str) -> None:
+    """Name a scroll area and give it the page-coloured scrollbar lane.
+
+    One call for every scroll area (main, side, response): the name
+    scopes the lane rules and the sheet follows the surface behind
+    the scroll area (dv-gzi3).
+    """
+    widget.setObjectName(object_name)
+    set_sheet(
+        widget,
+        "scrollbar_surface",
+        f"QScrollArea#{object_name}",
+        "SURFACE_PAGE",
+    )
+
+
+def ancestor_named(widget: QWidget, object_name: str) -> QWidget | None:
+    """Return the nearest ancestor of ``widget`` with the objectName.
+
+    ``widget`` itself counts; None when no ancestor carries it.
+    """
+    probe: QWidget | None = widget
+    while probe is not None and probe.objectName() != object_name:
+        probe = probe.parentWidget()
+    return probe
+
+
 def _reapply_card(card: QWidget) -> None:
     """Repaint a card and its top bar (one face, two widgets)."""
     theme = _active_theme()
@@ -203,8 +234,11 @@ def _search_field_qss() -> str:
         f"padding-left: 12px; font-size: {FONT_BODY}px; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
         f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
-        f"QLineEdit#SearchField:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
-        f"QLineEdit#SearchField::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }}"
+        f"QLineEdit#SearchField::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }} "
+        # Keyboard focus only (dv-mv52): the shared outline ring, drawn
+        # just inside the control edge.
+        f'QLineEdit#SearchField[focusVisible="true"] {{ outline: 2px solid '
+        f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: -2px; }}"
     )
 
 
@@ -326,6 +360,12 @@ _REBUILDERS: dict[str, Any] = {
     "rule": lambda w, selector, background: w.setStyleSheet(
         rule_qss(selector, background, theme=_active_theme())
     ),
+    # A scroll area's lane takes the colour of the surface behind it: page,
+    # card or tinted panel (dv-nvt4). The sheet stays in step with a live
+    # theme switch.
+    "scrollbar_surface": lambda w, scope, surface="SURFACE_CARD": w.setStyleSheet(
+        scrollbar_surface_qss(scope, surface, theme=_active_theme())
+    ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (
         w.setStyleSheet(
@@ -336,6 +376,9 @@ _REBUILDERS: dict[str, Any] = {
     "text_label": lambda w, color, object_name: w.setStyleSheet(
         _text_label_qss(color, object_name)
     ),
+    # The one-QLabel severity legend (dv-fzwl): the spans are rebuilt
+    # from the word/role pairs on a live theme switch.
+    "severity_legend": lambda w, words: w.setText(severity_legend_text(words)),
     "info_tip": lambda w: w.setStyleSheet(
         "QToolButton#InfoTip { background: transparent; border: none; "
         "border-radius: 16px; padding: 0; }"
@@ -546,6 +589,7 @@ _theme.set_retheme_hook(_retheme_all)
 
 __all__ = [
     "BUTTON_HEIGHTS",
+    "SEARCH_DEBOUNCE_MS",
     "AppButton",
     "AppCheckBox",
     "AppTable",
@@ -559,6 +603,7 @@ __all__ = [
     "ToggleSwitch",
     "WorkflowRail",
     "add_info_tip",
+    "ancestor_named",
     "fit_tree_height",
     "flush_list_style",
     "flush_table_style",
@@ -588,13 +633,16 @@ __all__ = [
     "make_reset_columns_button",
     "make_search_field",
     "make_section_heading",
+    "make_severity_legend",
     "make_small_body_label",
     "make_split_chip",
     "make_value_list",
     "set_chip_room_limited",
     "set_flush_table_style",
     "set_icon",
+    "set_scroll_lane",
     "set_sheet",
+    "severity_legend_text",
     "tree_style",
 ]
 
@@ -608,6 +656,57 @@ BUTTON_HEIGHTS: dict[str, int] = {"sm": 32, "md": 36, "lg": 40}
 # action buttons, so it takes the standard button height instead of being
 # stretched to whatever the tallest control in its row happens to be.
 CHIP_HEIGHT: int = BUTTON_HEIGHTS["md"]
+
+# The search debounce: a filter that rebuilds a tree or re-joins a log
+# buffer waits this long after the last keystroke (dv-zazk). One number,
+# not a debounce layer: each field owns its own single-shot QTimer.
+SEARCH_DEBOUNCE_MS: int = 200
+
+
+class TimerOwnerMixin:
+    """Widget-owned single-shot timers (dv-qwr8).
+
+    ``QTimer.singleShot(0, self._method)`` keeps a functor, not a Qt
+    connection: the timer is not a child of the widget, so it can still
+    fire after the widget is gone and call a method on a dead object.
+    ``_owned_timer`` parents the timer to the widget and remembers it, and
+    ``closeEvent`` stops every one of them, so a closable page or section
+    cannot be called into after it closes.
+
+    Use it for a widget that can die. An app-lifetime object (the main
+    window, the dashboard) or a static callback does not need it.
+    """
+
+    def _owned_timer(self, delay: int, callback: Callable[[], None]) -> QTimer:
+        """Start a single-shot timer owned by this widget."""
+        timers = getattr(self, "_owned_timers", None)
+        if timers is None:
+            timers = []
+            self._owned_timers = timers
+        # Every user of the mixin is a QWidget; the cast keeps mypy happy
+        # without making the mixin a second QObject base.
+        timer = QTimer(cast("QObject", self))
+        timer.setSingleShot(True)
+        timer.timeout.connect(callback)
+        timers.append(timer)
+        timer.start(int(delay))
+        return timer
+
+    def _stop_owned_timers(self) -> None:
+        """Stop every owned timer (never raises)."""
+        for timer in list(getattr(self, "_owned_timers", []) or []):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Stop the owned timers before the widget closes."""
+        self._stop_owned_timers()
+        try:
+            super().closeEvent(event)  # type: ignore[misc]
+        except Exception:
+            pass
 
 
 def human_size(n: int) -> str:
@@ -850,7 +949,7 @@ class SelectionDelegate(QStyledItemDelegate):
         super().paint(painter, option, index)
 
 
-class AppTable(QTableWidget):
+class AppTable(TimerOwnerMixin, QTableWidget):
     """Build a standard table (sortable columns, row selection, no grid).
 
     Hidden vertical header and Ctrl+C copy support. headers: ordered column
@@ -948,8 +1047,8 @@ class AppTable(QTableWidget):
         """
         super().showEvent(event)
         if self._auto_fit and not self._fitted and self.rowCount() > 0:
-            QTimer.singleShot(0, self._fit_after_show)
-        QTimer.singleShot(0, self.refresh_cell_geometry)
+            self._owned_timer(0, self._fit_after_show)
+        self._owned_timer(0, self.refresh_cell_geometry)
 
     def _fit_after_show(self) -> None:
         if self._auto_fit and not self._fitted and self.isVisible():
@@ -1069,7 +1168,7 @@ class AppTable(QTableWidget):
             retries = int(getattr(self, "_fit_retries", 0))
             if retries < 10:
                 self._fit_retries = retries + 1
-                QTimer.singleShot(16, self.fit_columns_to_content)
+                self._owned_timer(16, self.fit_columns_to_content)
             return
         self._fit_retries = 0
         # Qt caches per-column size hints from the last layout pass. Rows
@@ -1383,6 +1482,12 @@ class AppTree(_BranchPainting, QTreeView):
         # One selection face app-wide, and no dotted focus box (dv-coj).
         self.setItemDelegate(SelectionDelegate(self))
         self._fitting = False
+        # Content generation (dv-h94z): a content fit is a measurement of
+        # the model, so it only has to run when the content changed. The
+        # resize paths call it again with the same content; re-measuring
+        # there is pure cost (AppTable already latches its own fit).
+        self._content_generation = 0
+        self._fit_generation = -1
         hdr = self.header()
         hdr.setSectionsMovable(True)
         hdr.setSectionsClickable(True)
@@ -1406,6 +1511,27 @@ class AppTree(_BranchPainting, QTreeView):
             return
         self.user_layout_changed.emit()
 
+    def setModel(self, model: QAbstractItemModel | None) -> None:
+        """Set the model and invalidate the content fit (dv-h94z).
+
+        A new model is new content: the next fit must measure it. A model
+        that resets itself (``modelReset``) changed its rows under us, so
+        it invalidates the fit too - otherwise a reset tree would keep the
+        widths of the rows it no longer has.
+        """
+        self._content_generation += 1
+        super().setModel(model)
+        if model is None:
+            return
+        try:
+            model.modelReset.connect(self.invalidate_content_fit)
+        except Exception:
+            pass
+
+    def invalidate_content_fit(self) -> None:
+        """Make the next :meth:`fit_columns_to_contents` measure again."""
+        self._content_generation += 1
+
     def fit_columns_to_contents(self, *, floors: dict[int, int] | None = None) -> None:
         """Size every column to its content, honouring per-column floors.
 
@@ -1413,7 +1539,14 @@ class AppTree(_BranchPainting, QTreeView):
         user's, so it must never be persisted as a user resize (the
         file manifest used to lose its saved widths on every refresh for
         exactly this reason).
+
+        The fit is latched on the content generation (dv-h94z): the same
+        content measured twice is the same widths, and the resize paths
+        call this often. ``setModel``, a model reset or
+        ``invalidate_content_fit`` re-arms it.
         """
+        if self._fit_generation == self._content_generation:
+            return
         floors = floors or {}
         hdr = self.header()
         self._fitting = True
@@ -1433,6 +1566,9 @@ class AppTree(_BranchPainting, QTreeView):
         finally:
             hdr.blockSignals(False)
             self._fitting = False
+            # Latch even when a column refused to resize: the content has
+            # not changed, so a retry would measure the same thing.
+            self._fit_generation = self._content_generation
 
 
 class AppTreeWidget(_BranchPainting, QTreeWidget):
@@ -1770,7 +1906,7 @@ class AppCheckBox(QCheckBox):
             f"QCheckBox:disabled {{ color: {role('TEXT_DISABLED', theme)}; }} "
             # A widget sheet can shadow the app-wide focus rule, so carry it.
             f'QCheckBox[focusVisible="true"] {{ outline: 2px solid '
-            f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: 2px; }}"
+            f"{role('ACCENT_FOCUS_RING', theme)}; outline-offset: -2px; }}"
         )
 
     def indicatorRect(self) -> QRect:
@@ -2213,6 +2349,36 @@ def make_text_label(
     return lbl
 
 
+def severity_legend_text(words: Sequence[tuple[str, str]]) -> str:
+    """Build the rich-text text for a one-QLabel severity legend (dv-fzwl).
+
+    ``words`` is a sequence of ``(word, role)`` pairs; each word becomes
+    a span coloured through the live role table, so the view writes no
+    raw hex and a theme switch repaints the label.
+    """
+    spans: list[str] = []
+    for word, role_name in words:
+        spans.append(f"<span style='color:{role(role_name)}'>{word}</span>")
+    return " · ".join(spans)
+
+
+def make_severity_legend(words: Sequence[tuple[str, str]]) -> QLabel:
+    """Build the one-QLabel severity legend (dv-fzwl).
+
+    The label wears the ordinary body text token (no badge chrome) and
+    stays selectable by mouse (dv-2e7). The word colours are rich-text
+    spans; the label is registered for the "severity_legend" rebuild so
+    a live theme switch repaints the spans.
+    """
+    legend = QLabel()
+    legend.setObjectName("BodySM")
+    legend.setTextFormat(Qt.TextFormat.RichText)
+    legend.setText(severity_legend_text(words))
+    legend.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    _register(legend, "severity_legend", tuple(words))
+    return legend
+
+
 def make_field_label(text: str = "", *, wrap: bool = True) -> QLabel:
     """Field / metric label using the LabelStrongSM token.
 
@@ -2495,6 +2661,119 @@ def make_card(
     return card, body, title_lbl, top_lay
 
 
+class EmptyStateCard(QFrame):
+    """The one empty/error block: an icon, a title, one sentence, one action.
+
+    Every section with nothing to show renders this, so "there is nothing
+    here" reads the same everywhere and always says what to do next. The
+    dashed edge is the cue; the action is optional (a section that offers
+    nothing to click simply has none).
+
+    Not for loading: a loading state says what is happening and is
+    expected to change on its own, while this says what is missing. The
+    dashboard's first-run card was the pattern; this is that card, shared.
+    """
+
+    def __init__(
+        self,
+        icon: str,
+        title: str,
+        body: str,
+        action_label: str = "",
+        action: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("EmptyStateCard")
+        set_sheet(
+            self,
+            "surface_frame",
+            "SURFACE_CARD",
+            "BORDER_SUBTLE",
+            selector="QFrame#EmptyStateCard",
+            border_style="dashed",
+        )
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(32, 32, 32, 28)
+        outer.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        self._icon = icon_label(icon, size=28, color=ACCENT_PRIMARY)
+        head.addWidget(self._icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._title = make_card_title(title)
+        head.addWidget(self._title, 1, Qt.AlignmentFlag.AlignVCenter)
+        outer.addLayout(head)
+
+        self._body = make_small_body_label(body)
+        outer.addWidget(self._body)
+
+        self._action: AppButton | None = None
+        if action_label:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch(1)
+            self._action = make_action_button(action_label, kind="primary", size="md")
+            if action is not None:
+                self._action.clicked.connect(action)
+            row.addWidget(self._action)
+            outer.addLayout(row)
+        outer.addStretch(1)
+
+    # -- slots -------------------------------------------------------------
+
+    @property
+    def title_label(self) -> QLabel:
+        """The title label, so a caller can repaint the words in place."""
+        return self._title
+
+    @property
+    def body_label(self) -> QLabel:
+        """The one-sentence label."""
+        return self._body
+
+    @property
+    def action_button(self) -> AppButton | None:
+        """The single action, or None when the section offers none."""
+        return self._action
+
+    def set_text(self, title: str, body: str = "") -> None:
+        """Replace the words, keeping the icon and the action."""
+        self._title.setText(str(title or ""))
+        if body:
+            self._body.setText(str(body))
+
+    def set_action(self, label: str, action: Callable[[], None] | None = None) -> None:
+        """Give the block its one action (or clear it with an empty label)."""
+        if self._action is None:
+            if not label:
+                return
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch(1)
+            self._action = make_action_button(label, kind="primary", size="md")
+            if action is not None:
+                self._action.clicked.connect(action)
+            outer = self.layout()
+            if isinstance(outer, QVBoxLayout):
+                outer.addLayout(row)
+            return
+        self._action.setText(str(label or ""))
+        self._action.setVisible(bool(label))
+
+
+def make_empty_state(
+    icon: str,
+    title: str,
+    body: str,
+    action_label: str = "",
+    action: Callable[[], None] | None = None,
+    parent: QWidget | None = None,
+) -> EmptyStateCard:
+    """Build the shared empty/error block (see :class:`EmptyStateCard`)."""
+    return EmptyStateCard(icon, title, body, action_label, action, parent)
+
+
 def _wrap_tip(*paragraphs: str, width: int = 76) -> str:
     """Join tooltip paragraphs with blank lines, wrapped for readability."""
     chunks = []
@@ -2505,24 +2784,14 @@ def _wrap_tip(*paragraphs: str, width: int = 76) -> str:
     return "\n\n".join(chunks)
 
 
-def add_info_tip(
-    header_layout: QHBoxLayout, *paragraphs: str, name: str = "", group: str = ""
-) -> QToolButton:
+def add_info_tip(header_layout: QHBoxLayout, *paragraphs: str, name: str = "") -> QToolButton:
     """Add a small Lucide (i) button right after a card title.
 
     The explanation lives in the tooltip, so section headers read as
     "Auto-Checks (i)" instead of carrying a permanent help paragraph.
-    Clicking shows the same text, for touch and pen input. The tip is
-    also registered into ui.help_index for the searchable Help page
-    (dv-o8k); ``group=`` places it under a curator task.
+    Clicking shows the same text, for touch and pen input.
     """
-    from ui.help_index import register_help
-
     tip = _wrap_tip(*paragraphs)
-    try:
-        register_help(group, name, tip)
-    except Exception:
-        pass
     btn = QToolButton()
     btn.setObjectName("InfoTip")
     try:
@@ -3257,9 +3526,11 @@ class PaneFooter(QFrame):
         revert_text: str = "",
         save_tip: str = "",
         revert_tip: str = "",
+        hairline: bool = True,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("PaneFooter")
+        self._hairline = bool(hairline)
         self._apply_sheet()
         _register(self, "pane_footer")
         layout = QHBoxLayout(self)
@@ -3290,11 +3561,17 @@ class PaneFooter(QFrame):
         layout.addWidget(self.save_btn)
 
     def _apply_sheet(self) -> None:
-        """Paint the footer's top hairline from the active role table."""
-        self.setStyleSheet(
-            f"QFrame#PaneFooter {{ background: transparent; "
-            f"border-top: 1px solid {role('BORDER_SUBTLE', _active_theme())}; }}"
+        """Paint the footer's top hairline from the active role table.
+
+        ``hairline=False`` drops the rule (Settings, dv-df8s); the spacing and
+        the buttons are unchanged.
+        """
+        edge = (
+            f"border-top: 1px solid {role('BORDER_SUBTLE', _active_theme())};"
+            if self._hairline
+            else "border: none;"
         )
+        self.setStyleSheet(f"QFrame#PaneFooter {{ background: transparent; {edge} }}")
 
     def set_status(self, text: str) -> None:
         self.status.setText(text or "")
@@ -3341,8 +3618,10 @@ class WorkflowRail(QWidget):
         # inset + 8px = 24px from page edge). Buttons are fixed-width tabs.
         layout.setContentsMargins(24, 0, 24, 0)
         # The nav bar spaces its items; the rail matches that rhythm instead
-        # of gluing the links together (2026-11-24).
+        # of gluing the links together (2026-11-24). The tabs centre in the
+        # band whatever height it ends up (dv-9njt).
         layout.setSpacing(_NAV_ITEM_SPACING if nav_steps else 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.buttons: dict[str, QPushButton] = {}
         self._indexes: dict[str, int] = {}
         self._active_key = ""
@@ -3448,10 +3727,12 @@ class WorkflowRail(QWidget):
             self.buttons[key] = btn
             self._step_states[key] = "available"
             if i < len(keys) - 1 and self._nav_steps:
-                # Hairline separator between nav tabs (dv-3d0.2)
+                # Hairline separator between nav tabs (dv-3d0.2), full height
+                # so it meets the nav's bottom rule (dv-ttd7).
                 sep = QFrame()
                 sep.setFrameShape(QFrame.Shape.VLine)
                 sep.setFixedWidth(1)
+                sep.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
                 set_sheet(sep, "rule", "QFrame", "BORDER_SUBTLE")
                 lay.addWidget(sep)
                 # The nav bar spaces its items; the rail matches that rhythm

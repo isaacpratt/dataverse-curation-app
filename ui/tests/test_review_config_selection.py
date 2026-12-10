@@ -3,19 +3,35 @@
 Two cues used to imply "this is the row being edited" without editing it:
 the review tree's ``::item:hover`` band, and a selection change caused by a
 pointer moving over a cell widget. Both are gone. A press on the field
-name, on the padding around a dropdown, or on the dropdown itself makes
-that row the one the Response pane edits; arrow keys do too.
+name, on the padding around a dropdown, or on the painted dropdown face
+makes that row the one the Response pane edits; arrow keys do too.
+
+dv-qxpu replaced the permanent cell combos with a delegate that paints the
+closed face and opens one editor on demand, so the press tests drive the
+viewport's face geometry rather than a child widget.
 """
 
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+import pytest
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 
-from ui.widgets import AppTreeWidget
+from ui.widgets import AppTreeWidget, _NoWheelCombo
 
 _FIELD = "dateOfDeposit"
+
+
+@pytest.fixture(autouse=True)
+def _close_rule_editor(win, qapp):
+    """Leave no delegate editor open for the next test in the shared window."""
+    yield
+    rc = getattr(win, "_review_config", None)
+    if rc is not None:
+        rc._close_cell_editor()
+        qapp.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def _press_combo(rc, combo) -> None:
@@ -37,6 +53,22 @@ def _press_combo(rc, combo) -> None:
     rc.eventFilter(combo, event)
 
 
+def _press_face(rc, item, column: int) -> None:
+    """Deliver a press on the painted dropdown face (viewport coordinates)."""
+    tree = rc._field_tree
+    rect = tree.visualRect(tree.indexFromItem(item, column))
+    point = QPointF(rect.center())
+    event = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        point,
+        point,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    rc.eventFilter(tree.viewport(), event)
+
+
 def _rows(rc: Any):
     return list(rc._iter_rows())
 
@@ -46,23 +78,6 @@ def _row(rc: Any, field: Any):
         if rc._row_data(item).get("field") == field:
             return item
     raise AssertionError(f"no row for {field}")
-
-
-def _combo(rc: Any, item: Any, column: Any):
-    return rc._cell_combo(item, column)
-
-
-def _center_of(widget: Any, x_fraction: Any = 0.5, y_fraction: Any = 0.5):
-    rect = widget.rect()
-    return QPoint(
-        int(rect.left() + rect.width() * x_fraction),
-        int(rect.top() + rect.height() * y_fraction),
-    )
-
-
-def _click(view, widget, button=Qt.MouseButton.LeftButton):
-    """Click a widget's centre with QTest (widget must be visible)."""
-    QTest.mouseClick(widget, button, pos=_center_of(widget))
 
 
 def _pump(qapp: Any, rounds: Any = 3):
@@ -98,12 +113,10 @@ def test_hover_does_not_choose_a_row(win, qapp):
     label = rc._sel_label.text()
     before = list(rc._field_tree.selectedItems())
 
-    for target in (
-        _combo(rc, second, 1),
-        _combo(rc, second, 2),
-        rc._field_tree.itemWidget(second, 2),  # the transparent cell host
-    ):
-        QTest.mouseMove(target, pos=_center_of(target))
+    tree = rc._field_tree
+    for column in (0, 1, 2):
+        rect = tree.visualRect(tree.indexFromItem(second, column))
+        QTest.mouseMove(tree.viewport(), pos=rect.center())
         _pump(qapp)
         assert rc._sel_key == chosen, "hover retargeted the Response pane"
         assert rc._sel_label.text() == label
@@ -115,37 +128,44 @@ def test_click_on_text_or_padding_chooses_the_row(win, qapp):
     other = _rows(rc)[0]
     target = _row(rc, _FIELD)
     _choose(rc, rc._row_data(other).get("field"))
-    viewport = rc._field_tree.viewport()
+    tree = rc._field_tree
+    viewport = tree.viewport()
 
-    # The field name is a tree cell; the 4px band above a combo is a child
-    # widget inside the row but outside the dropdown.
-    rect = rc._field_tree.visualItemRect(target)
+    # The field name is a plain tree cell.
+    rect = tree.visualItemRect(target)
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=rect.center())
     _pump(qapp)
     assert rc._sel_key == rc._rule_sel_key("citation", _FIELD, "nonempty")
 
-    # The padding above the check combo is another press in the same row.
-    host = rc._field_tree.itemWidget(target, 2)
-    check = _combo(rc, target, 2)
-    QTest.mouseClick(host, Qt.MouseButton.LeftButton, pos=_center_of(host, y_fraction=0.01))
+    # The padding above the check face is in the same row but outside the
+    # face: it selects the row and opens nothing.
+    cell = tree.visualRect(tree.indexFromItem(target, 2))
+    padding = cell.center()
+    padding.setY(cell.top() + 1)
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=padding)
     _pump(qapp)
     assert rc._sel_key == rc._rule_sel_key("citation", _FIELD, "nonempty")
-    assert check.currentData() is not None
+    assert rc._cell_combo(target, 2) is None, "padding is not the face"
 
 
-def test_press_on_a_dropdown_chooses_its_row_without_changing_the_value(win, qapp):
+def test_press_on_a_dropdown_face_chooses_its_row_and_opens_it(win, qapp, monkeypatch):
+    # The offscreen platform warns when a popup grabs the keyboard; the
+    # press-to-editor route is what this test covers.
+    monkeypatch.setattr(_NoWheelCombo, "showPopup", lambda self: None)
     rc = _show(win, qapp)
     target = _row(rc, _FIELD)
     other = _rows(rc)[0]
     _choose(rc, rc._row_data(other).get("field"))
-    level = _combo(rc, target, 1)
-    before = level.currentData()
+    before = rc._row_data(target).get("level")
+    assert rc._cell_combo(target, 1) is None, "the cell starts closed"
 
-    _press_combo(rc, level)
-    _pump(qapp)
+    _press_face(rc, target, 1)
     handler = str(rc._row_data(target).get("handler") or "nonempty")
     assert rc._sel_key == rc._rule_sel_key("citation", _FIELD, handler)
-    assert level.currentData() == before, "opening the popup changed the value"
+    _pump(qapp)
+    level = rc._cell_combo(target, 1)
+    assert level is not None, "a press on the face opens the editor"
+    assert level.currentData() == before, "opening the picker changed the value"
 
 
 def test_keyboard_navigation_follows_the_current_row(win, qapp):
@@ -187,8 +207,8 @@ def test_clicking_a_check_combo_retargets_the_pane(win, qapp):
     target = _row(rc, _FIELD)
     other = _rows(rc)[0]
     _choose(rc, rc._row_data(other).get("field"))
-    check = _combo(rc, target, 2)
+    check = rc._open_cell_editor(target, 2)
+    assert check is not None
     _press_combo(rc, check)
     _pump(qapp)
     assert rc._sel_key == rc._rule_sel_key("citation", _FIELD, check.currentData())
-    check.hidePopup()

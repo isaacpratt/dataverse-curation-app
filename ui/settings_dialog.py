@@ -22,7 +22,7 @@ from typing import Any, ClassVar
 
 import requests
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QShowEvent
 from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListWidgetItem,
     QSizePolicy,
     QTableWidgetItem,
     QTabWidget,
@@ -59,11 +60,13 @@ from ui.widgets import (
     PaneFooter,
     ToggleSwitch,
     make_action_button,
+    make_card,
     make_combo,
     make_field_label,
     make_icon_text_button,
     make_line_edit,
-    make_page_heading,
+    make_list,
+    make_section_heading,
     set_flush_table_style,
     set_sheet,
 )
@@ -189,18 +192,13 @@ class SettingsPane(QWidget):
         outer.setContentsMargins(24, 20, 24, 20)
         outer.setSpacing(16)
 
-        # Shared page-heading contract (HeadlineLG + BodyMD theme tokens):
-        # every full-page view opens with the same title/subtitle rhythm.
-        heading, sub = make_page_heading(
-            t("settings.title"),
-            t("settings.subtitle"),
-        )
-        outer.addWidget(heading)
-        if sub is not None:
-            outer.addWidget(sub)
-
         tabs = QTabWidget()
         self._tabs = tabs
+        # The tab bar is hidden: the vertical navigation on the left is the
+        # one tab strip (dv-mqts). The QTabWidget stays as the page host so
+        # the page widgets, the Extensions height sync and indexOf keep
+        # working unchanged.
+        tabs.tabBar().hide()
 
         # General tab
         general = QWidget()
@@ -248,8 +246,8 @@ class SettingsPane(QWidget):
         test_btn.clicked.connect(self._test_connection)
         self._test_btn = test_btn
 
-        # Save/Revert live in the shared PaneFooter below the tabs so both
-        # General and Extensions expose the same controls.
+        # Save/Revert live in the shared PaneFooter below the card, so every
+        # Settings page exposes the same controls.
         conn_row = QHBoxLayout()
         conn_row.setContentsMargins(0, 0, 0, 0)
         conn_row.setSpacing(8)
@@ -278,32 +276,62 @@ class SettingsPane(QWidget):
         self.subtree_edit.textChanged.connect(lambda _t: self._clear_collection_role())
 
         # Signed-in user (identity from GET /api/users/:me, collection
-        # role by matching that identifier in the alias assignments).
-        user_heading = QLabel(t("settings.user.heading"))
-        user_heading.setObjectName("StateMD")
+        # role by matching that identifier in the alias assignments). These
+        # rows live on the Diagnostics page, not General (dv-cjf2).
+        diag_page = QWidget()
+        diag_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        diag_form = QFormLayout(diag_page)
+        diag_form.setContentsMargins(16, 16, 16, 16)
+        diag_form.setSpacing(12)
+        diag_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        diag_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+        diag_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        diag_form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
+        user_heading = make_section_heading(t("settings.user.heading"))
         # The breathing room under the heading, as a margin rather than
         # as padding painted into the label.
         user_heading.setContentsMargins(0, 8, 0, 0)
-        form.addRow(user_heading)
+        diag_form.addRow(user_heading)
         self._user_identifier = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
+        diag_form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
         self._user_display = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.display")), self._user_display)
+        diag_form.addRow(make_field_label(t("settings.user.display")), self._user_display)
         self._user_super = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.superuser")), self._user_super)
+        diag_form.addRow(make_field_label(t("settings.user.superuser")), self._user_super)
         self._user_affil = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.affiliation")), self._user_affil)
+        diag_form.addRow(make_field_label(t("settings.user.affiliation")), self._user_affil)
         self._user_role = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.collection_role")), self._user_role)
+        diag_form.addRow(make_field_label(t("settings.user.collection_role")), self._user_role)
         self._user_status = QLabel("")
         self._user_status.setWordWrap(True)
         self._user_status.setObjectName("HintSM")
         # Single-widget rows span both form columns — the hint must run the
         # full width instead of wrapping in the narrow value column
         # (2026-10-02 minor: the hint rendered as a cramped block).
-        form.addRow(self._user_status)
+        diag_form.addRow(self._user_status)
+        # The environment facts the About page used to carry (dv-cjf2).
+        from ui.about_pane import _diag_text
+
+        diag_head = make_section_heading(t("about.diagnostics"))
+        diag_head.setContentsMargins(0, 8, 0, 0)
+        diag_form.addRow(diag_head)
+        self._diag_text = QLabel(_diag_text())
+        self._diag_text.setTextFormat(Qt.TextFormat.PlainText)
+        self._diag_text.setWordWrap(True)
+        self._diag_text.setObjectName("BodySM")
+        self._diag_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        diag_form.addRow(self._diag_text)
+        self._diag_copy_btn = make_action_button(t("about.copy"), kind="secondary", size="sm")
+        self._diag_copy_btn.setToolTip(t("about.copy_tip"))
+        self._diag_copy_btn.clicked.connect(self._copy_diagnostics)
+        diag_form.addRow("", self._diag_copy_btn)
+        self._diag_page = diag_page
 
         tabs.addTab(general, t("settings.tabs.general"))
+        tabs.addTab(diag_page, t("settings.tabs.diagnostics"))
 
         # Theme: one Tailwind-style light/dark switch instead of a dropdown
         # plus a separate auto checkbox (2026-11-25). Existing configs that
@@ -420,6 +448,35 @@ class SettingsPane(QWidget):
         tabs.addTab(ext_tab, t("settings.tabs.extensions"))
         self._ext_tab = ext_tab
 
+        # Help and About are settings pages now, not separate top-level
+        # destinations (dv-mqts): the same panes are hosted here.
+        from ui.about_pane import AboutPane
+        from ui.help_page import HelpPane
+
+        self._about_pane = AboutPane(self)
+        about_page = QWidget()
+        about_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        about_lay = QVBoxLayout(about_page)
+        about_lay.setContentsMargins(0, 0, 0, 0)
+        about_lay.addWidget(self._about_pane)
+        tabs.addTab(about_page, t("settings.tabs.about"))
+        self._about_page = about_page
+
+        self._help_pane = HelpPane(self)
+        # The card header already titles the page: the hosted panes' own
+        # page headings would be a second HeadlineLG on the page.
+        for pane in (self._about_pane, self._help_pane):
+            for label in pane.findChildren(QLabel):
+                if label.objectName() == "HeadlineLG":
+                    label.setObjectName("HeadlineMD")
+        help_page = QWidget()
+        help_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        help_lay = QVBoxLayout(help_page)
+        help_lay.setContentsMargins(0, 0, 0, 0)
+        help_lay.addWidget(self._help_pane)
+        tabs.addTab(help_page, t("settings.tabs.help"))
+        self._help_page = help_page
+
         def _sync_ext_table_height(index: int) -> None:
             """Only the visible Extensions tab claims the tall table."""
             full = index == tabs.indexOf(ext_tab)
@@ -432,17 +489,12 @@ class SettingsPane(QWidget):
                 self.ext_table.setMinimumHeight(height)
 
         tabs.currentChanged.connect(_sync_ext_table_height)
-        # Outline wrapper: the tab pane cannot draw rounded corners itself
-        # (Qt drops the arcs — see theme.py TabWidget note), so a plain
-        # card draws the outline. Standard card inset keeps flush children
-        # (e.g. the Extensions table) clear of the corner arcs.
-        tabs_card = QFrame()
-        tabs_card.setObjectName("Card")
-        card_lay = QVBoxLayout(tabs_card)
-        card_lay.setContentsMargins(16, 10, 16, 10)
-        card_lay.setSpacing(8)
-        card_lay.addWidget(tabs)
-        outer.addWidget(tabs_card, 1)
+        self._sync_ext_height = _sync_ext_table_height
+
+        # The card: a pale-blue header band over a white content surface,
+        # the same shape as the "Draft response letter" card (dv-p2jr), with
+        # the vertical navigation on the left (dv-mqts).
+        outer.addWidget(self._build_card(tabs), 1)
 
         # Shared Save/Revert footer — the same component Review configuration
         # uses, so both pages speak one visual language.
@@ -450,6 +502,9 @@ class SettingsPane(QWidget):
             self,
             save_tip=t("settings.save.footer_tip"),
             revert_tip=t("settings.revert.footer_tip"),
+            # The settings card closes with the content, not a rule (dv-df8s);
+            # Review configuration keeps the shared footer's hairline.
+            hairline=False,
         )
         self._footer.saveRequested.connect(self._on_save)
         self._footer.revertRequested.connect(self._on_revert)
@@ -504,6 +559,109 @@ class SettingsPane(QWidget):
         QTimer.singleShot(0, self._start_size_worker)
         QTimer.singleShot(0, self._start_probe_worker)
 
+    def _build_card(self, tabs: QTabWidget) -> QFrame:
+        """Build the settings card: pale-blue header, nav column, page host (dv-p2jr)."""
+        card, body, title_lbl, header = make_card(t("settings.title"))
+        self._card = card
+        # The page heading contract: one HeadlineLG label per page.
+        title_lbl.setObjectName("HeadlineLG")
+        top = card.findChild(QFrame, "CardTopBar")
+        if top is not None:
+            # The band wears the shared tint role, not a raw hex, and stays
+            # in step with a live theme switch.
+            set_sheet(
+                top,
+                "band",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#CardTopBar",
+                edge="bottom",
+            )
+        subtitle = QLabel(t("settings.subtitle"))
+        subtitle.setObjectName("CaptionSM")
+        header.addWidget(subtitle)
+        header.addStretch(1)
+
+        nav = make_list(flush=True, last=False)
+        nav.setObjectName("SettingsNav")
+        nav.setFixedWidth(200)
+        # Fill the card body's height: the column runs to the footer, not just
+        # past its five entries (dv-ykfs). A scroll bar appears only when the
+        # window is too short to fit them.
+        nav.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        nav.setMinimumHeight(0)
+        nav.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._nav = nav
+        self._nav_keys = ["general", "extensions", "diagnostics", "help", "about"]
+        for key, text in (
+            ("general", t("settings.tabs.general")),
+            ("extensions", t("settings.tabs.extensions")),
+            ("diagnostics", t("settings.tabs.diagnostics")),
+            ("help", t("settings.tabs.help")),
+            ("about", t("settings.tabs.about")),
+        ):
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            nav.addItem(item)
+        nav.currentRowChanged.connect(self._on_nav_row_changed)
+        nav.setCurrentRow(0)
+
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(12)
+        columns.addWidget(nav, 0)
+        columns.addWidget(tabs, 1)
+        body.addLayout(columns)
+        return card
+
+    def select_page(self, key: str) -> None:
+        """Show one settings page by key (general/extensions/diagnostics/help/about)."""
+        keys = getattr(self, "_nav_keys", [])
+        if key not in keys:
+            key = "general"
+        row = keys.index(key)
+        if self._nav.currentRow() != row:
+            self._nav.setCurrentRow(row)
+        page = self._page_for(key)
+        if page is not None:
+            self._tabs.setCurrentWidget(page)
+
+    def _page_for(self, key: str) -> QWidget | None:
+        """Return the page widget for one navigation key."""
+        return {
+            "general": self._tabs.widget(0),
+            "extensions": getattr(self, "_ext_tab", None),
+            "diagnostics": getattr(self, "_diag_page", None),
+            "help": getattr(self, "_help_page", None),
+            "about": getattr(self, "_about_page", None),
+        }.get(key)
+
+    def _on_nav_row_changed(self, row: int) -> None:
+        """Swap the page when the vertical navigation moves."""
+        keys = getattr(self, "_nav_keys", [])
+        if 0 <= row < len(keys):
+            page = self._page_for(keys[row])
+            if page is not None:
+                self._tabs.setCurrentWidget(page)
+
+    def _copy_diagnostics(self) -> None:
+        """Copy the diagnostics block to the clipboard (dv-cjf2)."""
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            QGuiApplication.clipboard().setText(self._diag_text.text())
+            self._diag_copy_btn.setText(t("about.copied"))
+            QTimer.singleShot(1500, lambda: self._diag_copy_btn.setText(t("about.copy")))
+        except Exception:
+            pass
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Re-apply the Extensions height once the pane is actually laid out."""
+        super().showEvent(event)
+        sync = getattr(self, "_sync_ext_height", None)
+        if sync is not None:
+            sync(self._tabs.currentIndex())
+
     def _start_probe_worker(self) -> None:
         """Resolve installed states/versions off the GUI thread (dv-sfkb)."""
         if self._probe_worker is not None and self._probe_worker.isRunning():
@@ -522,19 +680,55 @@ class SettingsPane(QWidget):
         self._probe_worker = worker
         worker.start()
 
+    #: Import name to distribution name, where they differ (dv-lo3l).
+    _DIST_OVERRIDES: ClassVar[dict[str, str]] = {
+        "PIL": "Pillow",
+        "hush": "hush-scan",
+        "pyreadstat": "pyreadstat",
+        "netCDF4": "netCDF4",
+        "h5py": "h5py",
+        "tifffile": "tifffile",
+        "pypdf": "pypdf",
+        "lxml": "lxml",
+        "openpyxl": "openpyxl",
+        "chardet": "chardet",
+        "piigex": "piigex",
+    }
+
     @staticmethod
     def _probe_extension(pip_name: str, import_name: str) -> tuple[bool | None, str, str]:
-        try:
-            ver = importlib.metadata.version(pip_name)
-            return True, str(ver), t("settings.extensions.installed_lower")
-        except importlib.metadata.PackageNotFoundError:
+        """Resolve (installed, version, state tooltip) for one extension.
+
+        The distribution name is tried first, then the import name; a module
+        that is importable but ships no metadata reports its ``__version__``
+        instead of a dash, so an installed package never looks versionless
+        (dv-lo3l).
+        """
+        candidates = [pip_name]
+        override = SettingsPane._DIST_OVERRIDES.get(import_name)
+        if override and override not in candidates:
+            candidates.append(override)
+        if import_name not in candidates:
+            candidates.append(import_name)
+        for name in candidates:
             try:
-                __import__(import_name)
-                return True, "—", t("settings.extensions.installed_lower")
-            except ImportError:
-                return False, "—", t("settings.extensions.not_installed")
+                return (
+                    True,
+                    str(importlib.metadata.version(name)),
+                    t("settings.extensions.installed_lower"),
+                )
+            except importlib.metadata.PackageNotFoundError:
+                continue
+            except Exception:
+                continue
+        try:
+            module = __import__(import_name)
+        except ImportError:
+            return False, "—", t("settings.extensions.not_installed")
         except Exception:
             return None, "?", "?"
+        version = str(getattr(module, "__version__", "") or "").strip()
+        return True, version or "—", t("settings.extensions.installed_lower")
 
     def _on_probe_done(self, result: dict[str, Any]) -> None:
         if not isinstance(result, dict):
@@ -996,11 +1190,17 @@ class SettingsPane(QWidget):
             header_h = self.ext_table.horizontalHeader().height() or 30
             self._ext_full_height = header_h + self.ext_table.rowCount() * 44 + 2
             self._ext_compact_height = header_h + 2 * 44
-            self.ext_table.setMinimumHeight(
-                self._ext_full_height
-                if self._tabs.currentIndex() == self._tabs.indexOf(self._ext_tab)
-                else self._ext_compact_height
-            )
+            # The heights are known only now, so re-run the tab sync: the
+            # currentChanged handler fired before they existed (dv-lo3l).
+            sync = getattr(self, "_sync_ext_height", None)
+            if sync is not None:
+                sync(self._tabs.currentIndex())
+            else:
+                self.ext_table.setMinimumHeight(
+                    self._ext_full_height
+                    if self._tabs.currentIndex() == self._tabs.indexOf(self._ext_tab)
+                    else self._ext_compact_height
+                )
         except Exception:
             pass
 
@@ -1049,7 +1249,11 @@ class SettingsPane(QWidget):
             show_info(self, title, message)
         else:
             show_critical(self, title, message)
+        # A install/uninstall changes what is importable: re-probe so the
+        # Version column and the Installed glyph follow (dv-lo3l).
+        self._ext_probe_cache.clear()
         self._refresh_extensions()
+        QTimer.singleShot(0, self._start_probe_worker)
 
     @staticmethod
     def _pip_run(args: list[str], pip_name: str, verb: str) -> tuple[bool, str, str]:
@@ -1122,7 +1326,7 @@ class SettingsPane(QWidget):
         missing = []
         for pip_name, import_name, _ in self.EXTENSIONS:
             try:
-                importlib.metadata.version(pip_name if pip_name != "Pillow" else "Pillow")
+                importlib.metadata.version(pip_name)
             except Exception:
                 try:
                     __import__(import_name)

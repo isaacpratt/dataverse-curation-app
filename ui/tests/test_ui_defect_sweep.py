@@ -88,7 +88,9 @@ def test_rail_is_a_white_band_with_rule_spacing_and_shadow(qapp, tmp_path):
         top = view._rail.parentWidget()
         assert top is not None
         assert top.layout() is not None
-        assert top.layout().contentsMargins().top() > 0
+        # Flush under the nav: no card-coloured strip above the rail, so the
+        # shadow falls on the page (dv-ttd7, dv-ux0z).
+        assert top.layout().contentsMargins().top() == 0
     finally:
         view.close()
         view.deleteLater()
@@ -282,30 +284,33 @@ def test_checks_content_fits_beside_an_open_sidebar(qapp, tmp_path):
         view.deleteLater()
 
 
-def test_rail_band_above_the_tab_rail_is_card_coloured(qapp, tmp_path):
-    """The strip around the rail wears the rail's surface, not the page (dv-4dhk)."""
+def test_rail_band_above_the_tab_rail_is_page_coloured(qapp, tmp_path):
+    """The strip around the rail is the page, so the rail's shadow fades into it (dv-ux0z)."""
     from ui.theme import role
 
     view = _view(qapp, tmp_path)
     try:
         top = view._rail.parentWidget()
         assert top is not None
-        assert role("SURFACE_CARD") in top.styleSheet()
+        assert role("SURFACE_PAGE") in top.styleSheet()
+        # The band itself is still the card surface.
+        assert role("SURFACE_CARD") in view._rail.styleSheet()
     finally:
         view.close()
         view.deleteLater()
 
 
 def test_sidebar_card_corners_are_not_painted_over(qapp, tmp_path):
-    """The tab widget is inset, and the end tabs round their outer corners (dv-f9ii)."""
+    """The card radius carries the corners and the end tabs follow it (dv-f9ii, dv-qmpp)."""
     from ui.theme import RADIUS_LG, global_qss
 
     view = _view(qapp, tmp_path)
     try:
+        # No inset ring around the tab strip: it read as a second outline.
         margins = view._side_card.layout().contentsMargins()
-        assert margins.left() > 0
-        assert margins.right() > 0
-        assert margins.bottom() > 0
+        assert margins.left() == 0
+        assert margins.right() == 0
+        assert margins.top() == 0
         sheet = global_qss("light")
         assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
         assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
@@ -394,3 +399,226 @@ def test_settings_general_fits_without_a_page_scrollbar(win, qapp):
         f"Settings forces a page scrollbar: viewport {scroll.viewport().height()}, "
         f"pane {win._settings.sizeHint().height()}"
     )
+
+
+# -- 2026-12-02 UI polish batch ------------------------------------------------
+
+
+def test_header_gap_between_chips_and_title_is_eight(qapp, tmp_path):
+    """The DOI row and the title are one block with an 8px gap (dv-4f43)."""
+    view = _view(qapp, tmp_path)
+    try:
+        header = view._header_group
+        chips = header.layout().itemAt(0).widget()
+        title_row = header.layout().itemAt(1)
+        assert chips is not None
+        assert title_row is not None
+        gap = title_row.geometry().top() - (chips.geometry().top() + chips.height())
+        assert gap == 8, gap
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_dataset_scrollbar_lanes_are_page_coloured(qapp, tmp_path):
+    """No white strip down the window edge beside the cards (dv-hrb0, dv-nvt4)."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.theme import role
+
+    view = _view(qapp, tmp_path)
+    try:
+        response_scroll = view._response_page.findChild(QScrollArea, "DetailResponseScroll")
+        assert response_scroll is not None
+        for scroll in (view._scroll, view._side_scroll, response_scroll):
+            sheet = scroll.styleSheet()
+            assert role("SURFACE_PAGE") in sheet
+            assert "QScrollBar" in sheet
+        # The sidebar scroll is named and scoped like the main one (dv-gzi3).
+        assert view._side_scroll.objectName() == "DetailSideScroll"
+        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in view._side_scroll.styleSheet()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_scrollbar_lane_follows_the_surface_behind_it():
+    """One generator serves every surface: page, card and tinted panel (dv-nvt4)."""
+    from ui.theme import role, scrollbar_surface_qss
+
+    for theme in ("light", "dark"):
+        for surface in ("SURFACE_PAGE", "SURFACE_CARD", "SURFACE_TINT"):
+            sheet = scrollbar_surface_qss("QScrollArea#X", surface, theme=theme)
+            assert role(surface, theme) in sheet
+            assert "QScrollArea#X QScrollBar:vertical" in sheet
+            assert "QScrollArea#X QScrollBar:horizontal" in sheet
+
+
+def test_sidebar_tab_strip_has_the_nav_bar_height_and_button_face(qapp, tmp_path):
+    """The sidebar header is 48px and its tabs wear the standard button face (dv-w89n)."""
+    from ui.theme import RADIUS_LG, button_qss, global_qss
+
+    view = _view(qapp, tmp_path)
+    try:
+        tab_bar = view._side_tabs.tabBar()
+        assert tab_bar is not None
+        assert tab_bar.height() == 48, tab_bar.height()
+        sheet = global_qss("light")
+        # The tab buttons carry the standard button face, not the
+        # transparent/padding-only rule.
+        standard = button_qss("secondary", selector="QTabBar::tab", theme="light")
+        assert standard in sheet
+        start = sheet.find("QTabBar::tab {")
+        end = sheet.find("}", start)
+        tab_rule = sheet[start : end + 1]
+        assert "padding: 8px 14px" not in tab_rule
+        # The first/last tab corner rules survive (dv-f9ii).
+        assert f"QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}" in sheet
+        assert f"QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}" in sheet
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_rail_tabs_share_the_nav_button_face(qapp, tmp_path):
+    """One builder for the rail tabs and the top nav (dv-9njt)."""
+    from ui.theme import button_qss, workflow_step_qss
+
+    light = workflow_step_qss("nav", active=False, theme="light")
+    assert light == button_qss("nav", selector="QPushButton#WorkflowStep", theme="light")
+    active = workflow_step_qss("nav", active=True, theme="dark")
+    assert active == button_qss("nav-active", selector="QPushButton#WorkflowStep", theme="dark")
+
+
+def test_focus_ring_is_drawn_inside_the_control_edge():
+    """A positive outline offset put the ring around the text (dv-ka0v)."""
+    from ui.theme import global_qss, input_qss
+
+    sheet = global_qss("light")
+    assert "outline-offset: -2px;" in sheet
+    assert "outline-offset: 2px;" not in sheet
+    # Inputs join the same keyboard-only focusVisible arm (dv-mv52).
+    for selector in (
+        'QLineEdit[focusVisible="true"]',
+        'QTextEdit[focusVisible="true"]',
+        'QPlainTextEdit[focusVisible="true"]',
+        'QComboBox[focusVisible="true"]',
+        'QLineEdit#SearchField[focusVisible="true"]',
+        'QCheckBox[focusVisible="true"]',
+    ):
+        assert selector in sheet, selector
+    assert "QLineEdit:focus" not in sheet
+    assert "QLineEdit#SearchField:focus" not in sheet
+    # The widget-level input sheets carry the same rule: a widget sheet
+    # replaces the application sheet for that widget.
+    from ui.widgets import _search_field_qss
+
+    for local in (input_qss("QLineEdit"), _search_field_qss()):
+        assert "outline-offset: -2px;" in local
+        assert ":focus {{" not in local
+
+
+def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
+    """Open: the toggle sits inset in the tab corner. Closed: pinned in the rail."""
+    from PySide6.QtCore import Qt
+
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view._sync_sidebar()
+        # A wrapper carries the margin so the button's outline clears the
+        # card's top-right border arc (dv-kcvk).
+        corner = view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        assert corner is view._tab_corner
+        assert view._sidebar_toggle_btn.parentWidget() is corner
+        margins = view._tab_corner_lay.contentsMargins()
+        assert margins.right() >= 8
+        assert margins.top() >= 6
+        view._sidebar_user_collapsed = True
+        view._sync_sidebar()
+        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
+        # The rail band never scrolls, so the collapsed toggle stays in view
+        # (dv-0doy).
+        assert view._sidebar_toggle_btn.parentWidget() is view._rail_toggle_host
+        # The pinned band sits above the scrolling column, never inside it.
+        assert not view._scroll.isAncestorOf(view._rail_toggle_host)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_log_page_is_a_standard_card(qapp):
+    """The log body lives in a card and the controls in its header (dv-4f26)."""
+    from PySide6.QtWidgets import QFrame
+
+    from ui.log_panel import LogPage
+
+    page = LogPage()
+    try:
+        card = page._card
+        assert isinstance(card, QFrame)
+        assert card.objectName() == "Card"
+        top = card.findChild(QFrame, "CardTopBar")
+        assert top is not None
+        assert page._search.parentWidget() is top or page._search.isAncestorOf(top) is False
+        assert top.isAncestorOf(page._search)
+        assert top.isAncestorOf(page._live_btn)
+        assert card.isAncestorOf(page._view)
+    finally:
+        page.close()
+        page.deleteLater()
+
+
+def test_log_card_header_wears_the_shared_tint(qapp):
+    """The Log card header band wears the shared tint (dv-q4lc)."""
+    from PySide6.QtWidgets import QFrame
+
+    from ui import theme
+    from ui.log_panel import LogPage
+    from ui.theme import role
+
+    page = LogPage()
+    try:
+        top = page._card.findChild(QFrame, "CardTopBar")
+        assert top is not None
+        sheet = top.styleSheet()
+        assert role("SURFACE_TINT") in sheet, sheet
+        assert "border-bottom: 1px solid" in sheet, sheet
+        # The band override is registered for a live theme switch.
+        specs = getattr(top, theme.RETHEME_ATTR, None) or []
+        assert any(s[0] == "band" for s in specs), specs
+        page.show()
+        for _ in range(5):
+            qapp.processEvents()
+        original = theme.ACTIVE_THEME
+        try:
+            theme.set_active_theme("dark")
+            theme.apply_theme(qapp, "dark", retheme=True)
+            for _ in range(5):
+                qapp.processEvents()
+            dark_surface = role("SURFACE_TINT", "dark")
+            dark_border = role("BORDER_SUBTLE", "dark")
+            assert dark_surface in top.styleSheet(), top.styleSheet()
+            assert f"border-bottom: 1px solid {dark_border}" in top.styleSheet(), top.styleSheet()
+        finally:
+            theme.set_active_theme(original)
+            theme.apply_theme(qapp, original, retheme=True)
+    finally:
+        page.close()
+        page.deleteLater()
+
+
+def test_settings_footer_has_no_hairline(qapp, tmp_path, monkeypatch):
+    """Settings closes with the content; Review configuration keeps the rule (dv-df8s)."""
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    pane = SettingsPane(cfg)
+    try:
+        assert "border-top" not in pane._footer.styleSheet()
+    finally:
+        pane.close()
+        pane.deleteLater()

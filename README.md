@@ -42,7 +42,7 @@ Verify with PowerShell:
 Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
 ```
 
-Compare the hash with the corresponding line in `SHA256SUMS.txt`. The build is unsigned until signing ships, so expect the SmartScreen click-through described above. Updates after the first install are delta-sized (usually a few MB).
+Compare the hash with the corresponding line in `SHA256SUMS.txt`. The build is unsigned until signing ships, so expect the SmartScreen click-through described above; releases will be signed once the SignPath secrets are configured. Updates after the first install are delta-sized (usually a few MB).
 
 ## Develop from source
 

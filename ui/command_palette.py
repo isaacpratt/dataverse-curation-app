@@ -1,0 +1,255 @@
+"""Command palette and shortcut map (dv-lv0m, dv-khjy).
+
+Two views over one :class:`ui.commands.CommandRegistry`:
+
+- ``CommandPalette`` - Ctrl+K, a searchable list of the real actions, each
+  row showing the chord it already has;
+- ``ShortcutOverlay`` - ``?``, the same actions grouped and listed with
+  their chords, so the map and the palette can never disagree.
+
+Both are plain dialogs built from the shared kit, so a live theme switch
+and the focus ring behave like every other surface.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
+    QDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ui.commands import Command, CommandRegistry
+from ui.i18n import t
+from ui.widgets import make_caption_label, make_list, make_search_field
+
+#: One row height, shared by the group headings and the command rows.
+_ROW_HEIGHT = 30
+
+
+def _row_widget(command: Command, parent: QWidget | None = None) -> QWidget:
+    """One palette row: the action's words, its chord at the right edge."""
+    row = QWidget(parent)
+    row.setObjectName("CommandRow")
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(10, 2, 10, 2)
+    lay.setSpacing(8)
+    label = QLabel(command.label)
+    label.setObjectName("BodySM")
+    lay.addWidget(label, 1)
+    if command.shortcut:
+        chord = QLabel(command.shortcut)
+        chord.setObjectName("CaptionSM")
+        chord.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(chord, 0)
+    if command.tip:
+        row.setToolTip(command.tip)
+    return row
+
+
+class CommandPalette(QDialog):
+    """Searchable list of real actions; Enter runs the selected one."""
+
+    #: The id of the command that ran (the handler has already been called).
+    commandActivated = Signal(str)
+
+    def __init__(self, registry: CommandRegistry, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._registry = registry
+        #: One entry per list row: the command, or None for a group heading.
+        self._rows: list[Command | None] = []
+        self.setWindowTitle(t("command.palette.title"))
+        self.setMinimumWidth(560)
+        self.setModal(False)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 10)
+        outer.setSpacing(8)
+
+        self._search = make_search_field(t("command.palette.placeholder"), self)
+        self._search.setMinimumWidth(0)
+        outer.addWidget(self._search)
+
+        self._list: QListWidget = make_list(parent=self)
+        self._list.setObjectName("CommandList")
+        self._list.setMinimumHeight(220)
+        outer.addWidget(self._list, 1)
+
+        self._hint = make_caption_label(t("command.palette.hint"))
+        outer.addWidget(self._hint)
+
+        self._search.installEventFilter(self)
+        self._search.textChanged.connect(self._refilter)
+        self._list.activated.connect(self._activate_current)
+        self._refilter("")
+        self._search.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    # -- filtering ---------------------------------------------------------
+
+    def _refilter(self, text: str) -> None:
+        """Rebuild the rows for ``text`` and select the first match."""
+        commands = self._registry.filtered(text)
+        self._list.clear()
+        self._rows = []
+        last_group: str | None = None
+        for command in commands:
+            group = str(command.group or "")
+            if group and group != last_group:
+                last_group = group
+                heading = QListWidgetItem(group)
+                heading.setFlags(Qt.ItemFlag.NoItemFlags)
+                heading.setForeground(Qt.GlobalColor.darkGray)
+                self._list.addItem(heading)
+                self._rows.append(None)
+            item = QListWidgetItem("")
+            item.setSizeHint(QSize(0, _ROW_HEIGHT))
+            self._list.addItem(item)
+            self._list.setItemWidget(item, _row_widget(command, self._list))
+            self._rows.append(command)
+        first = self._first_selectable()
+        if first is not None:
+            self._list.setCurrentRow(first)
+        self._hint.setText(
+            t("command.palette.empty") if not commands else t("command.palette.hint")
+        )
+
+    def _first_selectable(self) -> int | None:
+        for row, command in enumerate(self._rows):
+            if command is not None:
+                return row
+        return None
+
+    def _current_command(self) -> Command | None:
+        row = self._list.currentRow()
+        if 0 <= row < len(self._rows):
+            return self._rows[row]
+        return None
+
+    # -- activation --------------------------------------------------------
+
+    def _activate_current(self, _item: QListWidgetItem | None = None) -> None:
+        """Run the selected command and announce which one ran.
+
+        The palette calls the command's own handler - the same callable the
+        button or the chord uses - so a palette entry can never do
+        something slightly different from the control it names.
+        """
+        command = self._current_command()
+        if command is None:
+            return
+        self.commandActivated.emit(command.id)
+        try:
+            command.handler()
+        except Exception:
+            pass
+        self.accept()
+
+    def _move(self, step: int) -> None:
+        """Move the selection to the next/previous command row."""
+        rows = [row for row, command in enumerate(self._rows) if command is not None]
+        if not rows:
+            return
+        current = self._list.currentRow()
+        if current in rows:
+            position = rows.index(current) + step
+        else:
+            position = 0 if step > 0 else len(rows) - 1
+        position = max(0, min(len(rows) - 1, position))
+        self._list.setCurrentRow(rows[position])
+
+    # -- events ------------------------------------------------------------
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """Up/Down walk the list, Enter runs the selection."""
+        try:
+            if (
+                obj is self._search
+                and event.type() == QEvent.Type.KeyPress
+                and isinstance(event, QKeyEvent)
+            ):
+                key = event.key()
+                if key == Qt.Key.Key_Up:
+                    self._move(-1)
+                    return True
+                if key == Qt.Key.Key_Down:
+                    self._move(1)
+                    return True
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    self._activate_current()
+                    return True
+        except Exception:
+            pass
+        try:
+            return super().eventFilter(obj, event)
+        except Exception:
+            return False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Escape closes the palette from anywhere inside it."""
+        if event.key() == Qt.Key.Key_Escape:
+            self.reject()
+            return
+        super().keyPressEvent(event)
+
+
+class ShortcutOverlay(QDialog):
+    """The shortcut map: the same commands, grouped, with their chords."""
+
+    def __init__(self, registry: CommandRegistry, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(t("command.shortcuts.title"))
+        self.setMinimumWidth(460)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 14, 16, 12)
+        outer.setSpacing(10)
+
+        heading = QLabel(t("command.shortcuts.title"))
+        heading.setObjectName("HeadlineLG")
+        outer.addWidget(heading)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        row = 0
+        for group, commands in registry.by_group():
+            chords = [c for c in commands if c.shortcut]
+            if not chords:
+                continue
+            title = QLabel(group)
+            title.setObjectName("FieldMD")
+            grid.addWidget(title, row, 0, 1, 2)
+            row += 1
+            for command in chords:
+                chord = QLabel(command.shortcut)
+                chord.setObjectName("CaptionSM")
+                chord.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                grid.addWidget(chord, row, 0)
+                label = QLabel(command.label)
+                label.setObjectName("BodySM")
+                grid.addWidget(label, row, 1)
+                row += 1
+        outer.addLayout(grid)
+        outer.addWidget(make_caption_label(t("command.shortcuts.hint")))
+
+
+def build_command_palette(
+    registry: CommandRegistry, parent: QWidget | None = None
+) -> CommandPalette:
+    """Build a palette for ``registry`` (the caller keeps it alive)."""
+    return CommandPalette(registry, parent)
+
+
+def build_shortcut_overlay(
+    registry: CommandRegistry, parent: QWidget | None = None
+) -> ShortcutOverlay:
+    """Build the shortcut map for ``registry`` (the caller keeps it alive)."""
+    return ShortcutOverlay(registry, parent)

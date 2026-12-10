@@ -35,11 +35,13 @@ from engine.assessment.lexicons import (
     Q5_SMALL_CELL,
 )
 
-# Fixed bands (plan §4). ``not-scanned`` is not a score band.
+# Fixed bands (plan §4). ``not-scanned`` is not a score band; ``incomplete``
+# is a structural state a question reports instead of a score (dv-be01).
 BAND_LIKELY_NO = "likely-no"
 BAND_MAYBE = "maybe"
 BAND_LIKELY_YES = "likely-yes"
 BAND_NOT_SCANNED = "not-scanned"
+BAND_INCOMPLETE = "incomplete"
 
 # Source kinds -> authority.
 SOURCE_AUTHORITY: dict[str, float] = {

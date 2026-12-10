@@ -90,6 +90,8 @@ def mark(label: str) -> None:
                 fh.write(f"# run: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
                 fh.write("# total_ms\tmodule_ms\tphase\n")
             fh.write(f"{total}\t{module_ms:.0f}\t{label.replace(chr(9), ' ')}\n")
-    except Exception:
-        # Timing must never break a launch.
+    except (OSError, ValueError):
+        # Timing must never break a launch: an unwritable path or an
+        # unencodable label is not worth an exception. Anything else is
+        # a real bug and should surface instead of vanishing (dv-8ih1).
         pass

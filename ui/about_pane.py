@@ -1,28 +1,36 @@
-"""About pane: non-modal stack page describing the app (replaces the popup)."""
+"""About pane: app identity, release notes and the update check.
+
+About is a Settings page (dv-mqts): no Back button - Settings owns the
+navigation - and no environment block, because the diagnostics moved to
+Settings -> Diagnostics (dv-cjf2). The static blurb is replaced by the
+project's published releases (``ui/release_notes.py``), so the pane shows
+what shipped without a second copy of ``CHANGELOG.md`` that could drift.
+"""
 
 from typing import Any, ClassVar
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap, QShowEvent
 from PySide6.QtWidgets import (
-    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
 from ui.i18n import t
+from ui.links import RELEASES_URL
 from ui.theme import (
     ACTIVE_THEME,
     TEXT_SUBTLE,
     transparent_surface_qss,
 )
 from ui.widgets import (
-    AppButton,
     make_action_button,
     make_body_label,
+    make_icon_button,
     make_page_heading,
     make_progress_bar,
     set_icon,
@@ -135,9 +143,7 @@ def _diag_text() -> str:
 
 
 class AboutPane(QWidget):
-    """Short product overview with a Back button. Emits `discarded` on Back."""
-
-    discarded = Signal()
+    """App identity, the release changelog and the update check."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -155,6 +161,10 @@ class AboutPane(QWidget):
         self._update_pending_info = None  # velopack UpdateInfo after a successful download
         self._check_worker: Any = None
         self._download_worker: Any = None
+
+        # Changelog state (the fetch lives in ui/release_notes.py).
+        self._notes_worker: Any = None
+        self._changelog_requested = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 24, 24, 24)
@@ -205,38 +215,7 @@ class AboutPane(QWidget):
         head_row.addWidget(title, 1)
         body.addLayout(head_row)
 
-        # Two columns (2026-10-02 minor): overview left, environment
-        # facts + copy right — support details where they can be found.
-        cols = QHBoxLayout()
-        cols.setSpacing(20)
-
-        left = QVBoxLayout()
-        left.setSpacing(10)
-        blurb = make_body_label(t("about.blurb"))
-        left.addWidget(blurb)
-        bullets = make_body_label(t("about.bullets"))
-        bullets.setTextFormat(Qt.TextFormat.RichText)
-        left.addWidget(bullets)
-        cols.addLayout(left, 3)
-
-        right = QVBoxLayout()
-        right.setSpacing(8)
-        diag_head = QLabel(t("about.diagnostics"))
-        diag_head.setObjectName("LabelMD")
-        right.addWidget(diag_head)
-        diag = QLabel(_diag_text())
-        diag.setTextFormat(Qt.TextFormat.PlainText)
-        diag.setWordWrap(True)
-        diag.setObjectName("BodySM")
-        right.addWidget(diag)
-        copy_btn = make_action_button(t("about.copy"), kind="secondary")
-        copy_btn.setToolTip(t("about.copy_tip"))
-        copy_btn.clicked.connect(lambda: self._copy_diagnostics(copy_btn))
-        right.addWidget(copy_btn)
-        right.addStretch(1)
-        cols.addLayout(right, 2)
-
-        body.addLayout(cols)
+        body.addWidget(self._build_changelog_section(), 1)
 
         updates = self._build_updates_section()
         body.addWidget(updates)
@@ -250,18 +229,105 @@ class AboutPane(QWidget):
         outer.addWidget(card)
         outer.addStretch(1)
 
+    # -- Changelog -----------------------------------------------------
+
+    def _build_changelog_section(self) -> QFrame:
+        """Build the release-notes block: heading, two actions, the notes."""
+        block = QFrame()
+        block.setObjectName("ChangelogBlock")
+        block.setStyleSheet(transparent_surface_qss("ChangelogBlock", theme=ACTIVE_THEME))
+        layout = QVBoxLayout(block)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
         row = QHBoxLayout()
         row.setSpacing(8)
-        back_btn = make_action_button(t("about.close"), kind="secondary")
-        back_btn.setAccessibleName(t("about.close_a11y"))
-        back_btn.clicked.connect(lambda: self.discarded.emit())
+        row.setContentsMargins(0, 0, 0, 0)
+        head = QLabel(t("about.changelog.title"))
+        head.setObjectName("LabelMD")
+        row.addWidget(head)
+        row.addStretch(1)
+        all_btn = make_action_button(t("about.changelog.all_releases"), kind="secondary", size="sm")
+        all_btn.setToolTip(t("about.changelog.all_releases_tip"))
+        all_btn.setAccessibleName(t("about.changelog.all_releases"))
+        set_icon(all_btn, "open_external")
+        all_btn.clicked.connect(lambda: self._open_url(RELEASES_URL))
+        row.addWidget(all_btn)
+        refresh_btn = make_icon_button(
+            "refresh",
+            t("about.changelog.refresh_tip"),
+            accessible_name=t("about.changelog.refresh"),
+        )
+        refresh_btn.clicked.connect(lambda: self._start_changelog_load(force=True))
+        row.addWidget(refresh_btn)
+        layout.addLayout(row)
+
+        self._changelog = QTextBrowser()
+        self._changelog.setObjectName("ChangelogView")
+        # The card behind the notes is the surface, so the browser is the
+        # same fill with an invisible edge: no second frame inside the card.
+        set_sheet(
+            self._changelog,
+            "surface_frame",
+            "SURFACE_CARD",
+            "SURFACE_CARD",
+            selector="QTextBrowser#ChangelogView",
+        )
+        self._changelog.setFrameShape(QFrame.Shape.NoFrame)
+        self._changelog.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._changelog.setOpenExternalLinks(True)
+        self._changelog.setMinimumHeight(150)
+        self._changelog.setMaximumHeight(240)
+        self._changelog.document().setDocumentMargin(4)
+        self._changelog.setPlainText(t("about.changelog.loading"))
+        layout.addWidget(self._changelog, 1)
+        return block
+
+    def _start_changelog_load(self, *, force: bool = False) -> None:
+        """Fetch the release notes off the GUI thread (cached per workspace)."""
+        import ui.release_notes as _notes
+
+        if self._notes_worker is not None and self._notes_worker.isRunning():
+            return
+        self._changelog.setPlainText(t("about.changelog.loading"))
+        worker = _notes.ReleaseNotesWorker(force=force)
+        worker.finished.connect(self._on_changelog_loaded)
+        self._notes_worker = worker
+        worker.start()
+
+    def _on_changelog_loaded(self, outcome: dict[str, Any]) -> None:
+        releases = [item for item in outcome.get("releases") or [] if isinstance(item, dict)]
+        status = str(outcome.get("status") or "")
+        if not releases:
+            key = "about.changelog.offline" if status == "unavailable" else "about.changelog.empty"
+            self._changelog.setPlainText(t(key))
+            return
+        blocks: list[str] = []
+        for item in releases:
+            version = str(item.get("version") or "").strip()
+            published = str(item.get("published") or "").strip()
+            body = str(item.get("body") or "").strip()
+            head = f"### {version}"
+            if published:
+                head = f"{head} · {published}"
+            blocks.append(f"{head}\n\n{body}" if body else head)
+        self._changelog.setMarkdown("\n\n---\n\n".join(blocks))
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Load the changelog the first time the About tab is shown."""
+        super().showEvent(event)
+        if not self._changelog_requested:
+            self._changelog_requested = True
+            self._start_changelog_load()
+
+    @staticmethod
+    def _open_url(url: str) -> None:
         try:
-            set_icon(back_btn, "back")
+            QDesktopServices.openUrl(QUrl(url))
         except Exception:
             pass
-        row.addWidget(back_btn)
-        row.addStretch(1)
-        outer.addLayout(row)
+
+    # -- Updates -------------------------------------------------------
 
     def _build_updates_section(self) -> QFrame:
         """Build the Updates block: status, last check, one action button, a bar."""
@@ -314,22 +380,6 @@ class AboutPane(QWidget):
             pass
         self._refresh_update_ui()
         return card
-
-    def _copy_diagnostics(self, btn: AppButton) -> None:
-        """Copy the diagnostics block to the clipboard, with brief feedback."""
-        try:
-            QApplication.clipboard().setText(_diag_text())
-            btn.setText(t("about.copied"))
-
-            def _restore() -> None:
-                try:
-                    btn.setText(t("about.copy"))
-                except Exception:
-                    pass
-
-            QTimer.singleShot(1600, _restore)
-        except Exception:
-            pass
 
     # -- Updates section -----------------------------------------------
 
@@ -398,8 +448,8 @@ class AboutPane(QWidget):
         if self._update_state == "unavailable":
             self._set_update_controls(status=t("about.updates.unavailable"), button=None)
             return
-        if self._update_state == "failed":
-            # The status line already shows details; only refresh the clock.
+        if self._update_state in ("failed", "cooldown"):
+            # The status line already says what happened; only refresh the clock.
             self._update_last_checked.setText(self._format_checked())
             return
         if self._update_state in ("available", "checking"):
@@ -461,6 +511,14 @@ class AboutPane(QWidget):
                     status=t(
                         "about.updates.failed", reason=self._reason_text(outcome.get("reason"))
                     ),
+                    button=t("about.updates.check_now"),
+                )
+            elif status == "cooldown":
+                # A second press inside the manual cooldown: keep the offer
+                # calm and say the check just happened, no error state.
+                self._update_state = "cooldown"
+                self._set_update_controls(
+                    status=t("about.updates.checked_just_now"),
                     button=t("about.updates.check_now"),
                 )
             else:  # up_to_date | cached

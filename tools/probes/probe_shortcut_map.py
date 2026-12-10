@@ -1,0 +1,114 @@
+"""Probe: the command palette and the shortcut map (dv-khjy, dv-lv0m).
+
+The palette (Ctrl+K) and the ? overlay are two views over one command
+registry. This probe checks what pytest cannot: that the real window shows
+both, that every palette row carries the chord it claims, and that the map
+lists exactly the same chords.
+
+Run: python tools/probes/probe_shortcut_map.py
+"""
+
+from __future__ import annotations
+
+import sys
+
+from _common import Report, boot, save_artifact
+
+
+def main() -> int:
+    app, cfg = boot()
+    from PySide6.QtWidgets import QLabel
+
+    from ui.command_palette import build_command_palette, build_shortcut_overlay
+    from ui.main_window import MainWindow
+
+    report = Report("command palette and shortcut map")
+    window = MainWindow(cfg)
+    window.show()
+    for _ in range(10):
+        app.processEvents()
+
+    registry = window.command_registry()
+    report.check(
+        len(registry) >= 6, "the registry holds the app commands", f"{len(registry)} commands"
+    )
+    report.check(
+        registry.duplicate_shortcuts() == {},
+        "no chord is claimed twice",
+        "" if not registry.duplicate_shortcuts() else str(registry.duplicate_shortcuts()),
+    )
+
+    # -- the palette -------------------------------------------------------
+    palette = build_command_palette(registry, window)
+    palette.show()
+    for _ in range(6):
+        app.processEvents()
+    report.check(palette.isVisible(), "the palette opens")
+    save_artifact(palette, "command_palette.png")
+
+    rows = [command for command in palette._rows if command is not None]
+    report.check(bool(rows), "the palette lists commands", f"{len(rows)} rows")
+    chords = {command.shortcut for command in rows if command.shortcut}
+    report.check(bool(chords), "the rows show their chords", f"{len(chords)} chords")
+
+    # Every visible row shows the words and the chord of its command.
+    mismatched: list[str] = []
+    for row, command in enumerate(palette._rows):
+        if command is None:
+            continue
+        widget = palette._list.itemWidget(palette._list.item(row))
+        labels = [label.text() for label in widget.findChildren(QLabel)]
+        if not labels or labels[0] != command.label:
+            mismatched.append(f"{command.id}: label")
+        elif command.shortcut and (len(labels) < 2 or labels[1] != command.shortcut):
+            mismatched.append(f"{command.id}: chord")
+    report.check(
+        not mismatched, "every row shows its own label and chord", ", ".join(mismatched[:4])
+    )
+
+    # Filtering narrows to the matching commands.
+    palette._search.setText("settings")
+    filtered = [command for command in palette._rows if command is not None]
+    report.check(
+        all("settings" in command.searchable() for command in filtered) and filtered,
+        "the search filters the list",
+        f"{len(filtered)} row(s)",
+    )
+    palette._search.setText("zzzz-no-such-command")
+    report.check(
+        not [command for command in palette._rows if command is not None],
+        "a query with no match leaves an empty list",
+    )
+    palette._search.setText("")
+    palette.close()
+    for _ in range(4):
+        app.processEvents()
+
+    # -- the shortcut map --------------------------------------------------
+    overlay = build_shortcut_overlay(registry, window)
+    overlay.show()
+    for _ in range(6):
+        app.processEvents()
+    report.check(overlay.isVisible(), "the ? map opens")
+    save_artifact(overlay, "shortcut_map.png")
+    labels = [label.text() for label in overlay.findChildren(QLabel)]
+    missing = [
+        command.id
+        for command in registry.commands
+        if command.shortcut and (command.shortcut not in labels or command.label not in labels)
+    ]
+    report.check(not missing, "the map lists the palette's chords", ", ".join(missing[:4]))
+
+    # The two views agree: same registry, same chords.
+    map_chords = {command.shortcut for command in registry.commands if command.shortcut}
+    report.check(map_chords == chords, "the map and the palette show the same chords")
+
+    overlay.close()
+    window.close()
+    for _ in range(4):
+        app.processEvents()
+    return report.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

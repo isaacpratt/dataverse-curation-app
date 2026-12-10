@@ -62,11 +62,13 @@ def test_access_tooltip_carries_the_reason_and_the_server_message(win):
             "state": "restricted",
             "reason": "draft_not_readable",
             "detail": "User @pratti is not permitted",
+            "action": "Ask the dataset administrator for curation access.",
             "status": 401,
         }
     )
     tip = _access_tooltip(row)
     assert t("dashboard.access.tip_draft_not_readable") in tip
+    assert "Ask the dataset administrator for curation access." in tip
     assert "User @pratti is not permitted" in tip
 
 
@@ -116,14 +118,16 @@ def test_queue_paints_the_access_cell(win):
     assert pid_col is not None
     # A curator's saved queue layout may sort by any column, so locate the
     # rows by id instead of assuming insertion order.
+    from ui.tests._queue import cell, row_count
+
     rows = {
-        dash._table.item(row, pid_col).text(): row
-        for row in range(dash._table.rowCount())
-        if dash._table.item(row, pid_col) is not None
+        cell(dash, row, pid_col).text(): row
+        for row in range(row_count(dash))
+        if cell(dash, row, pid_col).text()
     }
     assert set(rows) == {"p1", "p2"}, f"unexpected queue rows: {sorted(rows)}"
-    first = dash._table.item(rows["p1"], col)
-    second = dash._table.item(rows["p2"], col)
+    first = cell(dash, rows["p1"], col)
+    second = cell(dash, rows["p2"], col)
     assert first.text() == t("dashboard.access.draft_not_readable")
     assert "not permitted" in first.toolTip()
     assert second.text() == ""

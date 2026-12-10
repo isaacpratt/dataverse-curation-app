@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -45,6 +46,7 @@ from ui.dataset.response_findings import (
 from ui.i18n import t
 from ui.theme import FONT_SMALL, role
 from ui.widgets import (
+    TimerOwnerMixin,
     ToggleSwitch,
     add_info_tip,
     make_action_button,
@@ -52,6 +54,7 @@ from ui.widgets import (
     make_caption_label,
     make_card,
     make_combo,
+    make_empty_state,
     make_icon_button,
     make_small_body_label,
 )
@@ -63,6 +66,10 @@ _ARROW_ROLE: dict[str, str] = {
     "required": "ACCENT_PRIMARY",
     "recommended": "ACCENT_TERTIARY",
 }
+
+#: Bound on the collapse re-anchor loop; the loop also stops on its own
+#: once the row positions stop changing.
+_SETTLE_ATTEMPTS = 40
 
 
 class ArrowOverlay(QWidget):
@@ -167,7 +174,7 @@ class ArrowOverlay(QWidget):
         painter.setOpacity(1.0)
 
 
-class ResponseComposer(QWidget):
+class ResponseComposer(TimerOwnerMixin, QWidget):
     """The Response page's working area: letter on the left, findings right.
 
     Signals:
@@ -218,12 +225,12 @@ class ResponseComposer(QWidget):
             header,
             t("detail.response.letter_tip"),
             name=t("detail.response.letter_title"),
-            group="Respond",
         )
         self._collapse_show = make_icon_button(
             "sidebar_show",
             t("detail.response.expand_sidebar"),
             accessible_name=t("detail.response.expand_sidebar"),
+            kind="secondary",
             size="sm",
         )
         self._collapse_show.clicked.connect(lambda: self.set_collapsed(False))
@@ -246,10 +253,20 @@ class ResponseComposer(QWidget):
         self._rows_lay.setSpacing(4)
         body.addWidget(self._rows_host)
 
-        self._empty = make_caption_label(t("detail.response.letter_empty"))
-        self._empty.setObjectName("HintSM")
+        # The empty letter is the shared empty/error block (dv-wmcp); the
+        # "waiting for metadata" caption stays a caption, because that is a
+        # loading state and this is not.
+        self._empty = make_empty_state(
+            "file-text",
+            t("detail.response.letter_title"),
+            t("detail.response.letter_empty"),
+        )
         self._empty.setVisible(False)
         body.addWidget(self._empty)
+        self._waiting_hint = make_caption_label(t("detail.response.letter_waiting"))
+        self._waiting_hint.setObjectName("HintSM")
+        self._waiting_hint.setVisible(False)
+        body.addWidget(self._waiting_hint)
         self._footer_edit = AutoText(
             "",
             placeholder=t("detail.response.letter_footer_placeholder"),
@@ -291,7 +308,6 @@ class ResponseComposer(QWidget):
             header,
             t("detail.response.recommendations_tip"),
             name=t("detail.response.recommendations"),
-            group="Respond",
         )
         self._count_badge = make_badge(
             "",
@@ -306,6 +322,7 @@ class ResponseComposer(QWidget):
             "sidebar_hide",
             t("detail.response.collapse_sidebar"),
             accessible_name=t("detail.response.collapse_sidebar"),
+            kind="secondary",
             size="sm",
         )
         collapse.clicked.connect(lambda: self.set_collapsed(True))
@@ -489,9 +506,12 @@ class ResponseComposer(QWidget):
             row.focused.connect(self._on_row_focused)
             row.heightChanged.connect(self.schedule_arrows)
             row.editor.textChanged.connect(lambda s=sid: self._on_row_edited(s))
-            row.setVisible(bool(section.get("included")))
             self._rows[sid] = row
+            # Add to the layout before showing: a parentless row that is shown
+            # first paints for a frame as a top-level window at the default
+            # geometry - the one-frame flicker on opening the page (dv-9kbg).
             self._rows_lay.addWidget(row)
+            row.setVisible(bool(section.get("included")))
             if section.get("included"):
                 included += 1
         self._update_empty()
@@ -540,17 +560,22 @@ class ResponseComposer(QWidget):
         self._update_empty()
 
     def _update_empty(self) -> None:
-        """One caption for the three empty letters, never a blank card."""
+        """One empty block for the two "nothing to say" letters (dv-wmcp)."""
         if self._waiting:
-            self._empty.setText(t("detail.response.letter_waiting"))
-            self._empty.setVisible(True)
+            # A loading state: the metadata has not arrived yet.
+            self._waiting_hint.setVisible(True)
+            self._empty.setVisible(False)
             return
+        self._waiting_hint.setVisible(False)
         if not self._sections:
-            self._empty.setText(t("detail.response.letter_none"))
+            self._empty.set_text(
+                t("detail.response.letter_title"), t("detail.response.letter_none")
+            )
             self._empty.setVisible(True)
             return
-        self._empty.setText(t("detail.response.letter_empty"))
-        self._empty.setVisible(not any(s.get("included") for s in self._sections))
+        included = any(s.get("included") for s in self._sections)
+        self._empty.set_text(t("detail.response.letter_title"), t("detail.response.letter_empty"))
+        self._empty.setVisible(not included)
 
     # -- interaction --------------------------------------------------------
     def _on_header_edited(self) -> None:
@@ -653,11 +678,132 @@ class ResponseComposer(QWidget):
         self.schedule_arrows()
 
     def set_collapsed(self, collapsed: bool) -> None:
-        self._collapsed = bool(collapsed)
+        """Hide or show the recommendations column without moving the letter.
+
+        Hiding the right column reflows the letter and shortens the page, so
+        the scroll area keeps its pixel value and the viewport lands lower in
+        the new document. The row that was at the top of the viewport is
+        restored to the same place (dv-m2t8). When no row straddles the
+        viewport top, there is nothing to re-anchor and the scroll position
+        is left alone (dv-eyav).
+        """
+        collapsed = bool(collapsed)
+        if collapsed == self._collapsed:
+            return
+        anchor = self._scroll_anchor()
+        self._collapsed = collapsed
         self._sidebar_card.setVisible(not self._collapsed)
         self._collapse_show.setVisible(self._collapsed)
         self._set_active(None)
         self.schedule_arrows()
+        if anchor is not None:
+            # Hiding the column widens the letter, which rewraps every
+            # AutoText and changes row heights over several event-loop turns.
+            # A single singleShot(0) lands before that settles, so re-anchor
+            # for as long as the row positions keep moving (dv-8l9j).
+            self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
+            generation = self._scroll_generation
+            self._owned_timer(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
+
+    def _settle_anchor(
+        self,
+        anchor: tuple[Any, QWidget],
+        generation: int,
+        attempts: int,
+        previous: tuple[tuple[int, int], ...] | None = None,
+    ) -> None:
+        """Re-apply the scroll anchor until the reflow settles (dv-8l9j).
+
+        The loop stops on its own once two consecutive polls show the same
+        row positions, so a longer (multi-turn) reflow is followed rather
+        than cut off at a fixed attempt count.
+        """
+        if generation != getattr(self, "_scroll_generation", 0) or attempts <= 0:
+            return
+        positions = self._row_positions()
+        if previous is not None and positions == previous:
+            return
+        self._restore_scroll(anchor)
+        self._owned_timer(
+            16, lambda: self._settle_anchor(anchor, generation, attempts - 1, positions)
+        )
+
+    def _scroll_area(self) -> QScrollArea | None:
+        """Return the page scroll area this composer lives in, if any."""
+        node = self.parentWidget()
+        while node is not None:
+            if isinstance(node, QScrollArea):
+                return node
+            node = node.parentWidget()
+        return None
+
+    def _scroll_anchor(self) -> tuple[Any, QWidget] | None:
+        """(scrollbar, row) for the row at the top of the viewport.
+
+        Everything is measured in the viewport's coordinates: it is the one
+        widget both the rows and the viewport top can be mapped into. Only a
+        row that straddles the viewport top (``y <= 0 <= y + height``) can
+        be re-anchored at it; a row that starts below the top is not an
+        anchor, or restoring would scroll the view down to it (dv-eyav).
+        """
+        area = self._scroll_area()
+        if area is None:
+            return None
+        viewport = area.viewport()
+        bar = area.verticalScrollBar()
+        best: tuple[Any, QWidget] | None = None
+        best_y = 0
+        for row in self._rows.values():
+            if not row.isVisible() or not viewport.isAncestorOf(row):
+                continue
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            if y > 0 or y + row.height() <= 0:
+                continue
+            if best is None or y < best_y:
+                best, best_y = (bar, row), y
+        return best
+
+    def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
+        """Put the anchored row back at the top of the viewport.
+
+        A row that starts below the viewport top is not at the top, and
+        scrolling the view down to force it there would move the view down
+        (dv-eyav), so the view is left alone for such a row.
+        """
+        bar, row = anchor
+        try:
+            area = self._scroll_area()
+            viewport = area.viewport() if area is not None else None
+            if viewport is None or not viewport.isAncestorOf(row):
+                return
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            if y > 0:
+                return
+            if y:
+                bar.setValue(max(0, bar.value() + y))
+        except Exception:
+            pass
+
+    def _row_positions(self) -> tuple[tuple[int, int], ...]:
+        """Per-row ``(y in content coordinates, height)``.
+
+        A row's viewport y shifts with the scrollbar value, so the
+        scroll-independent position is ``y_viewport + scrollbar value``.
+        The settle loop compares these to see whether the reflow
+        (AutoText re-wraps) has settled.
+        """
+        area = self._scroll_area()
+        if area is None:
+            return ()
+        viewport = area.viewport()
+        bar = area.verticalScrollBar()
+        positions: list[tuple[int, int]] = []
+        for row in self._rows.values():
+            if not row.isVisible() or not viewport.isAncestorOf(row):
+                continue
+            y = row.mapTo(viewport, QPoint(0, 0)).y()
+            positions.append((y + bar.value(), row.height()))
+        return tuple(positions)
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -701,7 +847,7 @@ class ResponseComposer(QWidget):
         self._arrows.set_links(links)
 
     def schedule_arrows(self) -> None:
-        QTimer.singleShot(0, self._sync_arrows)
+        self._owned_timer(0, self._sync_arrows)
 
     def _sync_arrows(self) -> None:
         self._update_arrow_links()

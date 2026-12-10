@@ -27,7 +27,7 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QHBoxLayout,
+    QFrame,
     QVBoxLayout,
     QWidget,
 )
@@ -37,12 +37,13 @@ from ui import theme as _theme
 from ui.i18n import t
 from ui.theme import role
 from ui.widgets import (
+    SEARCH_DEBOUNCE_MS,
     make_action_button,
-    make_page_heading,
+    make_card,
     make_plain_text_view,
     make_refresh_button,
     make_search_field,
-    make_text_label,
+    make_severity_legend,
     set_icon,
     set_sheet,
 )
@@ -63,28 +64,38 @@ class LogPage(QWidget):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
 
-        # Shared page-heading contract (HeadlineLG theme token) — the title
-        # sits on its own row like Settings/Review configuration/About, and
-        # the controls live in the toolbar row below it.
-        title, _subtitle = make_page_heading(t("log.title"))
-        layout.addWidget(title)
-
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        # Severity legend: ordinary text, not badges (dv-wp1). Colour is
-        # the only decoration - no uppercase, tracking, weight or pill -
-        # so the row reads as the key it is, matching the lnav-style log
-        # where severity lives in the words' colour alone.
-        legend = QHBoxLayout()
-        legend.setSpacing(14)
-        for text, colour, tip in (
-            (t("log.err_chip"), "TEXT_DANGER", t("log.err_tip")),
-            (t("log.warn_chip"), "STATE_WARNING_GRAPHIC", t("log.warn_tip")),
-            (t("log.expected_chip"), "TEXT_MUTED", t("log.expected_tip")),
-            (t("log.plain_chip"), "TEXT_MUTED", t("log.plain_tip")),
-        ):
-            legend.addWidget(make_text_label(text, color=colour, tip=tip, selectable=True))
-        header.addLayout(legend)
+        # The card carries the page heading: its title is the page title
+        # (one HeadlineLG token per page), and the controls live in the
+        # card's header bar below it (dv-z9f5).
+        card, body, card_title, header = make_card(t("log.title"))
+        self._card = card
+        # The card title keeps the one HeadlineLG token for this page.
+        card_title.setObjectName("HeadlineLG")
+        # The card header band wears the shared tint, not a raw hex,
+        # and stays in step with a live theme switch (dv-q4lc).
+        top = card.findChild(QFrame, "CardTopBar")
+        if top is not None:
+            set_sheet(
+                top,
+                "band",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#CardTopBar",
+                edge="bottom",
+            )
+        # Severity legend: one QLabel with rich-text spans, one colour
+        # per severity (dv-fzwl). Ordinary text, not badges (dv-wp1):
+        # colour is the only decoration - no uppercase, tracking, weight
+        # or pill - so the row reads as the key it is.
+        legend = make_severity_legend(
+            (
+                (t("log.err_chip"), "STATE_ERROR_GRAPHIC"),
+                (t("log.warn_chip"), "STATE_WARNING_GRAPHIC"),
+                (t("log.expected_chip"), "TEXT_MUTED"),
+                (t("log.plain_chip"), "TEXT_MUTED"),
+            )
+        )
+        header.addWidget(legend)
         header.addStretch(1)
         # Search box: filter visible lines (case-insensitive substring).
         # Standard search field — same 36px box + 13px text as the
@@ -111,22 +122,24 @@ class LogPage(QWidget):
         refresh_btn.setAccessibleName(t("log.refresh_a11y"))
         refresh_btn.clicked.connect(self._refresh)
         header.addWidget(refresh_btn)
-        layout.addLayout(header)
 
         # The log body: the kit's read-only plain-text view (mono face, the
         # standard input chrome) - the highlighter paints the tokens.
         self._view = make_plain_text_view(t("log.placeholder"))
         self._highlighter = LogHighlighter(self._view.document())
-        layout.addWidget(self._view, 1)
+        body.addWidget(self._view, 1)
+        layout.addWidget(card, 1)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(800)
         self._last_len = 0
-        # Debounce search: re-filter at most every 200 ms (matches dashboard).
+        # Debounce search: re-filter at most every SEARCH_DEBOUNCE_MS
+        # (dv-zazk). One number shared with the file-manifest filter; each
+        # field still owns its own single-shot timer.
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
-        self._search_debounce.setInterval(200)
+        self._search_debounce.setInterval(SEARCH_DEBOUNCE_MS)
         self._search_debounce.timeout.connect(self._refresh)
 
     def showEvent(self, event: QShowEvent) -> None:

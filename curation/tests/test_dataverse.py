@@ -698,6 +698,7 @@ def test_fetch_allowed_labels_shared_single_call(monkeypatch: pytest.MonkeyPatch
 
     def fake_allowed(self: Any, identifier: str) -> list[str]:
         calls.append(identifier)
+        self._last_allowed_got_200 = True
         return ["X", "Y"] if identifier == "pid-2" else []
 
     monkeypatch.setattr(DataverseClient, "get_allowed_curation_labels", fake_allowed)
@@ -718,6 +719,7 @@ def test_fetch_allowed_labels_shared_bounds_attempts(monkeypatch: pytest.MonkeyP
 
     def fake_allowed_labels(self: Any, pid: str) -> list[str]:
         calls.append(pid)
+        self._last_allowed_got_200 = True
         return []
 
     monkeypatch.setattr(
@@ -736,7 +738,9 @@ def test_fetch_allowed_labels_shared_bounds_attempts(monkeypatch: pytest.MonkeyP
 def test_allowed_labels_disk_cache_roundtrip(tmp_path: Path) -> None:
     from curation.client import caches as _dc
 
-    _dc._ALLOWED_LABELS_CACHE.pop(("https://demo.test", "mcmaster"), None)
+    _dc._ALLOWED_LABELS_CACHE.pop(
+        _dc.allowed_labels_cache_key("https://demo.test", "mcmaster"), None
+    )
     write_allowed_labels_cache(tmp_path, "https://demo.test", "mcmaster", ["A", "B"])
     # composite key + sub-collection sharing + memory warming
     assert read_allowed_labels_cache(tmp_path, "https://demo.test", "mcmaster") == ["A", "B"]
@@ -747,7 +751,7 @@ def test_allowed_labels_disk_cache_roundtrip(tmp_path: Path) -> None:
     import json as _json
 
     raw = _json.loads((tmp_path / "curation_labels.json").read_text(encoding="utf-8"))
-    slot = raw["https://demo.test|mcmaster"]
+    slot = raw[_dc._allowed_labels_disk_key("https://demo.test", "mcmaster")]
     assert slot.get("probed") is True
     assert slot.get("v") == 2
     # legacy bare-instance key is adopted when stamped at v2 …
@@ -759,18 +763,23 @@ def test_allowed_labels_disk_cache_roundtrip(tmp_path: Path) -> None:
                     "collection": "mcmaster",
                     "probed": True,
                     "v": 2,
+                    "fetched_at": __import__("time").time(),
                 }
             }
         )
     )
-    _dc._ALLOWED_LABELS_CACHE.pop(("https://legacy.test", "mcmaster"), None)
+    _dc._ALLOWED_LABELS_CACHE.pop(
+        _dc.allowed_labels_cache_key("https://legacy.test", "mcmaster"), None
+    )
     assert read_allowed_labels_cache(tmp_path, "https://legacy.test", "mcmaster") == ["L"]
     # … but an unstamped (pre-probe-once) slot reads as unknown so the
     # collection gets one fresh discovery round
     (tmp_path / "curation_labels.json").write_text(
         _json.dumps({"https://legacy.test": {"labels": ["L"], "collection": "mcmaster"}})
     )
-    _dc._ALLOWED_LABELS_CACHE.pop(("https://legacy.test", "mcmaster"), None)
+    _dc._ALLOWED_LABELS_CACHE.pop(
+        _dc.allowed_labels_cache_key("https://legacy.test", "mcmaster"), None
+    )
     assert read_allowed_labels_cache(tmp_path, "https://legacy.test", "mcmaster") is None
     # … and so does a v1 stamp written from the filter union rather than
     # a probe (probed without v2 carries no discovery guarantee)
@@ -779,7 +788,9 @@ def test_allowed_labels_disk_cache_roundtrip(tmp_path: Path) -> None:
             {"https://legacy.test": {"labels": ["L"], "collection": "mcmaster", "probed": True}}
         )
     )
-    _dc._ALLOWED_LABELS_CACHE.pop(("https://legacy.test", "mcmaster"), None)
+    _dc._ALLOWED_LABELS_CACHE.pop(
+        _dc.allowed_labels_cache_key("https://legacy.test", "mcmaster"), None
+    )
     assert read_allowed_labels_cache(tmp_path, "https://legacy.test", "mcmaster") is None
 
 

@@ -46,7 +46,7 @@ audience: all                # curator | developer | contributor | all
 | `label` | string | Dataset title, from the inventory / detail header |
 | `engine_version` | string | Engine package version (`engine.__version__`) recorded when the report was produced; a schema change is not guarded separately |
 | `timestamp` | string | ISO-8601 UTC production time (`datetime.now(UTC).isoformat()`) |
-| `dataset_checks` | list of `CheckResult` | Whole-dataset findings: extension census (`inventory.extensions` + `zero_byte`/`executables`/`system_junk`), access restrictions (`inventory.restricted_files`/`inventory.embargoed_files` — file names, embargo dates, terms of access) and the no-automated-check hint (`inventory.unchecked_types`) |
+| `dataset_checks` | list of `CheckResult` | Whole-dataset findings: extension census (`inventory.extensions` + `zero_byte`/`executables`/`system_junk`), access restrictions (`inventory.restricted_files` / `inventory.embargoed_files` — file names and embargo dates), the terms-of-access assessments (`sensitivity.restricted-terms` / `sensitivity.embargoed-files`) and the no-automated-check hint (`inventory.unchecked_types`) |
 | `files` | list of `FileEntry` | One entry per staged file (path relative POSIX, size_bytes, mime_type). Empty `checks` = no check applied or file skipped. Which list a finding lands in follows the check's declared scope (`dataset` → `dataset_checks`, `file` → that file's `checks`), never its extensions. `files[]` feeds the File checks section (folder → file → check tree); `dataset_checks` feeds Dataset checks. The two sections never repeat a finding, and each summary counts its own list only. |
 
 ## FileEntry and CheckResult fields
@@ -96,9 +96,9 @@ Always-emit: when a module runs, it emits exactly one `CheckResult` per owned ch
 | `inventory.*` | `inventory.extensions`, `inventory.zero_byte`, `inventory.executables`, `inventory.system_junk`, `inventory.restricted_files`, `inventory.embargoed_files`, `inventory.unchecked_types` | dataset-level |
 | `format.<format>.*` | `format.csv.structure`, `format.gpkg.layers`, `format.pdf.text`, `format.secrets` | per-file |
 | `metadata.*` | `metadata.var_coverage`, `metadata.readme_sections` | dataset-level |
-| `sensitivity.*` | `sensitivity.human-participants`, `sensitivity.indigenous-data`, `sensitivity.restricted-terms`, `sensitivity.consent-reb`, `sensitivity.identifier-risk` | dataset-level |
+| `sensitivity.*` | `sensitivity.human-participants`, `sensitivity.indigenous-data`, `sensitivity.restricted-terms`, `sensitivity.embargoed-files`, `sensitivity.consent-reb`, `sensitivity.identifier-risk` | dataset-level |
 
-Registered checks live in `engine/checks/__init__.py:registry` (24 modules, one family ID each). `engine/runner.py:list_planned_checks` enumerates IDs before execution — shown in the **Automated checks** card as planned badges, then as results. The literal registry index, with module and scope for each family ID, is in [Checks reference](checks.md#check-id-index).
+Registered checks live in `engine/checks/__init__.py:registry` (25 modules, one family ID each). `engine/runner.py:list_planned_checks` enumerates IDs before execution — shown in the **Automated checks** card as planned badges, then as results. The literal registry index, with module and scope for each family ID, is in [Checks reference](checks.md#check-id-index).
 
 ## Serialization and export
 

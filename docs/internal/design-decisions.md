@@ -27,7 +27,7 @@ A condensed record of the decisions that shaped the current shape. The full hist
 | 2026-11-13 | Entry-correctness rules (`looks_correct`) added with fail-closed semantics; review configuration gained a Check picker and an entry-checks panel. |
 | 2026-11-16 | Velopack replaced the earlier installer plan; user-editable files moved to `%APPDATA%`; the curation core was consolidated under `curation/`. |
 | 2026-11-16 | One name and one build: the app, the artefact, the installer and the distribution all say Dataverse Docent; the two-variant build was removed. |
-| 2026-11-17 | The dataset detail module was split into a facade over ten section modules sharing one typed contract; the queue painting window and enrichment cap were measured and confirmed. |
+| 2026-11-17 | The dataset detail module was split into a facade over twelve section modules sharing one typed contract; the queue painting window and enrichment cap were measured and confirmed. |
 | 2026-11-19 | Every check now declares its scope; the Python floor was made 3.11 everywhere; dependency floors were aligned with what ships. |
 | 2026-11-20 | All application code moved to full strict type checking with only tests relaxed; documentation moved from hand-authored HTML to a Markdown tree built by Zensical and configured for GitHub Pages. |
 | 2026-11-23 | The docs were rewritten into Diátaxis quadrants with TGDP templates, and the old HTML tree was retired. |

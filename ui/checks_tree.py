@@ -343,6 +343,17 @@ def _folder_summaries(model: QStandardItemModel) -> None:
             model.item(r, 3).setText(t("status.folder.count", total=total))
 
 
+def empty_tree_model() -> QStandardItemModel:
+    """Return the zero-file placeholder: the column titles, no rows (dv-t5b7 part B).
+
+    Every "no files" path in the manifest - no staged directory, a failed or
+    unreadable file list, a version with genuinely zero files - shows this
+    same shell. One helper so the placeholder cannot drift from the real
+    model's columns.
+    """
+    return build_tree_model([], None)
+
+
 def build_tree_model(
     rows: list[tuple[str, int, str, str]] | None,
     report: Any = None,

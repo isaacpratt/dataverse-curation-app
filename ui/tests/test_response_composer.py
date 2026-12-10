@@ -313,24 +313,27 @@ def test_activating_a_card_links_card_and_row(composer: Any) -> None:
 
 
 def test_empty_letter_explains_itself(qapp: Any) -> None:
-    """Three empty letters, three captions - never a blank card."""
+    """Two empty letters share the block; waiting for metadata is a caption."""
     from ui.dataset.response_composer import ResponseComposer
 
     widget = ResponseComposer()
     widget.set_waiting(True)
-    assert widget._empty.isVisibleTo(widget)
-    assert "metadata" in widget._empty.text()
+    # Loading is not an empty state: it says what is happening.
+    assert widget._waiting_hint.isVisibleTo(widget)
+    assert not widget._empty.isVisibleTo(widget)
+    assert "metadata" in widget._waiting_hint.text()
 
     widget.set_data([], ruleset={})
     assert widget._empty.isVisibleTo(widget)
-    assert "nothing to ask" in widget._empty.text()
+    assert not widget._waiting_hint.isVisibleTo(widget)
+    assert "nothing to ask" in widget._empty.body_label.text()
 
     widget.set_data([_section("title")], ruleset={})
     assert not widget._empty.isVisibleTo(widget)
 
     widget._on_card_toggled("title", False)
     assert widget._empty.isVisibleTo(widget)
-    assert "Switch one on" in widget._empty.text()
+    assert "Switch one on" in widget._empty.body_label.text()
     widget.deleteLater()
     qapp.processEvents()
 
@@ -363,3 +366,184 @@ def test_auto_text_grows_with_its_paragraph(qapp: Any) -> None:
     host.close()
     host.deleteLater()
     qapp.processEvents()
+
+
+def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
+    """A row must be parented before it is shown (dv-9kbg).
+
+    A parentless row that is shown first paints for one frame as a top-level
+    window at the default geometry - the flicker seen when the Response page
+    opens. Rebuilding the rows must never produce a top-level ResponseRow.
+    """
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QWidget
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    tops: list[int] = []
+
+    class _Watch(QObject):
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+            if (
+                event.type() == QEvent.Type.Show
+                and isinstance(obj, QWidget)
+                and type(obj).__name__ == "ResponseRow"
+                and obj.parentWidget() is None
+            ):
+                tops.append(id(obj))
+            return False
+
+    watch = _Watch()
+    qapp.installEventFilter(watch)
+    widget = ResponseComposer()
+    try:
+        widget.set_data(
+            [
+                _section("title", message="A title is required."),
+                _section("description", field="Description", message="Add a description."),
+                _section("format", kind="filecheck", field="a.csv", message="a.csv is bad."),
+            ],
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        widget.resize(1100, 700)
+        widget.show()
+        for _ in range(3):
+            qapp.processEvents()
+        # Rebuild as a re-run does.
+        for _ in range(3):
+            widget._rebuild_rows()
+            for _ in range(3):
+                qapp.processEvents()
+        assert tops == [], f"{len(tops)} row(s) were shown as top-level windows"
+    finally:
+        qapp.removeEventFilter(watch)
+        widget.close()
+        widget.deleteLater()
+        qapp.processEvents()
+
+
+def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
+    """Hiding the findings column must not move the letter (dv-8l9j).
+
+    Hiding the column widens the letter and rewraps every paragraph, which
+    changes row heights for several event-loop turns. The row that was at the
+    top of the viewport must still be there once the reflow settles.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    sections = [
+        _section(
+            f"s{index}",
+            field=f"Field {index}",
+            message=(
+                "A paragraph long enough to wrap over several lines when the "
+                "letter is narrow, so the column has real height. " * 4
+            ),
+        )
+        for index in range(14)
+    ]
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    try:
+        composer.set_data(
+            sections,
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        scroll.setWidget(composer)
+        scroll.resize(900, 520)
+        scroll.show()
+        for _ in range(5):
+            qapp.processEvents()
+        bar = scroll.verticalScrollBar()
+        target = composer._rows["s7"]
+        # Put the target row's top at the viewport's top.
+        bar.setValue(bar.value() + target.mapTo(scroll.viewport(), QPoint(0, 0)).y())
+        QTest.qWait(50)
+        anchor = composer._scroll_anchor()
+        assert anchor is not None
+        anchored = anchor[1]
+        assert anchored is target
+        composer.set_collapsed(True)
+        # Wait for the reflow and the re-anchor to settle: the row must be
+        # back at the viewport top and stay there. A fixed wait cannot do
+        # this, because the reflow spans several event-loop turns and the
+        # settle loop re-anchors on its own timer.
+        at_top = False
+        for _ in range(500):
+            y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+            if abs(y) > 2:
+                at_top = False
+            elif at_top:
+                break
+            else:
+                at_top = True
+            QTest.qWait(10)
+            qapp.processEvents()
+        y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+        assert abs(y) <= 2, f"anchored row moved {y}px after collapsing"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
+    """With the viewport top above the first row, toggling must not scroll.
+
+    No row straddles the viewport top, so there is no anchor to restore:
+    collapsing (and expanding again) must leave the scrollbar alone.
+    """
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    sections = [
+        _section(
+            f"s{index}",
+            field=f"Field {index}",
+            message=(
+                "A paragraph long enough to wrap over several lines when the "
+                "letter is narrow, so the column has real height. " * 4
+            ),
+        )
+        for index in range(14)
+    ]
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    try:
+        composer.set_data(
+            sections,
+            ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        scroll.setWidget(composer)
+        scroll.resize(900, 520)
+        scroll.show()
+        for _ in range(5):
+            qapp.processEvents()
+        bar = scroll.verticalScrollBar()
+        # Natural top: the first row starts below the viewport top.
+        assert composer._scroll_anchor() is None, "no row may straddle the viewport top"
+        value = bar.value()
+        composer.set_collapsed(True)
+        QTest.qWait(400)
+        assert bar.value() == value, f"collapse moved the scroll from {value} to {bar.value()}"
+        composer.set_collapsed(False)
+        QTest.qWait(400)
+        assert bar.value() == value, f"expand moved the scroll from {value} to {bar.value()}"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()

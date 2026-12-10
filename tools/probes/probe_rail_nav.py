@@ -38,7 +38,6 @@ def main() -> int:
     # The rail is present, un-hideable and has both lenses addressable.
     report.check(hasattr(view, "_rail"), "the workflow rail exists")
     report.check(not view._rail.isHidden(), "the rail is visible")
-    report.check(not view._rail.isHidden(), "the rail stays visible (again)")
 
     # The sidebar Sections card and top-bar Sections button are gone.
     for attr in ("_nav_card", "_sections_btn", "_sections_menu", "_sidebar_collapse_btn"):
@@ -51,6 +50,10 @@ def main() -> int:
         view.close()
         return report.finish()
     report.check(not toggle.isHidden(), "the sidebar toggle is visible")
+    report.check(
+        not toggle.text() and bool(toggle.toolTip()) and bool(toggle.accessibleName()),
+        "the sidebar toggle is icon-only with a tooltip and accessible name",
+    )
 
     # Fold the sidebar: the log stays in the sidebar (hidden with it);
     # the rail stays.
@@ -60,6 +63,14 @@ def main() -> int:
         app.processEvents()
     report.check(view._side_scroll.isHidden(), "the sidebar folds via the toggle")
     report.check(not view._rail.isHidden(), "the rail is visible while folded")
+    report.check(
+        toggle.parentWidget() is view._rail_toggle_host and not view._scroll.isAncestorOf(toggle),
+        "the folded toggle is pinned in the rail band, outside the scrolling column",
+    )
+    view._scroll.verticalScrollBar().setValue(view._scroll.verticalScrollBar().maximum())
+    for _ in range(4):
+        app.processEvents()
+    report.check(toggle.isVisible(), "the folded toggle stays visible after scrolling")
     log_card = getattr(view, "_dataset_log_card", None)
     if log_card is not None:
         found_in_main = any(
@@ -77,6 +88,20 @@ def main() -> int:
         app.processEvents()
     report.check(not view._side_scroll.isHidden(), "the sidebar unfolds via the toggle")
     report.check(not view._rail.isHidden(), "the rail is visible while unfolded")
+    corner = getattr(view, "_tab_corner", None)
+    report.check(
+        corner is not None
+        and view._side_tabs.cornerWidget() is corner
+        and toggle.parentWidget() is corner,
+        "the unfolded toggle rides in an inset wrapper in the tab corner",
+    )
+    if corner is not None:
+        margins = corner.layout().contentsMargins()
+        report.check(
+            (margins.left(), margins.top(), margins.right(), margins.bottom()) == (0, 6, 8, 0),
+            "the tab-corner wrapper clears the card's top-right border arc",
+            f"margins={(margins.left(), margins.top(), margins.right(), margins.bottom())}",
+        )
 
     view.close()
     return report.finish()

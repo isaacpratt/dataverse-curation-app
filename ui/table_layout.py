@@ -86,8 +86,12 @@ class TableLayout:
         self.view = view
         self.autosave = autosave
         self._depth = 0
-        # The construction view: what "reset" restores to.
-        self.snapshot = snapshot_table_view(header)
+        # The construction view: what "reset" restores to. Captured lazily:
+        # a controller created before the view has columns (count == 0)
+        # would otherwise pin an empty widths list forever and reset()
+        # would silently do nothing.
+        self.snapshot = self._capture_snapshot()
+        self._snapshot_pending = not bool(self.snapshot.get("widths"))
         # Keep the controller alive as long as the header: a view that
         # forgets to store it would otherwise lose the connection -- and
         # with it the persistence.
@@ -115,6 +119,29 @@ class TableLayout:
                 header.sortIndicatorChanged.connect(self._on_layout_changed)
             except Exception:
                 pass
+
+    def _capture_snapshot(self) -> dict[str, Any]:
+        """Snapshot the header, but only once it has columns."""
+        try:
+            if self.header.count() <= 0:
+                return {}
+        except Exception:
+            return {}
+        snap = snapshot_table_view(self.header)
+        return snap if isinstance(snap, dict) else {}
+
+    def _maybe_capture_snapshot(self) -> None:
+        """Pin the construction snapshot once the header has columns.
+
+        Deferred to the first restore/reset so the captured widths are the
+        fitted construction view, not a pre-model zero-column header.
+        """
+        if not self._snapshot_pending:
+            return
+        snap = self._capture_snapshot()
+        if snap.get("widths"):
+            self.snapshot = snap
+            self._snapshot_pending = False
 
     # -- user gestures -----------------------------------------------------
     def _on_layout_changed(self, *_args: Any) -> None:
@@ -152,6 +179,7 @@ class TableLayout:
         Returns True when a saved layout was applied — the caller then
         skips its content auto-fit so the user's layout wins.
         """
+        self._maybe_capture_snapshot()
         with self.suppressed():
             try:
                 return bool(
@@ -167,6 +195,7 @@ class TableLayout:
         entry is cleared, so the reset survives a restart; the next user
         gesture persists the new layout again.
         """
+        self._maybe_capture_snapshot()
         with self.suppressed():
             try:
                 clear_table_state(self.workspace, self.key)

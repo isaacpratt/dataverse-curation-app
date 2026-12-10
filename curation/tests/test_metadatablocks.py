@@ -121,11 +121,12 @@ def test_parse_block_display_names() -> None:
     assert parse_metadatablock_display_names({}) == {}
 
 
-def test_fetch_skips_empty_memory_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    """[] in memory means 'fetch failed' — refetch, don't serve it."""
+def test_fetch_reuses_successful_empty_memory_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful empty catalog is cached; failures raise before caching."""
     from curation import client as _dc
+    from curation.client import caches as _caches
 
-    monkeypatch.setattr(_dc, "_METADATABLOCKS_MEMO", {})
+    monkeypatch.setattr(_caches, "_METADATABLOCKS_MEMO", {})
     set_cached_metadata_fields("https://empty.invalid", [])
     calls: list[str] = []
 
@@ -138,21 +139,15 @@ def test_fetch_skips_empty_memory_cache(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(_dc.DataverseClient, "_get_json", fake_json)
     client = _dc.DataverseClient("https://empty.invalid", "tok")
     fields = client.fetch_metadata_field_catalog()
-    assert calls, "empty memory cache must trigger a refetch"
-    assert fields == [
-        {
-            "block": "citation",
-            "field": "title",
-            "label": "Title",
-            "block_label": "Citation Metadata",
-        }
-    ]
+    assert calls == []
+    assert fields == []
 
 
 def test_fetch_attaches_block_labels(monkeypatch: pytest.MonkeyPatch) -> None:
     from curation import client as _dc
+    from curation.client import caches as _caches
 
-    monkeypatch.setattr(_dc, "_METADATABLOCKS_MEMO", {})
+    monkeypatch.setattr(_caches, "_METADATABLOCKS_MEMO", {})
 
     def fake_json(self: Any, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         if path == "/api/metadatablocks":

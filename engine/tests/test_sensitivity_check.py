@@ -51,16 +51,17 @@ class TestAssessmentFields:
 
 
 class TestSkeleton:
-    def test_emits_all_five_ids(self):
+    def test_emits_all_six_ids(self):
         results = SensitivityCheck().run_dataset([], {})
         assert {r.check_id for r in results} == set(QUESTION_IDS)
 
-    def test_q1_to_q3_not_scanned(self):
+    def test_q1_to_q3b_not_scanned(self):
         results = {r.check_id: r for r in SensitivityCheck().run_dataset([], {})}
         for qid in (
             "sensitivity.human-participants",
             "sensitivity.indigenous-data",
             "sensitivity.restricted-terms",
+            "sensitivity.embargoed-files",
         ):
             assert results[qid].band == BAND_NOT_SCANNED
             assert results[qid].score is None

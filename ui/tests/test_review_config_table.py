@@ -15,10 +15,28 @@ editing".
 import copy
 from typing import Any
 
+import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QComboBox
 
 LEVEL_COLUMN = 1
 CHECK_COLUMN = 2
+
+
+def _flush_deletes(qapp) -> None:
+    """Run the deferred deletes a closed editor leaves behind."""
+    qapp.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture(autouse=True)
+def _close_rule_editor(win, qapp):
+    """Leave no delegate editor open for the next test in the shared window."""
+    yield
+    rc = getattr(win, "_review_config", None)
+    if rc is not None:
+        rc._close_cell_editor()
+        _flush_deletes(qapp)
 
 
 def _pump(qapp, rounds: int = 3) -> None:
@@ -51,9 +69,15 @@ def _first_row(rc: Any):
     raise AssertionError("the rules table has no field row")
 
 
-def _cells(rc: Any, item: Any):
-    """(level combo, check combo) of one row, through their cell hosts."""
-    return rc._cell_combo(item, LEVEL_COLUMN), rc._cell_combo(item, CHECK_COLUMN)
+def _open(rc: Any, item: Any, column: int):
+    """Open the delegate editor on one cell and return the live dropdown.
+
+    dv-qxpu: a cell has no dropdown until it is edited, so tests that read
+    or write a cell's value go through the same editor the user gets.
+    """
+    combo = rc._open_cell_editor(item, column)
+    assert isinstance(combo, QComboBox), f"opening column {column} made no editor"
+    return combo
 
 
 # -- the shape ---------------------------------------------------------------
@@ -81,20 +105,23 @@ def test_no_user_column_sizing_is_left_to_reset(win, qapp):
 
 
 def test_both_dropdowns_are_centred_in_the_row(win, qapp):
-    from ui.review_config import _CELL_V_MARGIN
+    from ui.review_config import _CELL_H_MARGIN, _CELL_V_MARGIN
 
     rc = _review(win, qapp)
+    tree = rc._field_tree
     item = _first_row(rc)
     for column in (LEVEL_COLUMN, CHECK_COLUMN):
-        host = rc._field_tree.itemWidget(item, column)
-        combo = rc._cell_combo(item, column)
-        assert isinstance(combo, QComboBox)
+        combo = _open(rc, item, column)
+        rect = tree.visualRect(tree.indexFromItem(item, column))
         assert combo.height() == 32
-        above = combo.geometry().top()
-        below = host.height() - (combo.geometry().top() + combo.height())
+        above = combo.geometry().top() - rect.top()
+        below = rect.bottom() - combo.geometry().bottom()
+        left = combo.geometry().left() - rect.left()
+        right = rect.right() - combo.geometry().right()
         assert above == below == _CELL_V_MARGIN, (
             f"column {column}: {above}px above, {below}px below"
         )
+        assert left == right == _CELL_H_MARGIN, f"column {column}: {left}px left, {right}px right"
 
 
 def test_the_table_fits_without_a_horizontal_scrollbar(win, qapp):
@@ -148,9 +175,8 @@ def _restore(rc: Any, snapshot: Any):
 def test_a_new_row_is_unchecked_with_a_hidden_params_panel(win, qapp):
     rc, snapshot, item = _with_field_row(win, qapp)
     try:
-        level, check = _cells(rc, item)
-        assert level.currentData() == "unchecked"
-        assert check.currentData() == "nonempty"
+        assert _open(rc, item, LEVEL_COLUMN).currentData() == "unchecked"
+        assert _open(rc, item, CHECK_COLUMN).currentData() == "nonempty"
         assert rc._params_panel.isHidden()
     finally:
         _restore(rc, snapshot)
@@ -159,7 +185,7 @@ def test_a_new_row_is_unchecked_with_a_hidden_params_panel(win, qapp):
 def test_the_level_column_writes_the_rules_level(win, qapp):
     rc, snapshot, item = _with_field_row(win, qapp)
     try:
-        level, _check = _cells(rc, item)
+        level = _open(rc, item, LEVEL_COLUMN)
         level.setCurrentIndex(level.findData("required"))
         rules = rc._current_ruleset().get("field_rules") or []
         rule = next(
@@ -186,13 +212,15 @@ def test_the_level_column_writes_the_rules_level(win, qapp):
 def test_the_check_column_writes_the_handler_and_seeds_params(win, qapp):
     rc, snapshot, item = _with_field_row(win, qapp)
     try:
-        level, check = _cells(rc, item)
         # On an unchecked row there is no rule to re-point at.
+        check = _open(rc, item, CHECK_COLUMN)
         check.setCurrentIndex(check.findData("looks_correct"))
         assert check.currentData() == "nonempty", "the pick reverts"
         assert rc._row_data(item).get("handler") == "nonempty"
 
+        level = _open(rc, item, LEVEL_COLUMN)
         level.setCurrentIndex(level.findData("required"))
+        check = _open(rc, item, CHECK_COLUMN)
         check.setCurrentIndex(check.findData("looks_correct"))
         rule = next(
             r
@@ -201,11 +229,53 @@ def test_the_check_column_writes_the_handler_and_seeds_params(win, qapp):
         )
         assert rule["handler"] == "looks_correct"
         assert rule["params"] == {"not_common_placeholders": True}
-        # Both dropdowns and the row itself now point at that rule.
+        # The row and the live editor now point at that rule.
         assert rc._row_data(item)["handler"] == "looks_correct"
-        assert level.property("handler") == "looks_correct"
         assert check.property("handler") == "looks_correct"
         assert not rc._params_panel.isHidden()
+    finally:
+        _restore(rc, snapshot)
+
+
+def test_editors_are_built_one_at_a_time_and_change_the_same_rule(win, qapp):
+    """dv-qxpu: no per-row combos; the editor edits the row's own rule."""
+    rc, snapshot, item = _with_field_row(win, qapp)
+    tree = rc._field_tree
+    try:
+        for row in rc._iter_rows():
+            for column in (LEVEL_COLUMN, CHECK_COLUMN):
+                assert tree.itemWidget(row, column) is None
+                assert rc._cell_combo(row, column) is None
+
+        level = _open(rc, item, LEVEL_COLUMN)
+        assert rc._cell_combo(item, LEVEL_COLUMN) is level
+        visible = [c for c in tree.viewport().findChildren(QComboBox) if c.isVisible()]
+        assert visible == [level], "one cell, one editor"
+
+        # Moving to the other column releases the first editor.
+        check = _open(rc, item, CHECK_COLUMN)
+        assert rc._cell_combo(item, LEVEL_COLUMN) is None
+        assert rc._cell_combo(item, CHECK_COLUMN) is check
+
+        level = _open(rc, item, LEVEL_COLUMN)
+        level.setCurrentIndex(level.findData("required"))
+        _pump(qapp)
+        _open(rc, item, CHECK_COLUMN)  # release the editor that made the rule
+        level = _open(rc, item, LEVEL_COLUMN)
+        assert level.currentData() == "required", "a fresh editor reads the row's rule"
+        level.setCurrentIndex(level.findData("optional"))
+        matching = [
+            r
+            for r in rc._current_ruleset().get("field_rules") or []
+            if r.get("block") == "citation" and r.get("field") == "dateOfDeposit"
+        ]
+        assert len(matching) == 1, "reopening the cell never forks the rule"
+        assert matching[0]["level"] == "optional"
+
+        # Released editors are deleted; only the two shared paint faces and
+        # the one live editor remain, not one combo per row per column.
+        _flush_deletes(qapp)
+        assert len(tree.viewport().findChildren(QComboBox)) <= 3
     finally:
         _restore(rc, snapshot)
 
@@ -220,6 +290,9 @@ def test_a_block_heading_can_never_become_the_edited_rule(win, qapp):
     rc._select_row(block_item)
     assert rc._row_data(block_item).get("kind") == "block"
     assert rc._sel_key == "", "a block heading is not a rule"
-    # Nor is there a dropdown to hijack: the heading has no cell widget.
+    # Nor is there a dropdown to hijack: the heading has no cell widget,
+    # and the delegate refuses to build an editor on it.
     assert tree.itemWidget(block_item, LEVEL_COLUMN) is None
     assert tree.itemWidget(block_item, CHECK_COLUMN) is None
+    assert rc._open_cell_editor(block_item, LEVEL_COLUMN) is None
+    assert rc._open_cell_editor(block_item, CHECK_COLUMN) is None

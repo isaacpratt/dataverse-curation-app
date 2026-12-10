@@ -328,12 +328,36 @@ class CrawlWorker(QThread):
         total = len(datasets)
         in_review_n = 0
 
-        def _check_lock(ds: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        def _check_lock(
+            ds: dict[str, Any],
+        ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
+            refusal: dict[str, Any] = {}
             try:
                 flag = bool(client.dataset_in_review(ds.get("persistent_id", "")))
-            except Exception:
+            except Exception as exc:
+                # A failed probe is not evidence of "not in review". 401/403
+                # keeps the classified refusal; anything else (500, transport
+                # failure) is recorded as not readable so the row says the
+                # lock state is unknown instead of silently counting as no.
                 flag = False
-            return ds, flag
+                status = int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
+                if status in (401, 403):
+                    refusal = {
+                        "state": "restricted",
+                        "reason": str(getattr(exc, "refusal_code", "") or "permission_denied"),
+                        "detail": str(getattr(exc, "refusal_detail", "") or ""),
+                        "action": str(getattr(exc, "refusal_action", "") or ""),
+                        "status": status,
+                    }
+                else:
+                    refusal = {
+                        "state": "unreadable",
+                        "reason": "not_readable",
+                        "detail": str(exc),
+                        "action": "",
+                        "status": status,
+                    }
+            return ds, flag, refusal
 
         with ThreadPoolExecutor(max_workers=_POOL_SIZE) as pool:
             futures: list[Any] = [pool.submit(_check_lock, ds) for ds in datasets]
@@ -344,7 +368,11 @@ class CrawlWorker(QThread):
                     for f in futures:
                         f.cancel()
                     return None
-                ds, flag = fut.result()
+                ds, flag, refusal = fut.result()
+                if refusal:
+                    # An unreadable lock endpoint is not a negative review
+                    # result. Keep the row and show the classified auth error.
+                    ds["access"] = refusal
                 if flag:
                     ds["state"] = STATE_IN_REVIEW
                     in_review_n += 1
@@ -480,9 +508,12 @@ class CrawlWorker(QThread):
                         "state": "unreadable",
                         "reason": str(refusal.get("code") or "not_under_curation"),
                         "detail": str(refusal.get("detail") or ""),
+                        "action": str(refusal.get("action") or ""),
                         "status": int(refusal.get("status") or 0),
                     }
-                done_n += 1
+                # `done_n` already counts this future (enumerate start=1);
+                # incrementing again made progress exceed `total` and fired
+                # the every-10 emit at the wrong counts.
                 if done_n % 10 == 0 or done_n == total:
                     self.progress.emit(t("workers.reading_labels", done=done_n, total=total))
                     self._emit_fraction(phase_fraction(PHASE_LABELS, done_n, total))
@@ -514,7 +545,10 @@ class CrawlWorker(QThread):
                 for d in datasets
                 if d.get("persistent_id") and d.get("persistent_id") not in ordered
             ]
-            was_cached = get_cached_allowed_labels(self._base_url, self._subtree) is not None
+            was_cached = (
+                get_cached_allowed_labels(self._base_url, self._subtree, self._api_token)
+                is not None
+            )
             if was_cached:
                 self.progress.emit(t("workers.using_cached_labels"))
             else:
@@ -628,6 +662,77 @@ class CrawlWorker(QThread):
             self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
 
 
+class DownloadPreflightWorker(QThread):
+    """Fetch everything the Download decision needs, off the GUI thread.
+
+    The Download button used to call ``inventory()``, ``verify()``,
+    ``get_guestbook()`` and ``get_current_user()`` synchronously, freezing
+    the window on a slow instance. This worker does those reads (and the
+    local missing-files/verify work) in the background and hands a plain
+    dict back; the approval dialog and its decisions stay on the GUI thread.
+    """
+
+    # {"inventory", "quote", "missing", "fully_staged", "problems",
+    #  "warnings", "guestbook", "account"}
+    finished = Signal(object)
+    error = Signal(str)
+
+    def __init__(
+        self,
+        manager: Any,
+        client: Any,
+        persistent_id: str,
+        guestbook_id: Any = None,
+        guestbook: dict[str, Any] | None = None,
+        account: dict[str, Any] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        register_worker(self)
+        self._manager = manager
+        self._client = client
+        self._pid = persistent_id
+        self._guestbook_id = guestbook_id
+        self._guestbook = guestbook
+        self._account = account or {}
+
+    def run(self) -> None:
+        import traceback
+
+        from curation.download_manager import DownloadManager
+
+        try:
+            inventory = self._manager.inventory(self._pid)
+            quote = DownloadManager.quote_from(inventory, self._pid)
+            missing = self._manager.missing_files(self._pid, inventory)
+            fully_staged = bool(inventory) and not missing
+            problems: list[str] = []
+            warnings: list[str] = []
+            if fully_staged:
+                # verify() hashes every staged file; never on the GUI thread.
+                _ok, problems, warnings = self._manager.verify(self._pid, inventory=inventory)
+            guestbook = self._guestbook
+            account = self._account
+            if not (isinstance(guestbook, dict) and guestbook.get("id")) and self._guestbook_id:
+                guestbook = self._client.get_guestbook(self._guestbook_id) or None
+                if not account:
+                    account = self._client.get_current_user()
+            self.finished.emit(
+                {
+                    "inventory": inventory,
+                    "quote": quote,
+                    "missing": missing,
+                    "fully_staged": fully_staged,
+                    "problems": problems,
+                    "warnings": warnings,
+                    "guestbook": guestbook,
+                    "account": account,
+                }
+            )
+        except Exception as exc:
+            self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
+
+
 class DownloadWorker(QThread):
     progress = Signal(int)
     finished = Signal(Path)
@@ -635,10 +740,18 @@ class DownloadWorker(QThread):
     # Emitted when the curator cancels (or cancel wins a race at the tail
     # of a run) — the UI resets via _on_download_cancelled, never a dialog.
     cancelled = Signal()
-    # Overall download fraction (0..1) for a progress ring. The bundle
-    # size is known up front, so this is determinate; a None target
-    # (unknown size) leaves the ring indeterminate.
+    # Overall download fraction (0..1) for a progress ring. The denominator
+    # is the quote total (the size the curator approved, known up front);
+    # the numerator is a run-wide cumulative byte count across the bundle
+    # and the originals (aggregated in DownloadManager), so the ring is
+    # determinate, monotonic, and clamped to [0, 1]. The closing 1.0 emit
+    # below marks completion. A None target (unknown size) leaves the ring
+    # indeterminate.
     progressFraction = Signal(float)
+    # Post-download checksum verification, run on this worker (never the GUI
+    # thread): (ok, problems, warnings). Emitted before `finished`, while the
+    # worker is still alive; the UI deletes the worker on `finished`.
+    verified = Signal(bool, list, list)
 
     def __init__(
         self,
@@ -668,7 +781,7 @@ class DownloadWorker(QThread):
     def _stop_requested(self) -> bool:
         return self._cancel_requested or self.isInterruptionRequested()
 
-    def run(self) -> None:
+    def run(self) -> None:  # noqa: C901 - one worker run with post-download verify
         import traceback
 
         from curation.client import DownloadCancelled
@@ -679,7 +792,10 @@ class DownloadWorker(QThread):
             if self._stop_requested():
                 self.cancelled.emit()
                 return
-            # Bundle size up front makes the ring determinate.
+            # The approved quote total makes the ring determinate. `n` is a
+            # run-wide cumulative byte count (bundle + originals), aggregated
+            # by the download manager, so it never runs backwards across
+            # streams; the fraction is clamped and ends at the emit(1.0) below.
             try:
                 quote = mgr.quote(self._pid)
                 total_bytes = int(quote.total_size_bytes or 0)
@@ -709,6 +825,24 @@ class DownloadWorker(QThread):
                 return
             try:
                 self.progressFraction.emit(1.0)
+            except Exception:
+                pass
+            # Verify the staged files against the inventory checksums on this
+            # worker thread, before `finished`: the UI drops a `finished`
+            # worker (deleteLater), so a later verify could run on a deleted
+            # thread and its result would never reach the curator. The
+            # inventory is served from the short-lived cache, so this usually
+            # costs no network call.
+            ok: bool = True
+            problems: list[str] = []
+            warnings: list[str] = []
+            try:
+                ok, problems, warnings = mgr.verify(self._pid)
+            except Exception as exc:
+                ok = False
+                problems = [t("detail.download.verify_failed", exc=exc)]
+            try:
+                self.verified.emit(ok, list(problems), list(warnings))
             except Exception:
                 pass
             self.finished.emit(staged)
@@ -967,7 +1101,9 @@ class MetadataBlocksWorker(QThread):
                 cached = read_metadata_fields_cache(self._workspace, self._base_url)
             except Exception:
                 cached = None
-            if cached:
+            if cached is not None:
+                # A successful empty catalog is a valid fresh cache hit; only
+                # None means unknown/stale. Fetch failures raise below.
                 self.finished.emit(cached)
                 return
             client = DataverseClient(self._base_url, self._api_token)
@@ -1039,19 +1175,23 @@ class MetadataWorker(QThread):
         refusals: dict[str, Any],
         refusals_lock: threading.Lock,
     ) -> None:
-        """Remember why a detail read was refused, for the view's copy."""
+        """Remember why a detail read failed, for the view's copy.
+
+        Failures carrying a refusal code (a documented, classified refusal)
+        keep it; anything else (500, transport) is recorded as not readable
+        so a failed probe never passes for a confirmed negative answer.
+        """
         try:
-            code = str(getattr(exc, "refusal_code", "") or "")
-            if code:
-                with refusals_lock:
-                    refusals[name] = {
-                        "state": "unreadable",
-                        "reason": code,
-                        "detail": str(getattr(exc, "refusal_detail", "") or ""),
-                        "status": int(
-                            getattr(getattr(exc, "response", None), "status_code", 0) or 0
-                        ),
-                    }
+            code = str(getattr(exc, "refusal_code", "") or "") or "not_readable"
+            detail = str(getattr(exc, "refusal_detail", "") or "") or str(exc)
+            with refusals_lock:
+                refusals[name] = {
+                    "state": "unreadable",
+                    "reason": code,
+                    "detail": detail,
+                    "action": str(getattr(exc, "refusal_action", "") or ""),
+                    "status": int(getattr(getattr(exc, "response", None), "status_code", 0) or 0),
+                }
         except Exception:
             pass
 
@@ -1092,6 +1232,8 @@ class MetadataWorker(QThread):
                     ),
                 )
             if name == "in_review":
+                # On failure this raises into the shared handler, which records
+                # the reason and yields None: "unknown", never a silent False.
                 return ("in_review", bool(client.dataset_in_review(self._pid)))
         except Exception as exc:
             # Keep the refusal code: "this account may not read the
@@ -1156,6 +1298,7 @@ class MetadataWorker(QThread):
         if isinstance(curation, dict):
             curation["history"] = history
             curation["allowed"] = allowed
+        in_review = results.get("in_review")
         return {
             "metadata": metadata,
             "inventory": inventory,
@@ -1163,7 +1306,9 @@ class MetadataWorker(QThread):
             "curation": curation,
             "version_diff": version_diff,
             "versions": versions,
-            "in_review": bool(results.get("in_review")),
+            # None means the lock probe failed (see refusals["in_review"]) —
+            # an unknown must never collapse into a confident "not in review".
+            "in_review": None if in_review is None else bool(in_review),
         }
 
     def _load_extras(
@@ -1171,11 +1316,15 @@ class MetadataWorker(QThread):
         client: Any,
         metadata: dict[str, Any],
         versions: list[Any],
-        in_review: bool,
+        in_review: bool | None,
         inventory_failed: bool,
         refusals: dict[str, Any],
     ) -> dict[str, Any]:
-        """Follow-up reads: timestamps, inbox cache, guestbook, account."""
+        """Follow-up reads: timestamps, inbox cache, guestbook, account.
+
+        ``in_review=None`` means the lock probe failed (the reason is in
+        ``refusals["in_review"]``); it is passed through, not coerced to False.
+        """
         import time as _time
 
         try:

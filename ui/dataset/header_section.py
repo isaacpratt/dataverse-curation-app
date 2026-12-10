@@ -1,5 +1,6 @@
 """The page header: the title link, the status pill, and the curation preview."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from curation.staged_scan import scan_staged_tree
 from curation.storage import finding_key
 from engine.checks.sensitivity_check import result_message
 from ui.check_titles import (
@@ -25,7 +27,10 @@ from ui.theme import (
     STATE_ERROR_BG,
     STATE_ERROR_BORDER,
     STATE_SUCCESS_GRAPHIC,
+    STATE_WARNING_BORDER,
     STATE_WARNING_GRAPHIC,
+    STATE_WARNING_INK,
+    STATE_WARNING_SURFACE,
     SURFACE_SUBTLE,
     SURFACE_TINT,
     TEXT_AMBER,
@@ -55,11 +60,36 @@ class HeaderSection(DetailState):
             latest = meta.get("latestVersion") or {}
             version_state = (latest.get("versionState") or "").upper()
         # Badge (words match the dashboard status column; color is per
-        # label via the kit's badge face, DOI-badge chrome)
-        _pill_name, pill_text = _pill_state(version_state, getattr(self, "_in_review", False))
+        # label via the kit's badge face, DOI-badge chrome). A failed lock
+        # probe is unknown, not a confident Draft / not-in-review answer.
+        in_review = getattr(self, "_in_review", False)
+        review_refusal = getattr(self, "_in_review_refusal", {})
+        review_unknown = in_review is None and bool(review_refusal)
         status_pill = getattr(self, "_status_pill", None)
         if status_pill is not None:
-            self._dress_pill(status_pill, pill_text, pill_text)
+            if review_unknown:
+                pill_text = t("detail.header.review_state_unknown")
+                self._dress_pill(
+                    status_pill,
+                    pill_text,
+                    pill_text,
+                    background=STATE_WARNING_SURFACE,
+                    foreground=STATE_WARNING_INK,
+                    border=STATE_WARNING_BORDER,
+                )
+                reason = str(review_refusal.get("reason") or t("common.unknown"))
+                detail = str(review_refusal.get("detail") or "")
+                status_pill.setToolTip(
+                    t(
+                        "detail.header.review_state_unknown_tooltip",
+                        reason=reason,
+                        detail=detail,
+                    ).strip()
+                )
+            else:
+                _pill_name, pill_text = _pill_state(version_state, in_review is True)
+                self._dress_pill(status_pill, pill_text, pill_text)
+                status_pill.setToolTip("")
         # Contact/date
         if meta and isinstance(meta, dict):
             latest = meta.get("latestVersion") or {}
@@ -244,6 +274,13 @@ class HeaderSection(DetailState):
         Per-file results live in the File Manifest tree (folder > file >
         check) to avoid duplicating 80+ rows here. This card shows dataset
         checks (inventory.*) with full messages, plus aggregate counts.
+
+        The summary counts are computed and painted synchronously — they are
+        the first thing a curator reads. The row *bodies* (icons, labels,
+        disposition combos, evidence drawers) are built after the first paint
+        on a widget-owned timer so a slow machine gets its first frame
+        without waiting for every row (dv-vhvm, dv-qwr8). A generation token
+        drops a pending build when a newer refresh supersedes it.
         """
         try:
             from engine.runner import list_planned_checks
@@ -251,7 +288,9 @@ class HeaderSection(DetailState):
 
             staged = self._dl_mgr.files_dir(self._pid)
             if staged.exists():
-                files = sorted(p for p in staged.rglob("*") if p.is_file())
+                # The shared scan (dv-t5b7 part B): the refresh already
+                # walked the staged tree once, so this is a cache read.
+                files = list(scan_staged_tree(staged).files)
             elif self._inventory:
                 files = [Path(e.get("path", "")) for e in self._inventory]
             else:
@@ -282,6 +321,7 @@ class HeaderSection(DetailState):
                 return
             # Count will_run
             will = sum(1 for p in planned if p.get("will_run"))
+            builders: list[Callable[[], None]] = []
             if self._report is not None:
                 # Dataset-level results with FULL messages (no truncation);
                 # per-file results are in the manifest tree.
@@ -342,29 +382,12 @@ class HeaderSection(DetailState):
                                 for s in secs
                                 if isinstance(s, dict)
                             ]
-                    row = self._auto_row(
-                        check_title(c.check_id),
-                        check_summary(c),
-                        c.passed,
-                        c.level,
-                        disposition_key=key,
-                        detail_lines=detail_lines,
-                    )
-                    row.setProperty("auto_class", classify(c))
-                    try:
-                        from ui.checks_tree import format_details_tooltip
-
-                        row.setToolTip(format_details_tooltip(c))
-                    except Exception:
-                        pass
-                    self._auto_body.addWidget(row)
-                self._add_sensitivity_rows()
+                    builders.append(self._dataset_check_row_builder(c, key, detail_lines))
                 self._finding_keys = finding_keys
                 self._refresh_finding_summary()
+                builders.append(self._add_sensitivity_rows)
                 if not self._report.dataset_checks:
-                    ok = QLabel(t("detail.auto_checks.all_passed"))
-                    ok.setObjectName("AccentSM")
-                    self._auto_body.addWidget(ok)
+                    builders.append(self._append_all_passed_row)
             else:
                 # Only checks that will actually run for this dataset's
                 # files (checks with no matching files are not listed).
@@ -380,62 +403,133 @@ class HeaderSection(DetailState):
                         continue
                     if not p.get("will_run"):
                         continue
-                    # lib_map check
-                    lib_map = {
-                        "format.spss": "pyreadstat",
-                        "format.stata": "pyreadstat",
-                        "format.sas": "pyreadstat",
-                        "format.netcdf": "netCDF4",
-                        "format.hdf5": "h5py",
-                        "format.tiff": "tifffile",
-                        "format.images": "Pillow",
-                        "format.pdf": "pypdf",
-                        "format.xml": "lxml",
-                        "format.xlsx": "openpyxl",
-                    }
-                    pip_pkg = lib_map.get(p["check_id"], "")
-                    missing = False
-                    if pip_pkg:
-                        try:
-                            __import__(pip_pkg if pip_pkg != "Pillow" else "PIL")
-                        except ImportError:
-                            missing = True
-                    applies = t(
-                        "detail.auto_checks.will_run_applies",
-                        file_types=p.get("file_types") or t("common.em_dash"),
-                    )
-                    # dv-dcd: name the check, explain what it will look at,
-                    # and say plainly when its optional library is absent.
-                    if missing:
-                        row = self._auto_row(
-                            check_title(p["check_id"]),
-                            t(
-                                "detail.auto_checks.missing_detail",
-                                applies=applies,
-                                package=pip_pkg,
-                            ),
-                            False,
-                            "warning",
-                            badge=t("detail.auto_checks.badge_missing"),
-                        )
-                    else:
-                        row = self._auto_row(
-                            check_title(p["check_id"]),
-                            applies,
-                            True,
-                            "info",
-                            badge=t("detail.auto_checks.will_run_badge"),
-                        )
-                    row.setToolTip(applies)
-                    # A planned row is not a finding yet — a severity
-                    # filter folds it away (dv-bph).
-                    row.setProperty("auto_class", "planned")
-                    self._auto_body.addWidget(row)
+                    builders.append(self._planned_row_builder(p))
+            self._schedule_auto_rows(builders)
         except Exception:
             pass
-        self._apply_auto_filter()
+
+    # -- deferred row construction (dv-vhvm) --------------------------------
+
+    def _dataset_check_row_builder(
+        self, result: Any, key: str, detail_lines: list[tuple[str, bool]] | None
+    ) -> Callable[[], None]:
+        """Return a thunk that appends one dataset-level check row."""
+
+        def _build() -> None:
+            from engine.status import classify
+
+            row = self._auto_row(
+                check_title(result.check_id),
+                check_summary(result),
+                result.passed,
+                result.level,
+                disposition_key=key,
+                detail_lines=detail_lines,
+            )
+            row.setProperty("auto_class", classify(result))
+            try:
+                from ui.checks_tree import format_details_tooltip
+
+                row.setToolTip(format_details_tooltip(result))
+            except Exception:
+                pass
+            self._auto_body.addWidget(row)
+
+        return _build
+
+    def _planned_row_builder(self, planned: dict[str, Any]) -> Callable[[], None]:
+        """Return a thunk that appends one planned (not-yet-run) check row."""
+
+        def _build() -> None:
+            # lib_map check
+            lib_map = {
+                "format.spss": "pyreadstat",
+                "format.stata": "pyreadstat",
+                "format.sas": "pyreadstat",
+                "format.netcdf": "netCDF4",
+                "format.hdf5": "h5py",
+                "format.tiff": "tifffile",
+                "format.images": "Pillow",
+                "format.pdf": "pypdf",
+                "format.xml": "lxml",
+                "format.xlsx": "openpyxl",
+            }
+            pip_pkg = lib_map.get(planned["check_id"], "")
+            missing = False
+            if pip_pkg:
+                try:
+                    __import__(pip_pkg if pip_pkg != "Pillow" else "PIL")
+                except ImportError:
+                    missing = True
+            applies = t(
+                "detail.auto_checks.will_run_applies",
+                file_types=planned.get("file_types") or t("common.em_dash"),
+            )
+            # dv-dcd: name the check, explain what it will look at, and say
+            # plainly when its optional library is absent.
+            if missing:
+                row = self._auto_row(
+                    check_title(planned["check_id"]),
+                    t(
+                        "detail.auto_checks.missing_detail",
+                        applies=applies,
+                        package=pip_pkg,
+                    ),
+                    False,
+                    "warning",
+                    badge=t("detail.auto_checks.badge_missing"),
+                )
+            else:
+                row = self._auto_row(
+                    check_title(planned["check_id"]),
+                    applies,
+                    True,
+                    "info",
+                    badge=t("detail.auto_checks.will_run_badge"),
+                )
+            row.setToolTip(applies)
+            # A planned row is not a finding yet — a severity filter folds
+            # it away (dv-bph).
+            row.setProperty("auto_class", "planned")
+            self._auto_body.addWidget(row)
+
+        return _build
+
+    def _append_all_passed_row(self) -> None:
+        """Append the quiet "all passed" line (no dataset-level results)."""
+        ok = QLabel(t("detail.auto_checks.all_passed"))
+        ok.setObjectName("AccentSM")
+        self._auto_body.addWidget(ok)
+
+    def _schedule_auto_rows(self, builders: list[Callable[[], None]]) -> None:
+        """Run the row builders after the next event-loop turn (dv-vhvm).
+
+        The summary is already on screen; the bodies fill in one turn later.
+        Two guards keep a stale build harmless: a generation token (a newer
+        refresh has already cleared the body) and an owned timer (the page
+        may be gone before the turn arrives, dv-qwr8).
+        """
+        token = int(getattr(self, "_auto_build_token", 0)) + 1
+        self._auto_build_token = token
+        if not builders:
+            self._run_auto_rows(builders, token)
+            return
+        self._owned_timer(0, lambda: self._run_auto_rows(builders, token))
+
+    def _run_auto_rows(self, builders: list[Callable[[], None]], token: int) -> None:
+        """Build the deferred rows, then apply the filter and a11y pass."""
+        if token != int(getattr(self, "_auto_build_token", 0)):
+            return
         try:
-            selectable_labels(self._auto_card)
+            for build in builders:
+                if token != int(getattr(self, "_auto_build_token", 0)):
+                    return
+                build()
+            self._apply_auto_filter()
+            try:
+                selectable_labels(self._auto_card)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -447,6 +541,7 @@ class HeaderSection(DetailState):
             "sensitivity.human-participants",
             "sensitivity.indigenous-data",
             "sensitivity.restricted-terms",
+            "sensitivity.embargoed-files",
             "sensitivity.consent-reb",
             "sensitivity.identifier-risk",
         ]
@@ -463,7 +558,12 @@ class HeaderSection(DetailState):
         for c in self._sensitivity_rows():
             if getattr(c, "band", None) is None:
                 continue  # not raised: hidden, never shown
-            self._auto_body.addWidget(self._sensitivity_row(c))
+            row = self._sensitivity_row(c)
+            if getattr(self, "_sensitivity_anchor", None) is None:
+                # The verdict chip scrolls here (dv-05ku): the first shown
+                # question is the block's anchor.
+                self._sensitivity_anchor = row
+            self._auto_body.addWidget(row)
 
     def _sensitivity_row(self, result: Any) -> QFrame:
         """One sensitivity assessment row, in the shared check-row format.
@@ -483,12 +583,23 @@ class HeaderSection(DetailState):
             "maybe": t("detail.sensitivity.band_maybe"),
             "likely-yes": t("detail.sensitivity.band_likely_yes"),
             "not-scanned": t("detail.sensitivity.band_not_scanned"),
+            "incomplete": t("detail.sensitivity.band_incomplete"),
         }.get(band, band)
-        chip = (
-            t("detail.sensitivity.chip", score=score, band=band_label)
-            if score is not None
-            else band_label
-        )
+        if result.check_id in ("sensitivity.restricted-terms", "sensitivity.embargoed-files"):
+            # These two are gates, not scores: they read Complete / Review /
+            # Incomplete from the files and the terms of access, so the chip
+            # carries the verdict alone (dv-be01).
+            chip = {
+                "likely-no": t("detail.sensitivity.complete"),
+                "maybe": t("detail.sensitivity.review"),
+                "incomplete": t("detail.sensitivity.band_incomplete"),
+            }.get(band, band_label)
+        else:
+            chip = (
+                t("detail.sensitivity.chip", score=score, band=band_label)
+                if score is not None
+                else band_label
+            )
         key = finding_key(result.check_id, "", result_message(result))
         row = self._auto_row(
             check_title(result.check_id),
@@ -534,14 +645,30 @@ class HeaderSection(DetailState):
             widget.set_running(text, self._status_context(), fraction=None)
 
     @staticmethod
-    def _dress_pill(pill: QLabel, text: str, label: str) -> None:
+    def _dress_pill(
+        pill: QLabel,
+        text: str,
+        label: str,
+        *,
+        background: str | None = None,
+        foreground: str | None = None,
+        border: str | None = None,
+    ) -> None:
         """Re-dress a status pill in the badge face its label wears.
 
         The kit builds the badge; when the words change, the face comes
         from the kit too - so the pill cannot end up wearing a
-        different face from the one it started with.
+        different face from the one it started with. Explicit theme roles
+        cover states (such as an unreadable probe) that have no label face.
         """
-        set_badge_label(pill, text, label=label)
+        set_badge_label(
+            pill,
+            text,
+            label=label,
+            background=background,
+            foreground=foreground,
+            border=border,
+        )
 
     def _status_context(self) -> str:
         """No count detail: the status line owns one full-width message.
@@ -718,6 +845,11 @@ class HeaderSection(DetailState):
         try:
             if target == "respond":
                 self._show_response_page()
+            elif target == "sensitivity_rows":
+                # The sensitivity questions live in the Dataset checks card:
+                # show that page, then scroll to the block (dv-05ku).
+                self._show_review_page()
+                self._goto_section_attr(getattr(self, "_sensitivity_anchor", None))
             elif target:
                 self._goto_section(target)
         except Exception:

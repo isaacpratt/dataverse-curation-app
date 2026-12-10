@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QCursor, QFocusEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from ui.i18n import t
 from ui.theme import FONT_BODY, FONT_SMALL, role
 from ui.widgets import (
+    TimerOwnerMixin,
     ToggleSwitch,
     make_action_button,
     make_badge,
@@ -133,7 +134,7 @@ def origin_badge(section: dict[str, Any]) -> Any:
     )
 
 
-class AutoText(QTextEdit):
+class AutoText(TimerOwnerMixin, QTextEdit):
     """A frameless editor that grows to fit its text.
 
     The letter is prose, not a form field: each paragraph keeps the line
@@ -181,7 +182,7 @@ class AutoText(QTextEdit):
             # theme switch has to rebuild them (the sheet alone cannot).
             set_sheet(self, "response_lead")
         self.textChanged.connect(self._fit_height)
-        QTimer.singleShot(0, self._fit_height)
+        self._owned_timer(0, self._fit_height)
 
     def set_message(self, text: str) -> None:
         """Replace the body, keeping the styled lead line (when there is one)."""
@@ -247,7 +248,7 @@ class AutoText(QTextEdit):
         # The sheet's font-size arrives with the style polish, after the
         # first height fit; refit once it lands or the last line clips.
         if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-            QTimer.singleShot(0, self._fit_height)
+            self._owned_timer(0, self._fit_height)
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
@@ -281,7 +282,7 @@ class AutoText(QTextEdit):
             self._fitting = False
 
 
-class ResponseRow(QFrame):
+class ResponseRow(TimerOwnerMixin, QFrame):
     """One paragraph of the letter, anchored to its finding."""
 
     focused = Signal(str)
@@ -379,14 +380,14 @@ class ResponseRow(QFrame):
 
     def leaveEvent(self, event: Any) -> None:
         super().leaveEvent(event)
-        QTimer.singleShot(0, self._update_hover)
+        self._owned_timer(0, self._update_hover)
 
     def eventFilter(self, watched: Any, event: Any) -> bool:
         if watched is self.editor and event.type() in (
             QEvent.Type.Enter,
             QEvent.Type.Leave,
         ):
-            QTimer.singleShot(0, self._update_hover)
+            self._owned_timer(0, self._update_hover)
         return super().eventFilter(watched, event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:

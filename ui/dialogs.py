@@ -37,6 +37,18 @@ _ICON_COLORS = {
 # Each entry carries the catalogue key for its headline.
 _NETWORK_HINTS = (
     (
+        ("[refusal: terms_required]",),
+        "dialogs.network.terms_required",
+    ),
+    (
+        ("[refusal: restricted_file]",),
+        "dialogs.network.restricted_file",
+    ),
+    (
+        ("[refusal: download_not_permitted]", "[refusal: permission_denied]"),
+        "dialogs.network.download_not_permitted",
+    ),
+    (
         (
             "max retries exceeded",
             "failed to establish a new connection",

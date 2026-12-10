@@ -24,6 +24,56 @@ _STAGE_LOCKS: dict[str, threading.Lock] = {}
 _STAGE_LOCKS_GUARD = threading.Lock()
 
 
+class _CumulativeProgress:
+    """Aggregate per-stream cumulative byte reports into a run-wide total.
+
+    Every download stream reports its own cumulative byte count (see
+    ``_stream_to_file``), which restarts at zero for each stream and on
+    every retry attempt. Callers that render one progress indicator for a
+    bundle + originals run therefore see the counter run backwards. This
+    adapter sums the per-stream high-water marks so the sink receives one
+    run-wide, never-decreasing byte counter. Re-streamed bytes after a
+    retry are not double counted. Safe to share across the originals
+    thread pool: deltas are applied under one lock and the sink is called
+    under the same lock, so emitted totals cannot interleave out of order.
+    """
+
+    def __init__(self, sink: Callable[[int], None] | None) -> None:
+        self._sink = sink
+        self._lock = threading.Lock()
+        self._total = 0
+
+    def stream(self) -> Callable[[int], None]:
+        """Return a per-stream reporter bound to this aggregator."""
+        high = 0
+
+        def report(received: int) -> None:
+            nonlocal high
+            try:
+                received = int(received)
+            except (TypeError, ValueError):
+                return
+            with self._lock:
+                if received > high:
+                    self._total += received - high
+                    high = received
+                total = self._total
+                if self._sink is not None:
+                    try:
+                        self._sink(total)
+                    except Exception:
+                        pass
+
+        return report
+
+
+def _http_status(exc: BaseException) -> int:
+    try:
+        return int(getattr(getattr(exc, "response", None), "status_code", 0) or 0)
+    except Exception:
+        return 0
+
+
 def _stage_lock(persistent_id: str) -> threading.Lock:
     key = persistent_id.replace(":", "_").replace("/", "_").replace("\\", "_")
     with _STAGE_LOCKS_GUARD:
@@ -45,6 +95,12 @@ class DownloadManager:
     def __init__(self, client: Any, workspace: Path) -> None:
         self._client = client
         self._workspace = Path(workspace)
+        self._original_failures: list[dict[str, Any]] = []
+
+    @property
+    def original_failures(self) -> list[dict[str, Any]]:
+        """Per-file failures with the original exception and HTTP status intact."""
+        return list(self._original_failures)
 
     # -- paths ---------------------------------------------------------------
 
@@ -139,8 +195,10 @@ class DownloadManager:
                             staged_sizes.setdefault(p.name, []).append(sz)
                     except Exception:
                         continue
-        except Exception:
-            pass
+        except OSError as exc:
+            from curation.applog import get_app_log
+
+            get_app_log().warn(f"staged-files scan incomplete ({type(exc).__name__})")
         missing: list[Any] = []
         if not isinstance(inv, list):
             return []
@@ -306,6 +364,14 @@ class DownloadManager:
         `guestbook_response` carries the curator's answers for a dataset
         whose guestbook must be filled in before Dataverse serves the ZIP.
         """
+        # One run-wide byte counter across the bundle and the originals.
+        # Per-stream callbacks report their own cumulative bytes, which
+        # restarts per stream, so aggregate here before handing bytes to
+        # the caller (a progress ring would otherwise run backwards). The
+        # bundle wrapper covers the whole zip stream including the version
+        # fallback inside download_dataset_zip; the originals each get a
+        # fresh wrapper inside download_originals.
+        aggregate = _CumulativeProgress(progress) if progress is not None else None
         with _stage_lock(persistent_id):
             dest_dir = self.dataset_dir(persistent_id)
             part = dest_dir / "_bundle.zip.part"
@@ -314,7 +380,7 @@ class DownloadManager:
                 self._client.download_dataset_zip(
                     persistent_id,
                     part,
-                    progress=progress,
+                    progress=aggregate.stream() if aggregate is not None else None,
                     is_cancelled=is_cancelled,
                     guestbook_response=guestbook_response,
                 )
@@ -338,7 +404,7 @@ class DownloadManager:
             try:
                 self.download_originals(
                     persistent_id,
-                    progress=progress,
+                    progress=aggregate if aggregate is not None else None,
                     max_workers=min(4, os.cpu_count() or 4),
                     is_cancelled=is_cancelled,
                 )
@@ -348,25 +414,34 @@ class DownloadManager:
                 from curation.applog import get_app_log
 
                 get_app_log().error(f"download_originals after bundle ({persistent_id}): {exc}")
+                if _http_status(exc) in (401, 403):
+                    # The bundle may be public while originals are restricted;
+                    # do not report the overall download as a silent success.
+                    raise
             return self.files_dir(persistent_id)
 
     def download_originals(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
         self,
         persistent_id: str,
         inventory: list[Any] | None = None,
-        progress: Callable[[int], None] | None = None,
+        progress: Callable[[int], None] | _CumulativeProgress | None = None,
         max_workers: int = 1,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> list[str]:
         """Fetch original uploads behind tabular .tab derivatives.
 
         Returns staged original paths. Skips files already staged with a
-        matching size. Never raises for per-file failures — they are
-        collected and ignored (the .tab remains available for checks).
-        The one exception is DownloadCancelled (curator cancelled): it
-        propagates immediately, the in-flight partial is removed, and
-        files already staged are kept. `max_workers>1` fetches originals
-        in parallel (I/O-bound).
+        matching size. Ordinary per-file failures are collected in
+        ``original_failures`` (the .tab remains available for checks).
+        DownloadCancelled and 401/403 propagate with their original exception:
+        cancellation is deliberate, and an auth failure must not look like a
+        successful download. The in-flight partial is removed and files already
+        staged are kept. `max_workers>1` fetches originals in parallel.
+
+        `progress` may also be a ``_CumulativeProgress`` (what
+        ``approve_and_download`` passes): each file then reports through its
+        own per-stream reporter so the run-wide byte count stays monotonic
+        across the parallel originals.
         """
         try:
             inv: Any = inventory if inventory is not None else self.inventory(persistent_id)
@@ -375,9 +450,16 @@ class DownloadManager:
         root = self.files_dir(persistent_id)
         if not isinstance(inv, list):
             return []
+        self._original_failures = []
 
         def _fetch_one(item: Any) -> str | None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
+            # A shared _CumulativeProgress is fanned out to one reporter per
+            # stream so parallel originals never interleave their byte counts.
+            stream_progress = (
+                progress.stream() if isinstance(progress, _CumulativeProgress) else progress
+            )
             dest: Path | None = None
+            file_id = ""
             try:
                 if is_cancelled and is_cancelled():
                     raise DownloadCancelled("originals")
@@ -410,7 +492,7 @@ class DownloadManager:
                         return dest.relative_to(root).as_posix()
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self._client.download_datafile_original(
-                    file_id, dest, progress=progress, is_cancelled=is_cancelled
+                    file_id, dest, progress=stream_progress, is_cancelled=is_cancelled
                 )
                 return dest.relative_to(root).as_posix()
             except DownloadCancelled:
@@ -422,7 +504,7 @@ class DownloadManager:
                 except OSError:
                     pass
                 raise
-            except Exception:
+            except Exception as exc:
                 try:
                     if dest is not None and dest.is_file():
                         try:
@@ -432,6 +514,26 @@ class DownloadManager:
                             pass
                 except Exception:
                     pass
+                failure = {
+                    "file_id": file_id,
+                    "path": str(dest or ""),
+                    "error": exc,
+                    "status": _http_status(exc),
+                    "code": str(getattr(exc, "refusal_code", "") or ""),
+                    "action": str(getattr(exc, "refusal_action", "") or ""),
+                }
+                self._original_failures.append(failure)
+                from curation.applog import get_app_log
+
+                get_app_log().error(
+                    f"Original-format download failed for file {file_id or 'unknown'} "
+                    f"(HTTP {failure['status'] or 'unknown'}, "
+                    f"{failure['code'] or 'unclassified'}): {exc}"
+                )
+                if _http_status(exc) in (401, 403):
+                    # Keep the original HTTPError/response visible to the
+                    # download worker instead of converting auth to a skip.
+                    raise
                 return None
 
         staged: list[str] = []

@@ -30,6 +30,7 @@ from ui.widgets import (
     make_combo,
     make_line_edit,
     make_multiline_input,
+    set_sheet,
 )
 
 # One decimal (KB/MB) formatter in ui.widgets; keep the local name as a
@@ -142,8 +143,17 @@ class DownloadApprovalDialog(QDialog):
                 continue
             self._add_question(form, question)
         scroll = QScrollArea()
+        scroll.setObjectName("GuestbookScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The dialog body sits on the page surface, so the lane follows it
+        # rather than the card default (dv-nvt4).
+        set_sheet(
+            scroll,
+            "scrollbar_surface",
+            "QScrollArea#GuestbookScroll",
+            "SURFACE_PAGE",
+        )
         scroll.setWidget(host)
         scroll.setMinimumHeight(150)
         scroll.setMaximumHeight(340)

@@ -25,19 +25,22 @@ def _type_min(rc, text: str) -> None:
 
 
 def _row_combo(rc: Any, block: Any, field: Any, column: Any):
-    """Return the dropdown one field row shows in a column (1 = Level, 2 = Check)."""
+    """Open one field row's dropdown (1 = Level, 2 = Check) and return it."""
     for item in rc._iter_rows():
         data = rc._row_data(item)
         if data.get("block") == block and data.get("field") == field:
-            combo = rc._cell_combo(item, column)
+            combo = rc._open_cell_editor(item, column)
             assert combo is not None, f"row {block}.{field} has no dropdown in {column}"
             return combo
     raise AssertionError(f"no tree row for {block}.{field}")
 
 
-def _with_rule(win: Any, fn: Any):
+def _with_rule(win: Any, qapp: Any, fn: Any):
     """Inject a looks_correct rule, run fn(rc), restore the ruleset after."""
     win._show_review_config()
+    win.resize(1440, 900)
+    for _ in range(3):
+        qapp.processEvents()
     rc = win._review_config
     rs = rc._current_ruleset()
     snapshot = copy.deepcopy(rs.get("field_rules") or [])
@@ -68,7 +71,7 @@ def _with_rule(win: Any, fn: Any):
         rc._clear_dirty()
 
 
-def test_params_panel_shows_only_for_looks_correct(win):
+def test_params_panel_shows_only_for_looks_correct(win, qapp):
     def _check(rc, probe):
         check = _row_combo(rc, "citation", "alternativeUrl", 2)
         assert check.currentData() == "looks_correct"
@@ -80,10 +83,10 @@ def test_params_panel_shows_only_for_looks_correct(win):
         # Params survive the round trip (engine ignores them, JSON keeps them).
         assert probe["params"] == {"min_length": 10}
 
-    _with_rule(win, _check)
+    _with_rule(win, qapp, _check)
 
 
-def test_params_round_trip_into_the_rule(win):
+def test_params_round_trip_into_the_rule(win, qapp):
     def _check(rc, probe):
         assert rc._p_min.value() == 10
         _type_min(rc, "50")
@@ -117,10 +120,10 @@ def test_params_round_trip_into_the_rule(win):
         rc._p_vocab.setValues([])
         assert "params" not in probe
 
-    _with_rule(win, _check)
+    _with_rule(win, qapp, _check)
 
 
-def test_handler_picker_seeds_a_sensible_default(win):
+def test_handler_picker_seeds_a_sensible_default(win, qapp):
     def _check(rc, probe):
         # Start from plain nonempty: params panel hidden, seeded nothing.
         probe["handler"] = "nonempty"
@@ -135,10 +138,10 @@ def test_handler_picker_seeds_a_sensible_default(win):
         assert probe["params"] == {"not_common_placeholders": True}
         assert not rc._params_panel.isHidden()
 
-    _with_rule(win, _check)
+    _with_rule(win, qapp, _check)
 
 
-def test_engine_reads_what_the_ui_writes(win):
+def test_engine_reads_what_the_ui_writes(win, qapp):
     import curation.review_rules as rr
 
     def _check(rc, probe):
@@ -176,4 +179,4 @@ def test_engine_reads_what_the_ui_writes(win):
         assert row["status"] == "incomplete"
         assert "[too short" in row["value"]
 
-    _with_rule(win, _check)
+    _with_rule(win, qapp, _check)

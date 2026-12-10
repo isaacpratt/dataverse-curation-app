@@ -1092,15 +1092,18 @@ def app_icon_path(theme: str | None = None) -> str:
     return asset_path("docent.png", theme)
 
 
-def mark_icon_path(theme: str | None = None) -> str:
+def mark_icon_path() -> str:
     """Absolute path to the 16x16.png mark (ui/assets/16x16.png).
 
     The dashboard status pill's mark and the window icon the Windows
     taskbar draws use this; the About page keeps docent.png
     (app_icon_path). Resolved by asset_path (dev + frozen).
-    If theme is provided, a dark variant will be used when available.
+
+    The mark is deliberately not theme-aware: the taskbar icon must be
+    the same artwork in light and dark, so no ``-dark`` variant is used
+    (dv-ipii).
     """
-    return asset_path("16x16.png", theme)
+    return asset_path("16x16.png")
 
 
 def _chevron_qss(theme: str | None = None) -> str:
@@ -1220,6 +1223,24 @@ def scrollbar_lane_qss(scope: str = "", theme: str | None = None) -> str:
     return (
         f"{prefix}QScrollBar:vertical {{ background: transparent; }} "
         f"{prefix}QScrollBar:horizontal {{ background: transparent; }} "
+    )
+
+
+def scrollbar_surface_qss(
+    scope: str, surface: str = "SURFACE_CARD", theme: str | None = None
+) -> str:
+    """Scrollbar lanes in the colour of the surface behind them (dv-nvt4).
+
+    The global lane is ``SURFACE_CARD`` so a table's scrollbar reads as
+    part of the card. A scroll area that sits on another surface — the
+    page, a tinted panel — passes that surface's role instead, or its
+    lane shows as a strip of the wrong colour down the edge (dv-hrb0).
+    """
+    theme = theme or ACTIVE_THEME
+    colour = role(surface, theme)
+    return (
+        f"{scope} QScrollBar:vertical {{ background: {colour}; }} "
+        f"{scope} QScrollBar:horizontal {{ background: {colour}; }}"
     )
 
 
@@ -1596,23 +1617,12 @@ def workflow_step_qss(
     theme = theme or ACTIVE_THEME
     hover = f"QPushButton#WorkflowStep:hover {{ background: {role('SURFACE_TINT', theme)}; border-radius: 8px; }}"
     if state == "nav":
-        # Tab face: 36px fixed height, padding for text, no border by default.
-        # The active face keeps the SAME box metrics AND the same font
-        # weight as the resting face, so clicking a link never changes its
-        # size or position (2026-11-24). The current view is carried by the
-        # tint and the accent colour alone.
-        if active:
-            return (
-                f"QPushButton#WorkflowStep {{ color: {role('ACCENT_PRIMARY', theme)}; font-size: {FONT_SMALL}px; "
-                f"font-weight: 500; background: {role('ACCENT_TINT', theme)}; "
-                f"border: none; border-radius: {RADIUS_MD}; "
-                f"padding: 0 12px; min-width: 0; height: 32px; }} "
-                f"QPushButton#WorkflowStep:hover {{ background: {role('ACCENT_TINT', theme)}; }}"
-            )
-        return (
-            f"QPushButton#WorkflowStep {{ color: {role('TEXT_MUTED', theme)}; font-size: {FONT_SMALL}px; "
-            f"font-weight: 500; background: transparent; border: none; "
-            f"padding: 0 12px; min-width: 0; height: 32px; }} {hover}"
+        # The dataset page's section tabs wear the app nav face (dv-9njt):
+        # one builder, so the rail and the top nav cannot drift. The active
+        # face keeps the resting face's box metrics and weight, so clicking
+        # a tab never moves it.
+        return button_qss(
+            "nav-active" if active else "nav", selector="QPushButton#WorkflowStep", theme=theme
         )
     if active:
         return (
@@ -1689,10 +1699,12 @@ def input_qss(
         f"padding: 7px 10px; font-size: {font_size}px; {stack}"
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
         f"selection-color: {role('TEXT_PRIMARY', theme)}; }} "
-        f"{selector}:focus {{ border: 1px solid {role('ACCENT_FOCUS_RING', theme)}; }} "
         # The placeholder is text: it carries its own colour instead of
         # inheriting the platform's (a pale grey that fails 4.5:1).
-        f"{selector}::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }}"
+        f"{selector}::placeholder-text {{ color: {role('TEXT_PLACEHOLDER', theme)}; }} "
+        # Keyboard focus only (dv-mv52): the shared outline ring, drawn
+        # just inside the control edge.
+        f'{selector}[focusVisible="true"] {{ outline: 2px solid {role("ACCENT_FOCUS_RING", theme)}; outline-offset: -2px; }}'
     )
 
 
@@ -1741,12 +1753,12 @@ QMainWindow, QStackedWidget, QScrollArea {{
 }}
 {button_qss("nav-active", scope="#TopNav", theme=theme)}
 {button_qss("nav", scope="#TopNav", theme=theme)}
-/* Keyboard focus tint (focus-visible) — a colour change, never an outline.
-   Sits before :hover/:checked so hover feedback wins when both apply. */
+/* Keyboard focus (focus-visible) — a border ring on the control's edge,
+   not a colour/text change (dv-7ogc). Sits before :hover/:checked so hover
+   feedback wins when both apply. */
 #TopNav QPushButton#NavActive[focusVisible="true"],
 #TopNav QPushButton#NavItem[focusVisible="true"] {{
-    background: {role("ACCENT_FOCUS_TINT", theme)};
-    color: {role("TEXT_PRIMARY", theme)};
+    border: 2px solid {role("ACCENT_FOCUS_RING", theme)};
 }}
 #TopNav QPushButton#NavItem:hover {{
     background: {role("SURFACE_RAISED", theme)};
@@ -1772,6 +1784,33 @@ QMainWindow, QStackedWidget, QScrollArea {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_SUBTLE", theme)};
     border-radius: {RADIUS_LG};
+}}
+/* Settings navigation: the vertical tab list inside the settings card
+   (dv-mqts). It wears the nav button face so the entries read as the
+   app's own navigation, not a second tab bar. */
+QListWidget#SettingsNav {{
+    background: transparent;
+    border: none;
+    outline: none;
+    padding: 0;
+}}
+QListWidget#SettingsNav::item {{
+    background: transparent;
+    color: {role("TEXT_MUTED", theme)};
+    border: none;
+    border-radius: {RADIUS_LG};
+    padding: 6px 12px;
+    margin: 0 0 2px 0;
+    font-size: {FONT_SMALL}px;
+    font-weight: 600;
+}}
+QListWidget#SettingsNav::item:hover {{
+    background: {role("SURFACE_RAISED", theme)};
+    color: {role("TEXT_PRIMARY", theme)};
+}}
+QListWidget#SettingsNav::item:selected {{
+    background: {role("ACCENT_SECONDARY", theme)};
+    color: {role("TEXT_ON_SECONDARY", theme)};
 }}
 #MetricCard {{
     background: {role("SURFACE_CARD", theme)};
@@ -1820,7 +1859,7 @@ QDialogButtonBox QPushButton:hover {{
 }}
 QDialogButtonBox QPushButton:focus {{
     outline: 2px solid {role("ACCENT_FOCUS_RING", theme)};
-    outline-offset: 2px;
+    outline-offset: -2px;
 }}
 {button_qss("primary", scope="QDialogButtonBox", theme=theme)}
 
@@ -1837,32 +1876,35 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
        (dv-y72w). */
     selection-color: {role("TEXT_PRIMARY", theme)};
 }}
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{
-    border: 1px solid {role("ACCENT_FOCUS_RING", theme)};
-}}
 /* The placeholder is text, so it carries its own colour: the platform
    default is a pale grey that does not clear 4.5:1 on a white field. */
 QLineEdit::placeholder-text, QTextEdit::placeholder-text,
 QPlainTextEdit::placeholder-text {{
     color: {role("TEXT_PLACEHOLDER", theme)};
 }}
-/* Keyboard focus (Tab/arrow navigation) paints a colour tint — never an
-   outline (2026-10-02 — replaces both the outline batch and its removal).
-   focusVisible is set only when focus arrives from the keyboard
-   (theme._install_interaction_tracking); mouse clicks set no tint. Focused inputs
-   still signal focus via the border-colour change above. */
-QPushButton[focusVisible="true"] {{
-    background: {role("ACCENT_FOCUS_TINT", theme)};
-    color: {role("TEXT_PRIMARY", theme)};
-}}
 QTabBar[focusVisible="true"]::tab:selected {{
     background: {role("ACCENT_FOCUS_TINT", theme)};
     color: {role("TEXT_PRIMARY", theme)};
 }}
-/* Keyboard focus ring — 2px offset, high-contrast stroke.
-   Applied to every focusable control so keyboard users never lose their place. */
-QPushButton[focusVisible="true"],
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+/* Buttons: a 2px border ring on the edge. The resting border is 1px, so the
+   focus ring is the only visible change and reads as an outline, not a tint. */
+QPushButton[focusVisible="true"] {{
+    border: 2px solid {role("ACCENT_FOCUS_RING", theme)};
+}}
+/* Keyboard focus (Tab/arrow navigation) paints the focus ring on the
+   control's edge — not a colour/text change (dv-7ogc). focusVisible is set
+   only when focus arrives from the keyboard (theme._install_interaction_
+   tracking); mouse clicks set no ring. */
+/* Other controls (inputs, tables, trees, scroll areas) keep the outline ring,
+   drawn just inside the edge (dv-ka0v). Inputs join the same focusVisible
+   arm as the buttons: a mouse click never paints the ring (dv-mv52). */
+QLineEdit[focusVisible="true"],
+QTextEdit[focusVisible="true"],
+QPlainTextEdit[focusVisible="true"],
+QComboBox[focusVisible="true"],
+QLineEdit#SearchField[focusVisible="true"],
+QCheckBox[focusVisible="true"],
+QRadioButton[focusVisible="true"],
 QHeaderView[focusVisible="true"],
 QTreeView[focusVisible="true"],
 QTreeWidget[focusVisible="true"],
@@ -1872,7 +1914,7 @@ QToolButton[focusVisible="true"],
 QAbstractScrollArea[focusVisible="true"],
 QWidget[focusVisible="true"] {{
     outline: 2px solid {role("ACCENT_FOCUS_RING", theme)};
-    outline-offset: 2px;
+    outline-offset: -2px;
 }}
 
 QLineEdit#SearchField {{
@@ -1880,9 +1922,6 @@ QLineEdit#SearchField {{
     background: {role("SURFACE_CARD", theme)};
     border: 1px solid {role("BORDER_CONTROL", theme)};
     border-radius: {RADIUS_LG};
-}}
-QLineEdit#SearchField:focus {{
-    border: 1px solid {role("ACCENT_FOCUS_RING", theme)};
 }}
 
 /* ComboBox drop-down: fully owner-drawn button so no native edge, groove
@@ -2197,15 +2236,8 @@ QTabWidget::pane {{
     border-radius: 0px;
     background: transparent;
 }}
-QTabBar::tab {{
-    background: transparent;
-    color: {role("TEXT_MUTED", theme)};
-    padding: 8px 14px;
-    border: 1px solid transparent;
-    border-bottom: 2px solid transparent;
-    font-size: {FONT_SMALL}px;
-    font-weight: 600;
-}}
+/* The tab buttons carry the standard button face (dv-w89n). */
+{button_qss("secondary", selector="QTabBar::tab", theme=theme)}
 QTabBar::tab:selected {{
     color: {role("ACCENT_PRIMARY", theme)};
     border-bottom: 2px solid {role("ACCENT_PRIMARY", theme)};

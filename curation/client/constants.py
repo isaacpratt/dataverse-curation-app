@@ -23,14 +23,20 @@ _RETRYABLE_NETWORK = (
     ConnectionResetError,
 )
 
-# HTTP statuses worth retrying (throttle / transient overload).
-_RETRYABLE_STATUS = (429, 503)
+# HTTP statuses worth retrying (throttle / transient overload / gateway).
+_RETRYABLE_STATUS = (429, 500, 502, 503, 504)
 
-# Refusal classification substrings (used by _refusal / expected_api_reason).
+# One GET/stream gets this many attempts (the first try plus two retries).
+_RETRY_ATTEMPTS = 3
+
+# A server-sent Retry-After longer than this is clamped: a curator should
+# not watch a frozen request for minutes because a proxy sent a bad value.
+_MAX_RETRY_AFTER = 30.0
+
+# Refusal classification substrings (used by the classifier).
 _REFUSAL_VERSIONS = "/versions/"
 _REFUSAL_COMPARE = "/compare/"
 
 # Version specifiers probed for one dataset, in the order the app asks.
 _VERSION_DRAFT = ":draft"
 _VERSION_PUBLISHED = ":latest-published"
-_VERSION_LATEST = ":latest"

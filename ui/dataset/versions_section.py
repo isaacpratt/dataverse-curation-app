@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -26,9 +25,9 @@ from ui.widgets import (
     AppTable,
     add_info_tip,
     make_card,
+    make_empty_state,
     make_field_label,
     make_list,
-    make_small_body_label,
     set_flush_table_style,
     set_sheet,
 )
@@ -44,7 +43,6 @@ class VersionsSection(DetailState):
             header_lay,
             t("detail.version_log.tip"),
             name=t("detail.sections.version_log"),
-            group="General",
         )
         # Flush card (manifest-tree pattern): dynamic children are edge to
         # edge and paint their own corners in _populate_version_diff.
@@ -63,12 +61,9 @@ class VersionsSection(DetailState):
         return card
 
     def _version_placeholder(self, text: str) -> None:
-        wrap = QWidget()
-        lay = QVBoxLayout(wrap)
-        lay.setContentsMargins(16, 12, 16, 12)
-        ph = make_small_body_label(text)
-        lay.addWidget(ph)
-        self._version_body.addWidget(wrap)
+        """Show the version log's empty state: the shared block (dv-wmcp)."""
+        card = make_empty_state("clock", t("detail.sections.version_log"), text)
+        self._version_body.addWidget(card)
 
     @staticmethod
     def _short(value: str, limit: int = 150) -> str:

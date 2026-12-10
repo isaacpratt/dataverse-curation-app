@@ -12,6 +12,9 @@ from typing import Any
 
 from engine.assessment.evidence import DatasetEvidence, coverage_for
 from engine.assessment.scoring import (
+    BAND_INCOMPLETE,
+    BAND_LIKELY_NO,
+    BAND_MAYBE,
     BAND_NOT_SCANNED,
     Assessment,
     Signal,
@@ -31,13 +34,22 @@ Q1_CORROBORATION_Q4 = 15
 # Q1 score at or above which Q4/Q5 are raised.
 RAISE_THRESHOLD = 40
 
-# Q3 structural weights (plan §5).
-Q3_NO_RESTRICTED = 60
-Q3_RESTRICTED_WITH_TERMS = 50
-Q3_RESTRICTED_NO_TERMS = -20
-
 # Q2 no-signal score is 0 (Likely no) but never a determination.
 Q2_NO_SIGNAL = 0
+
+#: Source kind for a path, used for the authority weighting.
+_METADATA_SUFFIXES = (".json", ".xml", ".ddi")
+_TABULAR_SUFFIXES = (".csv", ".tsv")
+
+
+def _source_kind(path: str) -> str:
+    """Metadata / tabular / docs for one source path."""
+    lowered = path.lower()
+    if lowered.endswith(_METADATA_SUFFIXES):
+        return "metadata"
+    if lowered.endswith(_TABULAR_SUFFIXES):
+        return "tabular"
+    return "docs"
 
 
 def _not_scanned(reason: str) -> Assessment:
@@ -59,8 +71,8 @@ def _corroboration(evidence: DatasetEvidence) -> tuple[list[Signal], bool, bool]
     q2_present = False
     q4_present = False
     signals: list[Signal] = []
-    for path, text in evidence.doc_text():
-        kind = "metadata" if path.endswith((".json", ".xml", ".ddi")) else "docs"
+    for path, text in evidence.text_sources():
+        kind = _source_kind(path)
         if q2_signals(text, source=path, source_kind=kind):
             q2_present = True
         if q4_signals(text, source=path, source_kind=kind):
@@ -83,9 +95,9 @@ def eval_human_participants(
     context = context or {}
     signals: list[Signal] = []
     scanned: list[str] = []
-    for path, text in evidence.doc_text():
+    for path, text in evidence.text_sources():
         scanned.append(path)
-        kind = "metadata" if path.endswith((".json", ".xml", ".ddi")) else "docs"
+        kind = _source_kind(path)
         signals.extend(q1_signals(text, source=path, source_kind=kind))
 
     # PII density from the report's existing findings (count only).
@@ -120,9 +132,9 @@ def eval_indigenous_data(evidence: DatasetEvidence) -> Assessment:
     """Q2. Always evaluated; absence is 0 Likely no, never a determination."""
     signals: list[Signal] = []
     scanned: list[str] = []
-    for path, text in evidence.doc_text():
+    for path, text in evidence.text_sources():
         scanned.append(path)
-        kind = "metadata" if path.endswith((".json", ".xml", ".ddi")) else "docs"
+        kind = _source_kind(path)
         signals.extend(q2_signals(text, source=path, source_kind=kind))
     if not scanned:
         return _not_scanned("no documentation sources to scan")
@@ -131,29 +143,152 @@ def eval_indigenous_data(evidence: DatasetEvidence) -> Assessment:
 
 
 def eval_restricted_terms(context: dict[str, Any] | None = None) -> Assessment:
-    """Q3. Structural from inventory + termsOfAccess; no inventory = not scanned."""
-    from engine.checks.access_check import collect_restrictions, terms_of_access
+    """Q3a. Three deterministic outcomes, none of them a score band (dv-be01).
+
+    * no restricted files -> Complete (a pass);
+    * restricted files with custom terms of access -> Review, a warning
+      that asks the curator to read the terms;
+    * restricted files without custom terms -> ``incomplete``, which
+      blocks sign-off until terms are recorded.
+
+    The decision reads the files' ``restricted`` flags, the version's
+    ``fileAccessRequest`` and its ``termsOfAccess``. The file list itself
+    is reported by ``inventory.restricted_files``; embargoed files are a
+    separate question (``sensitivity.embargoed-files``).
+    """
+    from engine.checks.access_check import (
+        collect_restrictions,
+        dataset_restricted,
+        file_access_request,
+        terms_of_access,
+    )
 
     context = context or {}
     inventory = context.get("inventory")
     if not isinstance(inventory, list):
         return _not_scanned("inventory not loaded")
     restricted, _embargoed = collect_restrictions(inventory)
-    terms = terms_of_access(context.get("metadata"))
-    if not restricted:
-        return score_signals(
-            [Signal("no restricted files", "inventory", Q3_NO_RESTRICTED, "metadata")]
+    metadata = context.get("metadata")
+    terms = terms_of_access(metadata)
+    requests = file_access_request(metadata)
+    flagged = dataset_restricted(metadata)
+    evidence: list[dict[str, Any]] = [
+        {"indicator": "restricted files", "source": f"{len(restricted)} file(s)", "weight": 0},
+        {
+            "indicator": "fileAccessRequest",
+            "source": "true" if requests else "false",
+            "weight": 0,
+        },
+    ]
+    if flagged:
+        evidence.append({"indicator": "dataset restricted", "source": "metadata", "weight": 0})
+    if not restricted and not flagged:
+        return Assessment(
+            score=0,
+            band=BAND_LIKELY_NO,
+            basis=100,
+            rationale="No restricted files: no terms of access are required.",
+            evidence=evidence,
         )
     if terms:
-        return score_signals(
-            [
-                Signal(
-                    "restricted files with terms", "inventory", Q3_RESTRICTED_WITH_TERMS, "metadata"
-                )
-            ]
+        return Assessment(
+            score=50,
+            band=BAND_MAYBE,
+            basis=100,
+            rationale=(
+                "Restricted files with custom terms of access: review the terms "
+                "and confirm they cover the intended users."
+            ),
+            evidence=evidence,
         )
-    return score_signals(
-        [Signal("restricted files without terms", "inventory", Q3_RESTRICTED_NO_TERMS, "metadata")]
+    return Assessment(
+        score=0,
+        band=BAND_INCOMPLETE,
+        basis=100,
+        rationale=(
+            "Restricted files without custom terms of access: record the terms "
+            "before the dataset can be approved."
+        ),
+        evidence=evidence,
+    )
+
+
+def _join_dates(dates: list[str], limit: int = 3) -> str:
+    """Human list of embargo release dates, capped with a '+n more' tail."""
+    shown = ", ".join(dates[:limit])
+    if len(dates) > limit:
+        shown += f" (+{len(dates) - limit} more)"
+    return shown
+
+
+def eval_embargoed_files(context: dict[str, Any] | None = None) -> Assessment:
+    """Q3b. The embargoed twin of Q3a, reporting the release dates (dv-be01).
+
+    * no embargoed files -> Complete (a pass);
+    * embargoed files with custom terms of access -> Review, naming the
+      release dates so the curator can see when each file unlocks;
+    * embargoed files without custom terms -> ``incomplete``, which
+      blocks sign-off until terms are recorded.
+
+    The file list and its dates are reported by
+    ``inventory.embargoed_files``; this question owns the terms policy.
+    """
+    from engine.checks.access_check import (
+        collect_restrictions,
+        dataset_restricted,
+        file_access_request,
+        terms_of_access,
+    )
+
+    context = context or {}
+    inventory = context.get("inventory")
+    if not isinstance(inventory, list):
+        return _not_scanned("inventory not loaded")
+    _restricted, embargoed = collect_restrictions(inventory)
+    metadata = context.get("metadata")
+    terms = terms_of_access(metadata)
+    requests = file_access_request(metadata)
+    flagged = dataset_restricted(metadata)
+    dates = sorted({e["date"] for e in embargoed})
+    evidence: list[dict[str, Any]] = [
+        {"indicator": "embargoed files", "source": f"{len(embargoed)} file(s)", "weight": 0},
+        {
+            "indicator": "fileAccessRequest",
+            "source": "true" if requests else "false",
+            "weight": 0,
+        },
+    ]
+    if flagged:
+        evidence.append({"indicator": "dataset restricted", "source": "metadata", "weight": 0})
+    if not embargoed:
+        return Assessment(
+            score=0,
+            band=BAND_LIKELY_NO,
+            basis=100,
+            rationale="No embargoed files: no release dates to review.",
+            evidence=evidence,
+        )
+    release = _join_dates(dates)
+    if terms:
+        return Assessment(
+            score=50,
+            band=BAND_MAYBE,
+            basis=100,
+            rationale=(
+                f"{len(embargoed)} embargoed file(s) until {release} with custom "
+                "terms of access: review the terms and confirm the release dates."
+            ),
+            evidence=evidence,
+        )
+    return Assessment(
+        score=0,
+        band=BAND_INCOMPLETE,
+        basis=100,
+        rationale=(
+            f"{len(embargoed)} embargoed file(s) until {release} without custom "
+            "terms of access: record the terms before the dataset can be approved."
+        ),
+        evidence=evidence,
     )
 
 
@@ -161,9 +296,9 @@ def eval_consent_reb(evidence: DatasetEvidence) -> Assessment:
     """Q4. Raised only when Q1 >= 40; phrase signals over scanned docs."""
     signals: list[Signal] = []
     scanned: list[str] = []
-    for path, text in evidence.doc_text():
+    for path, text in evidence.text_sources():
         scanned.append(path)
-        kind = "metadata" if path.endswith((".json", ".xml", ".ddi")) else "docs"
+        kind = _source_kind(path)
         signals.extend(q4_signals(text, source=path, source_kind=kind))
     if not scanned:
         return _not_scanned("no documentation sources to scan")
@@ -213,11 +348,13 @@ def evaluate_all(
     q1, _q2_present, _q4_present = eval_human_participants(evidence, context)
     q2 = eval_indigenous_data(evidence)
     q3 = eval_restricted_terms(context)
+    q3b = eval_embargoed_files(context)
     raise_followups = q1.score >= RAISE_THRESHOLD
     out: dict[str, Any] = {
         "sensitivity.human-participants": {"assessment": q1, "raised": True},
         "sensitivity.indigenous-data": {"assessment": q2, "raised": True},
         "sensitivity.restricted-terms": {"assessment": q3, "raised": True},
+        "sensitivity.embargoed-files": {"assessment": q3b, "raised": True},
     }
     if raise_followups:
         out["sensitivity.consent-reb"] = {"assessment": eval_consent_reb(evidence), "raised": True}
