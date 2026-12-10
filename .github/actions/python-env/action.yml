@@ -1,4 +1,4 @@
-﻿name: Python env
+name: Python env
 description: >-
   The one Python/uv setup shared by the gate and release workflows:
   Python 3.11, uv with cache, lockfile check, locked dev install.
