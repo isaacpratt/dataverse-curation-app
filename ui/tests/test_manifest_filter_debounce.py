@@ -73,13 +73,24 @@ def _tree_texts(view: Any) -> list[str]:
     return out
 
 
+def _wait_for_debounce(qapp: Any, wait_ms: int = WAIT) -> None:
+    """Wait the debounce budget, then dispatch a timer due on its final turn.
+
+    ``QTest.qWait`` can end with a sleep and return without dispatching events
+    again. On a loaded runner that leaves the debounce timer due but unserviced.
+    One final event pass delivers it without extending the existing wait.
+    """
+    QTest.qWait(wait_ms)
+    qapp.processEvents()
+
+
 def test_five_keystrokes_cause_one_rebuild(qapp, tmp_path, monkeypatch):
     view = _build_view(qapp, tmp_path, monkeypatch)
     calls = _rebuilds(view, monkeypatch)
     try:
         QTest.keyClicks(view._file_filter, "alpha")
         assert not calls  # still debouncing
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         assert len(calls) == 1
         assert calls[0] == 1  # one row survives the filter
         texts = _tree_texts(view)
@@ -98,11 +109,11 @@ def test_hide_cancels_the_pending_rebuild(qapp, tmp_path, monkeypatch):
         QTest.keyClicks(view._file_filter, "a")
         assert not calls
         view.hide()
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         assert not calls  # the page is gone; nothing rebuilds
         # Showing again catches the edit up, so text and tree agree.
         view.show()
-        QTest.qWait(100)
+        _wait_for_debounce(qapp, 100)
         assert len(calls) == 1
     finally:
         view.deleteLater()
@@ -112,7 +123,7 @@ def test_results_match_the_immediate_path(qapp, tmp_path, monkeypatch):
     view = _build_view(qapp, tmp_path, monkeypatch)
     try:
         QTest.keyClicks(view._file_filter, "beta")
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         debounced = _tree_texts(view)
         footer = view._file_footer_left.text()
         # The same text through the immediate path rebuilds the same tree.
@@ -131,7 +142,7 @@ def test_programmatic_set_does_not_rebuild(qapp, tmp_path, monkeypatch):
     calls = _rebuilds(view, monkeypatch)
     try:
         view._file_filter.setText("alpha")
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         assert not calls
     finally:
         view.deleteLater()
@@ -143,10 +154,10 @@ def test_the_clear_affordance_rebuilds(qapp, tmp_path, monkeypatch):
     calls = _rebuilds(view, monkeypatch)
     try:
         QTest.keyClicks(view._file_filter, "alpha")
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         assert len(calls) == 1
         view._file_filter.clear()
-        QTest.qWait(WAIT)
+        _wait_for_debounce(qapp)
         assert len(calls) == 2
         assert len(_tree_texts(view)) == len(INVENTORY)
     finally:
