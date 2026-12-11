@@ -159,8 +159,8 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Re-export with a single consistent delimiter, quoting on, and one header row with identical column counts.",
     ),
     "format.csv.content": (
-        "Duplicate rows and empty columns mislead analysis and inflate the file; reviewers flag them in almost every tabular deposit.",
-        "Remove exact duplicate rows in a spreadsheet or script, and drop or document empty columns.",
+        "The content result reports the row count and how many exact duplicate rows were seen; duplicates inflate the file and can skew analysis.",
+        "If the duplicate count in the details is unwanted, remove the exact duplicate rows in a spreadsheet or script.",
     ),
     "format.csv.pii": (
         "Direct identifiers (emails, phone numbers, government IDs) in an open deposit are a privacy incident, not a formatting issue.",
@@ -212,8 +212,8 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Re-save the notebook from Jupyter so the JSON is valid, then re-upload.",
     ),
     "format.ipynb.cells": (
-        "Notebooks with missing outputs or broken cell structure cannot demonstrate the workflow they document.",
-        "Restart and run all cells, then save so outputs are embedded.",
+        "The cell inventory counts code and markdown cells and records how many code cells carry outputs, so reviewers can see the notebook's structure.",
+        "Check the counts in the details against the intended notebook; if they do not match, re-save the notebook from Jupyter and re-upload.",
     ),
     "format.ipynb.executed": (
         "An unexecuted notebook shows no results — reviewers cannot verify the analysis ran.",
@@ -234,16 +234,16 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Re-export with ncdump/ncgen validation and replace the file.",
     ),
     "format.netcdf.metadata": (
-        "Missing variable units, long names, or global attributes make the data uninterpretable outside the original team.",
-        "Add units, long_name, and standard_name attributes plus a global title/history in the source script, then re-export.",
+        "The metadata result inventories the file's variables and dimensions, so reviewers can see the shape of the grid.",
+        "Check the variable and dimension list in the details; if the grid is not the intended one, fix the export in the source script and re-export.",
     ),
     "format.netcdf.data_health": (
         "Fill-value or range problems in the data grid silently corrupt analysis.",
         "Re-check the export pipeline's masking and fill values, then re-export.",
     ),
     "format.netcdf.spatial": (
-        "Missing or inconsistent coordinate variables make the grid impossible to geolocate.",
-        "Include monotonic lat/lon coordinate variables matching the data dimensions, then re-export.",
+        "Without lat/lon dimensions or a grid-mapping/CRS variable, the grid cannot be geolocated.",
+        "Include lat/lon coordinate variables (or a grid_mapping attribute or crs variable), then re-export.",
     ),
     # -- pdf -----------------------------------------------------------------
     "format.pdf.openable": (
@@ -351,8 +351,8 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Restructure: one header row in row 1, one rectangular table per sheet, no merged cells.",
     ),
     "format.xlsx.hidden": (
-        "Hidden sheets, rows, or columns carry content reviewers and reusers cannot see.",
-        "Unhide and review the content; delete what is not needed and re-save.",
+        "Hidden sheets carry content reviewers and reusers cannot see.",
+        "Unhide and review the hidden sheet's content; delete what is not needed and re-save.",
     ),
     "format.xlsx.macros": (
         "Macro-enabled workbooks are blocked by many systems and can carry active content.",
@@ -486,7 +486,7 @@ TITLES: dict[str, str] = {
     "format.xlsx": "Workbook Check",
     "format.xlsx.openable": "Workbook Opens",
     "format.xlsx.sheets": "Workbook Sheets",
-    "format.xlsx.hidden": "Hidden Cells & Sheets",
+    "format.xlsx.hidden": "Hidden Sheets",
     "format.xlsx.macros": "Macro Detection",
     "format.xlsx.tabular": "Tabular Structure",
     "format.xlsx.pii": "Workbook PII Scan",
