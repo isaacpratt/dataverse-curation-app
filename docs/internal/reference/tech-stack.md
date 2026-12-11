@@ -19,7 +19,7 @@ Resolution marker: `python_full_version >= '3.11.5' and python_full_version < '3
 
 | Package | Declared floor | Locked for this Python |
 | --- | --- | --- |
-| `PySide6` | `6.12` | `6.12.0` |
+| `PySide6` | `6.12,<6.12.1` | `6.12.0` |
 | `requests` | `2.31` | `2.34.2` |
 | `numpy` | `2` | `2.4.6` |
 | `openpyxl` | `3.1` | `3.1.5` |

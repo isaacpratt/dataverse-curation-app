@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "PySide6>=6.12",
+    "PySide6>=6.12,<6.12.1",
     "requests>=2.31",
     "numpy>=2",
     "openpyxl>=3.1",
