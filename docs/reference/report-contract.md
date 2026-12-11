@@ -67,23 +67,27 @@ audience: all                # curator | developer | contributor | all
 | `CheckResult` | `rationale` | string | Optional; omitted when empty. Bespoke "why this matters" text; falls back to the guidance registry |
 | `CheckResult` | `remediation` | string | Optional; omitted when empty. Bespoke "how to fix" text |
 | `CheckResult` | `score` | integer | Optional; omitted when `null`. Assessment score 0–100 (sensitivity questions) |
-| `CheckResult` | `band` | string | Optional; omitted when `null`. `likely-no` (0–39), `maybe` (40–74), `likely-yes` (75–100), or `not-scanned` |
+| `CheckResult` | `band` | string | Optional; omitted when `null`. Score bands `likely-no` (0–39), `maybe` (40–74), `likely-yes` (75–100), plus `not-scanned` (no source could be read) and `incomplete` (a structural state reported instead of a score, e.g. restricted/embargoed files without custom terms) |
 | `CheckResult` | `basis` | integer | Optional; omitted when `null`. Reliability of the score, 0–100 (coverage × source authority) |
 
 Load validation raises `ValueError` on a non-object payload, a missing required field, or a non-dict/non-list container. Scalar fields are coerced (`str()`, `int()`, `bool()`), so a value of the wrong scalar type is converted rather than rejected.
 
 ## Levels and badges
 
-| Badge | Level | Meaning | GUI |
+The GUI badge and the Markdown `Result` column use different words for the same classification (`engine.status.classify()`):
+
+| GUI badge | Markdown `Result` | Level | Meaning |
 | --- | --- | --- | --- |
-| PASS | info + passed:true | Informational; no action (e.g. "NetCDF variables: 12") | blue badge |
-| WARN | warning level | Review; likely a fix or a note to the researcher | amber badge |
-| FAIL | error + passed:false | Integrity problem (unparseable, corrupt, checksum mismatch) | red badge |
-| ○ SKIPPED | `details.skipped: true` at any level | Could not run (missing lib, encrypted, size caps, legacy, unreadable) via `_util.skipped()`; classification keys off the flag alone, so an info-level skip is still SKIPPED | muted badge |
+| Complete | PASS | passed:true (not skipped) | Policy held; no action (e.g. "NetCDF variables: 12") |
+| Warning | WARN | warning level + passed:false | Review; likely a fix or a note to the researcher |
+| Error | FAIL | error + passed:false | Integrity problem (unparseable, corrupt) |
+| Skipped | SKIPPED | `details.skipped: true` at any level | Could not run (missing lib, encrypted, size caps, legacy, unreadable) via `_util.skipped()`; classification keys off the flag alone, so an info-level skip is still Skipped/SKIPPED |
 
-A "check not executed" result from `_util.missing_library()` is `warning + passed:true + details.skipped`, so it renders as SKIPPED (muted), not WARN/amber.
+Checksum mismatch is not a check result and never carries one of these badges: it is reported by the download-verification gate before checks run (see [Checks reference](checks.md#download-verification-a-gate-not-a-check)).
 
-Always-emit: when a module runs, it emits exactly one `CheckResult` per owned check_id — passes included. Absent IDs mean "never ran", never a silent pass. `status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label.
+A "check not executed" result from `_util.missing_library()` is `warning + passed:true + details.skipped`, so it renders as Skipped (GUI) / SKIPPED (Markdown), not Warning/WARN.
+
+Always-emit: when a module runs, it emits exactly one `CheckResult` per owned (specific/sub-)check_id — passes included. (The module's family ID itself is emitted only where it is the sole owned ID, alongside sub-IDs for `inventory.extensions`, or as a crash fallback; see [Checks reference](checks.md#registry-guidance).) Absent IDs mean "never ran", never a silent pass. `status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label.
 
 ## Finding-list caps
 

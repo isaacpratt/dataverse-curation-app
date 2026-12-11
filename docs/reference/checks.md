@@ -9,19 +9,21 @@ Each check owns one **family ID** (for example `format.csv`) and declares a scop
 
 ## How checks run
 
-Compound file extensions (for example `.fq.gz` or `.tar.gz`) shed one outer layer before dispatch. Symlinks are skipped; each file runs in isolation so one crash cannot sink the report. Results aggregate into the DatasetReport contract (JSON + Markdown). Secrets/PII scanners are required and bundled — never "missing".
+Only some compound extensions shed one outer compression layer before dispatch: an outer `.gz`, `.bz2`, or `.xz` is dropped only when the inner suffix is `.fq`, `.fastq`, or `.tar` (for example `.fq.gz` and `.tar.gz`). Other compound names keep only the outer suffix for dispatch — `a.csv.bz2` reaches the containers/unmatched handling as `.bz2`, not the CSV check. Symlinks are skipped; each file runs in isolation so one crash cannot sink the report. Results aggregate into the DatasetReport contract (JSON + Markdown). Secrets/PII scanners are required and bundled — never "missing".
 
 ## Badge meanings
 
 | Context | Badge / marker | Meaning |
 | --- | --- | --- |
-| Before running — Dataset checks card | PASS | Check is planned and applicable to this dataset's files |
-| Before running — Dataset checks card | (no badge) | No matching files for this check |
+| Before running — Dataset checks card | Will run | Check is planned and applicable to this dataset's files |
+| Before running — Dataset checks card | (not listed) | No matching files for this check |
 | Before running — Dataset checks card | MISSING | Optional library absent in this build |
-| After running | ✓ passed:true | Policy held; info results typically pass with details, e.g. "consistent 12 columns" |
-| After running | ✕ FAIL | error-level finding — data integrity problem |
-| After running | ✕ warning | Finding to review with the researcher |
-| After running | ○ SKIPPED | Sub-check could not run (`details.skipped`: missing lib, encrypted PDF, legacy `.xls`, size caps) — distinct from a pass |
+| After running — GUI badge | Complete | `passed:true` (not skipped) — policy held; info results typically pass with details, e.g. "consistent 12 columns" |
+| After running — GUI badge | Error | error-level finding (`passed:false`) — data integrity problem |
+| After running — GUI badge | Warning | warning-level finding (`passed:false`) — to review with the researcher |
+| After running — GUI badge | Skipped | Sub-check could not run (`details.skipped`: missing lib, encrypted PDF, legacy `.xls`, size caps) — distinct from a pass |
+
+The Markdown report's `Result` column uses its own words for the same classification: `PASS` / `FAIL` / `WARN` / `SKIPPED`.
 
 ## Always-emit and list caps
 
@@ -36,8 +38,10 @@ Every module emits all owned IDs every run — passes such as "No zero-byte file
 | Level | Meaning | Typical examples |
 | --- | --- | --- |
 | info | No action; confirms health | File parsed OK + encoding; extension census; NetCDF variable count; consistent CSV columns |
-| warning | Review; likely needs a fix or a note to the researcher | Ragged CSV; duplicates; structured PII; secrets in code/text/config; non-ASCII filenames; executables; hidden sheets/macros; unexecuted notebook cells; scanned PDF; mixed line endings; TODO markers; external HDF5 links; system junk (`Thumbs.db`, `__MACOSX`) |
-| error | Data integrity problem | 0-byte file; unparseable CSV/JSON/XML/notebook; corrupt zip/tar; unreadable SPSS/Stata/SAS; missing GeoPackage geometry; truncated image; checksum mismatch |
+| warning | Review; likely needs a fix or a note to the researcher | Ragged CSV; structured PII; secrets in code/text/config; executables; hidden sheets/macros; unexecuted notebook cells; scanned PDF; mixed line endings; TODO markers; external HDF5 links; system junk (`Thumbs.db`, `__MACOSX`) |
+| error | Data integrity problem | 0-byte file; unparseable CSV/JSON/XML/notebook; corrupt zip/tar; unreadable SPSS/Stata/SAS; invalid or unreadable GeoPackage; truncated image |
+
+Checksum mismatch is not a check result: it is reported by the download-verification gate below, before checks run.
 
 ## Check ID index
 
@@ -79,7 +83,7 @@ A check is either dataset-scoped or file-scoped. Dataset checks run once over th
 
 | Module | Scope | Check IDs | Examines | Notable findings |
 | --- | --- | --- | --- | --- |
-| csv_check | file | format.csv.* | Encoding, delimiter sniff, ragged/missing/duplicate rows, PII (piigex + CA) on 1k-row sample; full parse capped 50k rows (`truncated:true` when sampled) | Ragged / duplicates / PII (warning) |
+| csv_check | file | format.csv.* | Encoding, delimiter sniff, ragged rows, duplicate-row count (reported, info-level — never a warning), PII (piigex + CA) on 1k-row sample; full parse capped 50k rows (`truncated:true` when sampled); empty/missing cells are not measured | Ragged / PII (warning) |
 | xlsx_check | file | format.xlsx.* | Workbook opens, sheet list, hidden sheets, VBA macros, tabular shape, PII first 1k data rows/sheet | Hidden, macros, PII (warning) |
 | sav_check | file | format.spss.* | SPSS opens (pyreadstat), variable dictionary, encoding, value labels | Unreadable (error) |
 | dta_check | file | format.stata.* + pii | As SPSS + PII scan on character columns | Same family + PII |
@@ -90,7 +94,7 @@ A check is either dataset-scoped or file-scoped. Dataset checks run once over th
 | sqlite_check | file | format.sqlite.* | Opens, full integrity_check, table inventory | Corrupt (error) |
 | hdf5_check | file | format.hdf5.* | Opens, external links; walk capped 5k (truncated when partial) | Dangling links (warning) |
 | nc_check | file | format.netcdf.* | Opens, vars/dims, CRS/georef, NaN sampling on capped per-dim slices | Missing CRS (warning); all-NaN variable |
-| gpkg_check | file | format.gpkg.* | Pure-SQLite gpkg_* tables, layers, SRS (no GDAL) | Missing geometry (error) |
+| gpkg_check | file | format.gpkg.* | Pure-SQLite gpkg_* tables, layers, SRS (no GDAL) | Invalid/unreadable (error); empty GeoPackage (warning); layers without a defined CRS (warning) |
 | tiff_check | file | format.tiff.valid | Header/pages parse (tifffile) | Corrupt (error) |
 | images_check | file | format.images.valid | Raster opens, mode/size (Pillow; stdlib header fallback without it) | Unreadable/truncated (error) |
 | pdf_check | file | format.pdf.* | Opens, page count, text sampled on first 3 pages | No extractable text — scanned, needs OCR (warning) |
@@ -108,7 +112,7 @@ MATLAB `.mat` (and any format without a module) is reported once per dataset as 
 
 ## Registry guidance
 
-Every finding carries guidance from `engine/checks/guidance.py`: a "Why this matters" field and a "How to fix" field. Response templates pull the fix text with a `{remediation}` placeholder. A family row (for example `format.csv`) is the parent check a module always emits, even when its sub-checks produce no findings; specific IDs such as `format.csv.structure` carry the sub-check results.
+Every finding carries guidance from `engine/checks/guidance.py`: a "Why this matters" field and a "How to fix" field. Response templates pull the fix text with a `{remediation}` placeholder. A family ID (for example `format.csv`) is the registry and planned-check key for its module; modules emit their specific sub-check IDs (for example `format.csv.structure`), not the family ID itself. The family ID appears as a result only where it is the module's sole emitted ID (for example `format.secrets`, `metadata.var_coverage`, `metadata.readme_sections`), alongside sub-IDs for `inventory.extensions`, or as the crash fallback emitted by `engine/runner.py`.
 
 ## Download verification (a gate, not a check)
 
