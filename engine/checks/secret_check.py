@@ -11,7 +11,7 @@ from typing import ClassVar
 from hush import Scanner
 
 from engine.checks._util import detect_encoding
-from engine.checks.base import Check, CheckResult
+from engine.checks.base import REDACTED, Check, CheckResult
 
 try:
     from engine.constants import CAPS as _CAPS
@@ -124,13 +124,17 @@ class SecretCheck(Check):
                     "count": count,
                     "findings_listed": shown,
                     "sampled": sampled,
+                    # Redact at the construction site: keep rule, severity
+                    # and line (where to look) plus the secret's length,
+                    # never the raw secret, so no export path can leak it.
                     "findings": [
                         {
                             "rule_id": f.rule_id,
                             "description": f.description,
                             "severity": f.severity,
                             "line": f.line,
-                            "secret": f.secret,
+                            "secret": REDACTED,
+                            "length": len(str(f.secret)),
                         }
                         for f in listed
                     ],

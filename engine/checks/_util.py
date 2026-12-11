@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from engine.checks.base import Check, CheckResult
+from engine.checks.base import REDACTED, Check, CheckResult
 
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 
@@ -173,7 +173,9 @@ def find_pii(text: str) -> list[dict[str, Any]]:
 
     Foreign national IDs (be_eid, es_nss, us_ssn, …) are disabled — only
     region="intl" piigex detectors run. Returns [{"type", "value"}, ...]
-    with raw values (report contract).
+    with raw values for internal dedupe/counting only — raw values must
+    never reach a CheckResult (see pii_result and
+    engine.checks.base.redact_sensitive_details).
     """
     return _find_pii_row(text)
 
@@ -207,8 +209,18 @@ def pii_result(
         "types": types,
     }
     if count:
-        samples = findings[:max_samples]
-        details["samples"] = samples
+        # Redact at the construction site: samples keep the detector type
+        # and the matched value's length, never the raw value, so no
+        # export path (JSON, Markdown, UI details) can leak it.
+        details["samples"] = [
+            {
+                "type": item["type"],
+                "value": REDACTED,
+                "length": len(str(item.get("value", ""))),
+            }
+            for item in findings[:max_samples]
+        ]
+        samples = details["samples"]
         details["samples_listed"] = len(samples)
         trunc = (
             f" — showing first {len(samples)} of {count} sample(s)" if len(samples) < count else ""

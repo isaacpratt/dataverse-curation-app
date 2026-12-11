@@ -96,3 +96,31 @@ def test_pii_result_no_truncation_when_under_cap() -> None:
     findings = [{"type": "ca_sin", "value": "046 454 286"}]
     r = pii_result("format.csv.pii", "a.csv", findings)
     assert "showing first" not in r.message
+
+
+def test_pii_result_samples_are_redacted() -> None:
+    import json
+
+    findings = [
+        {"type": "intl_email", "value": "jane.doe@example.com"},
+        {"type": "ca_sin", "value": "046 454 286"},
+    ]
+    r = pii_result("format.csv.pii", "a.csv", findings)
+    # Verdict, counts and types unchanged; raw values gone everywhere.
+    assert r.passed is False
+    assert r.level == "warning"
+    assert r.details["count"] == 2
+    assert r.details["types"] == {"intl_email": 1, "ca_sin": 1}
+    samples = r.details["samples"]
+    assert samples[0] == {
+        "type": "intl_email",
+        "value": "***",
+        "length": len("jane.doe@example.com"),
+    }
+    assert samples[1] == {"type": "ca_sin", "value": "***", "length": len("046 454 286")}
+    serialized = json.dumps(r.to_dict())
+    assert "jane.doe@example.com" not in serialized
+    assert "046 454 286" not in serialized
+    assert "user" not in serialized  # no part of the raw email survives
+    # The caller's findings list is not mutated by redaction.
+    assert findings[0]["value"] == "jane.doe@example.com"
