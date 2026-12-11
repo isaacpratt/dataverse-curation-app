@@ -60,15 +60,44 @@ def qapp():
 
 @pytest.fixture(autouse=True)
 def _drain_events(qapp):
-    """Drain posted events between tests.
+    """Drain posted events between tests, and drop stuck key modifiers.
 
     Enumerating ``topLevelWidgets()`` to hide leaked windows is no longer
     done: on Windows xdist workers that enumeration faulted (heap corruption
     0xc0000374) once enough wrappers had accumulated. Leaked windows are
     harmless now that the app stylesheet is palette-based and installed once.
+
+    ``QTest.keyClick`` with modifiers can leave them set in
+    ``QGuiApplication.keyboardModifiers()`` on the offscreen platform (a
+    Ctrl+Shift+O click leaves Shift held, indefinitely). Item-view
+    selection commands read that global state, so a stuck Shift silently
+    turned ``selectRow(0)`` into a range select from an invalid anchor —
+    a no-op — in whichever later test shared the worker (dv-agcx).
+    Releasing the modifier keys here keeps every test's precondition the
+    same as isolation: no modifiers held.
     """
     yield
     qapp.processEvents()
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.keyboardModifiers() != Qt.KeyboardModifier.NoModifier:
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QWidget
+
+        # A throwaway receiver: QTest updates the platform modifier state
+        # regardless of the target's visibility or focus, and a fresh
+        # widget has no handlers that could react to the releases.
+        _probe = QWidget()
+        for _key in (
+            Qt.Key.Key_Shift,
+            Qt.Key.Key_Control,
+            Qt.Key.Key_Alt,
+            Qt.Key.Key_Meta,
+        ):
+            QTest.keyRelease(_probe, _key)
+        _probe.deleteLater()
+        qapp.processEvents()
 
 
 @pytest.fixture(autouse=True)
