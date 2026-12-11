@@ -29,7 +29,7 @@ Every module emits all owned IDs every run — passes such as "No zero-byte file
 
 ### Result aggregation
 
-`status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label.
+`status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label. Classification keys off `details.skipped` alone, and every surface counts through it (headless findings and exit code, the verdict, Markdown, the GUI): a skipped row — including a sensitivity not-scanned row at warning level with `passed: false` — is Skipped, never a finding and never a pass.
 
 ## Issue taxonomy
 
@@ -103,6 +103,7 @@ A check is either dataset-scoped or file-scoped. Dataset checks run once over th
 | access_check | dataset | inventory.restricted_files, inventory.embargoed_files | Names restricted and embargoed files from the Dataverse inventory as two separate findings; the embargoed finding carries the embargo dates. Terms of access are evaluated separately by `sensitivity.restricted-terms` and `sensitivity.embargoed-files`, so the same fact is not repeated under several IDs | Restricted/embargoed file(s) (warning); skipped without an inventory (staged-only run) |
 | varmeta_check | dataset | metadata.var_coverage | Per-file variable-metadata coverage from Dataverse's DDI: how many variables carry a label. Rides the per-file coverage map and the labels on its first result so the File Manifest annotates each tabular file and the dictionary draft works offline. | Tabular file with no variable labels (warning); under half labeled (warning); skipped without an inventory |
 | readme_check | dataset | metadata.readme_sections | Scores the staged README against the five standard sections (overview, files, methods, missing-data codes, sharing/access) by scanning its heading lines; a ruleset may override the section list with `section_rules`. Details record which sections were found/missing; the depositor template can use `{readme_sections}`. | Missing required section(s) (warning); missing optional section only (info); skipped when no README is present (the presence rule still applies) |
+| sensitivity_check | dataset | sensitivity.* (six question IDs) | Scores the sensitivity & ethics questions from one shared evidence scan: human participants (Q1), Indigenous data (Q2), restricted terms and embargoed files (Q3), and — only when Q1 scores at least 40 — consent/REB documentation (Q4) and identifier risk (Q5) from column names, sampled PII counts and quasi-identifier columns. Small-cell (k<5) counting is **not** checked: no per-cell frequencies reach the engine (variable metadata carries labels and types only), so the identifier-risk row says so in its evidence, rationale and `details.small_cell` instead of scoring an absent signal — curators count cell sizes themselves. Rows that could not be scanned (for example no inventory in a headless run) are `not-scanned` and count as Skipped, never as findings | Likely-no / Maybe / Likely-yes scores with evidence; incomplete restricted/embargoed terms (error); not-scanned when its sources are missing |
 
 MATLAB `.mat` (and any format without a module) is reported once per dataset as `inventory.unchecked_types` (warning) — manual review required.
 

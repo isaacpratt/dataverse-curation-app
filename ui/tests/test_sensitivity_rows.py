@@ -109,6 +109,31 @@ def test_gate_blocks_until_disposition(view):
     assert blocked2 is False
 
 
+def test_not_scanned_row_paints_skipped_not_warning(view):
+    """A not-scanned row (warning + passed=False + skipped) paints Skipped.
+
+    classify() keys off details.skipped, so the row face, the filter class
+    and the counts must all say Skipped — never a Warning finding — while
+    the row itself stays non-passing and keeps its reason visible (dv-vg2f).
+    """
+    from PySide6.QtWidgets import QLabel
+
+    result = CheckResult(
+        check_id="sensitivity.restricted-terms",
+        level="warning",
+        passed=False,
+        message="inventory not loaded",
+        details={"skipped": True, "reason": "inventory not loaded"},
+        band="not-scanned",
+    )
+    row = view._sensitivity_row(result)
+    assert row.property("auto_class") == "skipped"
+    texts = [lbl.text() for lbl in row.findChildren(QLabel)]
+    assert "Not scanned" in texts, texts
+    assert "Warning" not in texts, texts
+    assert any("inventory not loaded" in t.lower() for t in texts), texts
+
+
 def test_gate_not_applied_without_ruleset_flag(view):
     view._ruleset = {}
     view._report = _report(

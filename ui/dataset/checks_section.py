@@ -171,17 +171,21 @@ class ChecksSection(DetailState):
         disposition_key: str = "",
         detail_lines: list[tuple[str, bool]] | None = None,
         drawer_lines: list[str] | None = None,
+        skipped: bool = False,
     ) -> QFrame:
         frame = QFrame()
         # Scope the row face to the row itself. A bare `QFrame` selector
         # would also style every QLabel inside it (QLabel subclasses
         # QFrame), drawing a rounded box around each line of text.
         frame.setObjectName("AutoCheckRow")
-        # Explicit SKIPPED (warning+passed with "Missing"/"skipped" wording)
-        # renders grey so it is never confused with a real pass.
+        # Explicit SKIPPED renders grey so it is never confused with a real
+        # pass. ``skipped`` is the caller's classify()==skipped verdict
+        # (details.skipped at any level/passed — sensitivity not-scanned
+        # rows are warning+passed=False), so the paint follows the same
+        # single source of truth as the counts and the filter class.
         from ui.icons import icon_label as _icon_label
 
-        if (
+        if skipped or (
             passed
             and level == "warning"
             and (
@@ -201,7 +205,9 @@ class ChecksSection(DetailState):
             icon_name, icon_color = "circle-dashed", TEXT_MUTED
             badge_text = (
                 t("status.badges.skipped")
-                if "SKIP" in (badge or "").upper() or "skipped" in desc.lower()
+                if "SKIP" in (badge or "").upper()
+                or "skipped" in desc.lower()
+                or (skipped and not badge)
                 else (badge or t("status.badges.warning"))
             )
             badge_bg = "SURFACE_ALT"

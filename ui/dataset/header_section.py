@@ -416,7 +416,7 @@ class HeaderSection(DetailState):
         """Return a thunk that appends one dataset-level check row."""
 
         def _build() -> None:
-            from engine.status import classify
+            from engine.status import classify, is_skipped
 
             row = self._auto_row(
                 check_title(result.check_id),
@@ -425,6 +425,7 @@ class HeaderSection(DetailState):
                 result.level,
                 disposition_key=key,
                 detail_lines=detail_lines,
+                skipped=is_skipped(result),
             )
             row.setProperty("auto_class", classify(result))
             try:
@@ -601,6 +602,7 @@ class HeaderSection(DetailState):
                 else band_label
             )
         key = finding_key(result.check_id, "", result_message(result))
+        kind = classify(result)
         row = self._auto_row(
             check_title(result.check_id),
             check_summary(result),
@@ -613,8 +615,9 @@ class HeaderSection(DetailState):
                 for e in ((getattr(result, "details", None) or {}).get("evidence") or [])
                 if isinstance(e, dict)
             ],
+            skipped=kind == "skipped",
         )
-        row.setProperty("auto_class", classify(result))
+        row.setProperty("auto_class", kind)
         if basis is not None:
             row.setToolTip(t("detail.sensitivity.basis", basis=basis))
         return row

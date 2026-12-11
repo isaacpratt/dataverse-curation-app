@@ -368,6 +368,7 @@ class DetailState(TimerOwnerMixin, QWidget):
         disposition_key: str = "",
         detail_lines: list[tuple[str, bool]] | None = None,
         drawer_lines: list[str] | None = None,
+        skipped: bool = False,
     ) -> QFrame:
         """Build the row that shows one check result."""
         raise NotImplementedError

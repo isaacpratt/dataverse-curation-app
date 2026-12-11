@@ -83,6 +83,8 @@ Load validation raises `ValueError` on a non-object payload, a missing required 
 
 A "check not executed" result from `_util.missing_library()` is `warning + passed:true + details.skipped`, so it renders as SKIPPED (muted), not WARN/amber.
 
+Sensitivity not-scanned rows (`band: not-scanned`) are `warning + passed:false + details.skipped:true` (for example `reason: "inventory not loaded"` in a headless run). Classification keys off the flag alone, so they count as Skipped — never as findings and never as passes — on every surface (headless findings and exit code, the verdict, Markdown, the GUI all count through `engine.status`). The `sensitivity.identifier-risk` row additionally carries `details.small_cell: {checked: false, reason}` because small-cell (k<5) counting is not run (no per-cell frequencies reach the engine); absence of a small-cell signal must be read as "not counted", not "none found".
+
 Always-emit: when a module runs, it emits exactly one `CheckResult` per owned check_id — passes included. Absent IDs mean "never ran", never a silent pass. `status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label.
 
 ## Finding-list caps

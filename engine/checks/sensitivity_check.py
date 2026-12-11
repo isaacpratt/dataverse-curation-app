@@ -9,13 +9,18 @@ with ``band=None`` and the UI hides them.
 
 Bands are fixed (plan §4): ``likely-no`` 0-39, ``maybe`` 40-74,
 ``likely-yes`` 75-100, plus ``not-scanned`` when no source could be read.
+
+Q5's small-cell (k<5) signal is not checked (no per-cell frequencies reach
+the engine); the identifier-risk result carries that explicitly in its
+evidence, rationale and ``details["small_cell"]`` instead of a fabricated
+absent signal.
 """
 
 from pathlib import Path
 from typing import Any, ClassVar
 
 from engine.assessment.evidence import scan
-from engine.assessment.questions import evaluate_all
+from engine.assessment.questions import SMALL_CELL_NOT_CHECKED, evaluate_all
 from engine.assessment.scoring import BAND_INCOMPLETE
 from engine.checks.base import Check, CheckResult
 
@@ -119,16 +124,28 @@ class SensitivityCheck(Check):
                 continue
             assessment = entry["assessment"]
             if assessment.band == BAND_NOT_SCANNED:
+                details: dict[str, Any] = {"skipped": True, "reason": assessment.rationale}
+                if qid == IDENTIFIER_RISK:
+                    details["small_cell"] = {"checked": False, "reason": SMALL_CELL_NOT_CHECKED}
                 results.append(
                     CheckResult(
                         check_id=qid,
                         level="warning",
                         passed=False,
                         message=assessment.rationale,
-                        details={"skipped": True, "reason": assessment.rationale},
+                        details=details,
                         band=BAND_NOT_SCANNED,
                     )
                 )
                 continue
-            results.append(_result(qid, assessment, assessment.rationale))
+            result = _result(qid, assessment, assessment.rationale)
+            if qid == IDENTIFIER_RISK:
+                # Explicit not-checked record for the deprecated small-cell
+                # signal, so consumers never read its absence as "counted,
+                # none found".
+                result.details["small_cell"] = {
+                    "checked": False,
+                    "reason": SMALL_CELL_NOT_CHECKED,
+                }
+            results.append(result)
         return results
