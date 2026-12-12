@@ -597,18 +597,7 @@
     "save": {
       "base_url_error": "Base URL must start with http:// or https://",
       "failed": "Could not save config.json:\n{exc}",
-      "saved_to": "Saved to config.json.",
-      "footer_tip": "Save to config.json (Ctrl+S)"
-    },
-    "revert": {
-      "footer_tip": "Discard unsaved edits and reload the saved configuration",
-      "title": "Revert settings",
-      "confirm": "Discard unsaved settings changes and reload the saved configuration?",
-      "done": "Reverted to saved settings."
-    },
-    "unsaved": {
-      "title": "Unsaved settings",
-      "message": "You have unsaved settings changes. Save them before leaving?"
+      "saved_to": "Saved to config.json."
     }
   },
   "review": {
