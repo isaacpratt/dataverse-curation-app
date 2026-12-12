@@ -179,19 +179,21 @@ def set_sheet(widget: QWidget, name: str, *args: object, **kwargs: object) -> No
     _register(widget, name, *args, **kwargs)
 
 
-def set_scroll_lane(widget: QWidget, object_name: str) -> None:
-    """Name a scroll area and give it the page-coloured scrollbar lane.
+def set_scroll_lane(widget: QWidget, object_name: str, surface: str = "SURFACE_PAGE") -> None:
+    """Name a scroll area and give it the lane of the surface behind it.
 
     One call for every scroll area (main, side, response): the name
     scopes the lane rules and the sheet follows the surface behind
-    the scroll area (dv-gzi3).
+    the scroll area (dv-gzi3, dv-nvt4). The sidebar scroll passes
+    ``SURFACE_CARD``: its card is flush with the lane, so a page lane
+    showed as a strip beside the card (dv-b1zn).
     """
     widget.setObjectName(object_name)
     set_sheet(
         widget,
         "scrollbar_surface",
         f"QScrollArea#{object_name}",
-        "SURFACE_PAGE",
+        surface,
     )
 
 

@@ -263,7 +263,9 @@ class DatasetDetailView(
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_scroll.setMinimumWidth(280)
         side_scroll.setMaximumWidth(400)
-        set_scroll_lane(side_scroll, "DetailSideScroll")
+        # The sidebar card is flush with this lane, so the lane takes the
+        # card colour (dv-b1zn); the main/response lanes sit on the page.
+        set_scroll_lane(side_scroll, "DetailSideScroll", "SURFACE_CARD")
         # The host owns the left/right air around the card. It folds with
         # the scroll area so no empty gutter remains at narrow widths.
         side_host = QWidget()
@@ -607,11 +609,16 @@ class DatasetDetailView(
         side_wrap.addStretch(1)
 
         side_container = QWidget()
+        # A plain QWidget paints a stylesheet background only with the
+        # styled-background attribute (the WorkflowRail lesson, dv-k9tz).
+        side_container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         side_container.setLayout(side_wrap)
         side_container.setObjectName("DetailSideContainer")
-        side_container.setStyleSheet(
-            transparent_surface_qss("DetailSideContainer", theme=ACTIVE_THEME)
-        )
+        # Opaque page surface, not transparent: a transparent container
+        # lets the scroll viewport's palette Base show in any gap the
+        # card does not cover. The card floats on the page colour; its
+        # lane takes the card colour where the card is flush (dv-b1zn).
+        set_sheet(side_container, "page_background", ("DetailSideContainer",))
         side_scroll.setWidget(side_container)
         side_scroll.setWidgetResizable(True)
 

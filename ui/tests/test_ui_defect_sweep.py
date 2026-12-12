@@ -430,13 +430,19 @@ def test_dataset_scrollbar_lanes_are_page_coloured(qapp, tmp_path):
     try:
         response_scroll = view._response_page.findChild(QScrollArea, "DetailResponseScroll")
         assert response_scroll is not None
-        for scroll in (view._scroll, view._side_scroll, response_scroll):
+        # Main and response lanes sit on the page; the sidebar lane sits
+        # beside its flush card, so it takes the card colour (dv-b1zn) —
+        # a page lane there read as a mismatched strip on the checks page.
+        for scroll in (view._scroll, response_scroll):
             sheet = scroll.styleSheet()
             assert role("SURFACE_PAGE") in sheet
             assert "QScrollBar" in sheet
+        side_sheet = view._side_scroll.styleSheet()
+        assert role("SURFACE_CARD") in side_sheet
+        assert role("SURFACE_PAGE") not in side_sheet
         # The sidebar scroll is named and scoped like the main one (dv-gzi3).
         assert view._side_scroll.objectName() == "DetailSideScroll"
-        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in view._side_scroll.styleSheet()
+        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in side_sheet
     finally:
         view.close()
         view.deleteLater()
