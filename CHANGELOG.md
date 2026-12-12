@@ -44,6 +44,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed (security and reliability)
 
+- **Reports no longer embed raw secrets or PII values (dv-on8j)** — PII `samples` and secret-scan `findings` in `details` now carry the `***` marker plus the value's length instead of the raw matched value, so report JSON/Markdown (and the GUI detail views) are safe to share as evidence of *where* a problem is. Check ids, locations, types, counts and verdicts are unchanged; reports saved before this change are redacted on load.
 - **The API token can no longer be sent over cleartext HTTP** (dv-v2e): every way of setting the Dataverse base URL — `config.json`, `--dataverse`, Settings and `DATAVERSE_BASE_URL` — now goes through one https-only validator, as does client construction. On Windows the config ACL resolves the current principal (`DOMAIN\USER` or `whoami`) and aborts the save if it cannot; it never grants `Everyone` (dv-0qx). The Dataverse client gives each worker thread its own `requests.Session`, and refusal writes are locked (dv-u9i). Parallel headless runs submit work in cancellable chunks, forward `is_cancelled` through `run_report_to_file`, and report a failed verdict on stderr instead of swallowing it (dv-gfk).
 
 ### Changed (maintenance)

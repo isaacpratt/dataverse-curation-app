@@ -31,8 +31,14 @@ def test_github_pat_detected(tmp_path: Path) -> None:
     assert r.passed is False
     assert r.level == "warning"
     assert r.details["count"] >= 1
+    # Raw secret never reaches the result: redacted marker + length only,
+    # with rule/severity/line kept so the finding stays actionable.
     secrets = [f["secret"] for f in r.details["findings"]]
-    assert any(secret in s or "ghp_" in s for s in secrets)
+    assert secrets
+    assert all(s == "***" for s in secrets)
+    assert all(f["length"] == len(secret) for f in r.details["findings"])
+    assert all(f["line"] == 1 for f in r.details["findings"])
+    assert all(f["rule_id"] for f in r.details["findings"])
 
 
 def test_aws_key_detected(tmp_path: Path) -> None:

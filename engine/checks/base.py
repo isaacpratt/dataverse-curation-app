@@ -10,6 +10,54 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
+# Marker substituted for raw sampled values (PII matches, secrets) so a
+# report never embeds the values it warns about. Matches the masking
+# convention in curation.applog / curation.doctor ("***"); the matched
+# value's length is kept in a sibling "length" field so the finding stays
+# interpretable. See docs/reference/report-contract.md.
+REDACTED = "***"
+
+
+def _redact_entry(entry: Any, raw_key: str) -> Any:
+    """One samples/findings entry with its raw value replaced by REDACTED."""
+    if not isinstance(entry, dict) or raw_key not in entry:
+        return entry
+    out = dict(entry)
+    raw = out[raw_key]
+    out[raw_key] = REDACTED
+    if "length" not in out and isinstance(raw, str) and raw != REDACTED:
+        out["length"] = len(raw)
+    return out
+
+
+def redact_sensitive_details(details: dict[str, Any]) -> dict[str, Any]:
+    """Return ``details`` with raw PII/secret sampled values redacted.
+
+    Only the two value-bearing shapes are touched: PII ``samples`` entries
+    (``{"type", "value"}`` from the PII checks) and secret-scan ``findings``
+    entries (``{"rule_id", ..., "secret"}``). Everything else — counts,
+    types, locations, lengths — is preserved so verdicts and labels are
+    unchanged. Returns the input unchanged when nothing needs redacting.
+    """
+
+    def _needs(entries: Any, raw_key: str) -> bool:
+        return isinstance(entries, list) and any(
+            isinstance(item, dict) and item.get(raw_key) not in (None, REDACTED) for item in entries
+        )
+
+    samples = details.get("samples")
+    findings = details.get("findings")
+    if not _needs(samples, "value") and not _needs(findings, "secret"):
+        return details
+    out = dict(details)
+    if _needs(samples, "value") and isinstance(samples, list):
+        out["samples"] = [_redact_entry(item, "value") for item in samples]
+    if _needs(findings, "secret") and isinstance(findings, list):
+        # An entry already redacted at its construction site (with a
+        # length) needs no work; _redact_entry is a no-op for it.
+        out["findings"] = [_redact_entry(item, "secret") for item in findings]
+    return out
+
 
 @dataclass
 class CheckResult:
@@ -29,6 +77,16 @@ class CheckResult:
     score: int | None = None
     band: str | None = None
     basis: int | None = None
+
+    def __post_init__(self) -> None:
+        # Safety net: a CheckResult must never hold raw PII/secret sampled
+        # values, however it was built — a check under construction, or a
+        # legacy cached report loaded via from_dict (which constructs
+        # through here). The producing checks redact at their construction
+        # sites; this keeps JSON, Markdown and UI detail renderings (which
+        # read ``details`` directly) clean for every other path too.
+        if isinstance(self.details, dict):
+            self.details = redact_sensitive_details(self.details)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
