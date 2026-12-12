@@ -86,8 +86,10 @@ def _check_tab_header(view, report) -> None:
         "tab bar height is at least the 48px floor and its size hint",
         f"h={tab_bar.height()} hint={tab_bar.sizeHint().height()}",
     )
+    # Uncapped means Qt's default maximum (QWIDGETSIZE_MAX): the old
+    # `> sizeHint` check passed even under a fixed height above the hint.
     report.check(
-        tab_bar.maximumHeight() > tab_bar.sizeHint().height(),
+        tab_bar.maximumHeight() == 16777215,
         "tab bar has no height cap (floor, not fixed)",
         f"max={tab_bar.maximumHeight()}",
     )
@@ -153,12 +155,9 @@ def _check_tables(app, report) -> None:
         "virtual queue first-column cells are inset from the left edge",
         f"ink x={row_ink}",
     )
-    hdr_ink = _ink_minx(vimg, 2, 24)
-    report.check(
-        hdr_ink is not None and hdr_ink >= 10,
-        "virtual queue header labels are inset from the left edge",
-        f"ink x={hdr_ink}",
-    )
+    # No header-band ink check: header label ink sits at x=79 from the
+    # section layout alone, so an inset threshold passed with or without
+    # first-column padding. The row checks below are the padding proof.
     at = AppTable(["AlphaTitle", "Beta"])
     set_flush_table_style(at)
     at.setRowCount(2)
@@ -170,12 +169,8 @@ def _check_tables(app, report) -> None:
     _pump(app, 8)
     aimg = _grab(at)
     a_row = _ink_minx(aimg, 45, 75)
-    a_hdr = _ink_minx(aimg, 2, 24)
     report.check(
         a_row is not None and a_row >= 10, "AppTable first-column cells are inset", f"ink x={a_row}"
-    )
-    report.check(
-        a_hdr is not None and a_hdr >= 10, "AppTable header labels are inset", f"ink x={a_hdr}"
     )
 
 
