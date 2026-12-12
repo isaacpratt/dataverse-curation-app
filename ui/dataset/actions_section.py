@@ -736,8 +736,28 @@ class ActionsSection(DetailState):
                 answered=answered,
                 total=len(shown),
             )
-        except Exception:
-            return False, ""
+        except Exception as exc:
+            # Fail CLOSED (dv-v6pz): an exception here (e.g. a corrupt
+            # dispositions store) must never read as "not blocked" under a
+            # requires_sensitivity ruleset. Log it, then block with the
+            # gate message unless the ruleset does not require the review.
+            try:
+                from curation.applog import get_app_log
+
+                get_app_log().error(f"sensitivity gate check failed ({type(exc).__name__}): {exc}")
+            except Exception:
+                pass
+            try:
+                requires = ruleset_requires(self._ruleset)
+            except Exception:
+                requires = True
+            if not requires:
+                return False, ""
+            try:
+                total = len(shown)
+            except Exception:
+                total = 0
+            return True, t("detail.sensitivity.gate_body", answered=0, total=total)
 
     def _shown_sensitivity_ids(self) -> list[str]:
         """Return the sensitivity question ids that are shown (raised) in the report."""
