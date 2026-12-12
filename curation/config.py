@@ -678,6 +678,10 @@ class Config:
             except OSError:
                 pass
             raise
+        # The file is written: in-memory source must match what landed on
+        # disk, or a later fast-path save repeats the stale source and can
+        # silently drop a fallback token (dv-l3q9).
+        self.dataverse.api_token_source = source
         # Token at rest: restrict to owner where the OS supports it.
         try:
             os.chmod(cfg_path, 0o600)

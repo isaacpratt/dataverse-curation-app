@@ -474,7 +474,30 @@ def test_legacy_config_fast_path_save_migrates_to_keyring(
     raw = _read(tmp_path)
     assert raw["dataverse"]["api_token"] == ""
     assert raw["dataverse"]["api_token_source"] == "keyring"
+    assert cfg.dataverse.api_token_source == "keyring"
     assert store.store[(cfg_module.KEYRING_SERVICE, "https://example.test")] == "legacy-token"
+
+
+def test_fallback_save_then_fast_path_save_keeps_new_token(
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fallback plaintext save must update the in-memory source (dv-l3q9)."""
+    _cfg_env(monkeypatch)
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "new-token-456"
+    cfg.dataverse.api_token_source = "keyring"
+
+    cfg.save(tmp_path / "config.json")  # broken store: plaintext fallback
+    assert cfg.dataverse.api_token_source == "config"
+    assert _read(tmp_path)["dataverse"]["api_token"] == "new-token-456"
+
+    cfg.save(tmp_path / "config.json", store_token=False)
+
+    assert _read(tmp_path)["dataverse"]["api_token"] == "new-token-456"
+    loaded = Config.load(tmp_path / "config.json")
+    assert loaded.dataverse.api_token == "new-token-456"
+    assert loaded.dataverse.api_token_source == "config"
 
 
 # -- base URL validation (dv-v2e) -------------------------------------------
