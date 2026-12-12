@@ -876,9 +876,11 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
-            # The toggle stays pinned in the rail band in both states so
-            # it is always in view (dv-0doy, dv-2kty).
-            self._sidebar_toggle_btn.setVisible(True)
+            # The toggle stays pinned in the rail band in both fold states
+            # so it is always in view (dv-0doy, dv-2kty) — except on the
+            # Response page, where the Review sidebar it folds is hidden
+            # (the Response page has its own recommendations sidebar).
+            self._sidebar_toggle_btn.setVisible(not getattr(self, "_in_response", False))
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.
         except Exception:

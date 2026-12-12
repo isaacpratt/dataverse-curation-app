@@ -573,6 +573,27 @@ def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
         view.deleteLater()
 
 
+def test_sidebar_toggle_hides_on_the_response_page(qapp, tmp_path):
+    """The rail toggle folds the hidden Review sidebar on Response: hide it."""
+    view = _view(qapp, tmp_path)
+    try:
+        btn = view._sidebar_toggle_btn
+        assert btn.isVisible(), "toggle visible on the Review page"
+        view._show_response_page()
+        for _ in range(4):
+            qapp.processEvents()
+        assert not btn.isVisible(), "toggle must hide while _in_response"
+        view._sync_sidebar()
+        assert not btn.isVisible(), "a resize sync must not resurrect it on Response"
+        view._show_review_page()
+        for _ in range(4):
+            qapp.processEvents()
+        assert btn.isVisible(), "toggle returns on the Review page"
+    finally:
+        view.close()
+        view.deleteLater()
+
+
 def test_log_page_is_a_standard_card(qapp):
     """The log body lives in a card and the controls in its header (dv-4f26)."""
     from PySide6.QtWidgets import QFrame
