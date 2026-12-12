@@ -372,16 +372,18 @@ def test_settings_uses_one_light_dark_switch(win, monkeypatch):
 
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     pane = win._ensure_settings()
+    # The toggle autosaves now (dv-l8wf): keep the real config.json out.
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: None)
     assert isinstance(pane.theme_toggle, ToggleSwitch)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
     original = pane.theme_toggle.isChecked()
     pane.theme_toggle.setChecked(not original)
     assert pane._config.app.theme_mode in ("light", "dark")
-    # Leave the shared window clean: a dirty Settings pane blocks teardown
-    # with the Save/Discard dialog.
+    # Toggling back autosaves the restore; nothing dirty is left behind.
     pane.theme_toggle.setChecked(original)
-    pane._refresh_dirty()
+    pane._flush_autosave()
+    assert not pane.has_unsaved_changes()
 
 
 # -- item 8: no forced page scrollbar on General -----------------------------
@@ -632,17 +634,19 @@ def test_log_card_header_wears_the_shared_tint(qapp):
         page.deleteLater()
 
 
-def test_settings_footer_has_no_hairline(qapp, tmp_path, monkeypatch):
-    """Settings closes with the content; Review configuration keeps the rule (dv-df8s)."""
+def test_settings_has_an_autosave_status_line_not_a_save_footer(qapp, tmp_path, monkeypatch):
+    """Autosave replaced the Save/Revert footer (dv-l8wf, dv-df8s spirit)."""
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
+    from ui.widgets import PaneFooter
 
     monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
-        assert "border-top" not in pane._footer.styleSheet()
+        assert pane.findChildren(PaneFooter) == []
+        assert "border-top" not in pane._save_status.styleSheet()
     finally:
         pane.close()
         pane.deleteLater()

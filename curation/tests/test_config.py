@@ -361,8 +361,10 @@ def test_chmod_failure_logs_warning_without_token(
 
 @pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
 def test_icacls_failure_logs_warning_without_token(
-    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Broken keyring: the token falls back to plaintext in config.json,
+    # which is exactly the case the owner-only ACL protects (dv-l8wf).
     import subprocess
 
     import curation.applog as applog
@@ -395,8 +397,10 @@ def test_icacls_failure_logs_warning_without_token(
 
 @pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
 def test_config_save_aborts_when_owner_cannot_be_resolved(
-    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Broken keyring again: a plaintext token is about to be written, so
+    # an unresolvable owner must abort instead of replacing the config.
     import subprocess
 
     monkeypatch.delenv("USERNAME", raising=False)
@@ -415,6 +419,23 @@ def test_config_save_aborts_when_owner_cannot_be_resolved(
     with pytest.raises(RuntimeError, match="could not resolve the current Windows account"):
         cfg.save(target)
     assert not target.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
+def test_keyring_backed_save_skips_the_acl_subprocess(
+    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No plaintext token in the file → no icacls run (dv-l8wf fast path)."""
+    import subprocess
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append(args))
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "tok-secret-marker-999"
+    cfg.save(tmp_path / "config.json")
+    assert calls == []
+    assert _read(tmp_path)["dataverse"]["api_token"] == ""
 
 
 # -- base URL validation (dv-v2e) -------------------------------------------

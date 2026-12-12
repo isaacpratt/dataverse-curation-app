@@ -1,9 +1,14 @@
-"""Settings unsaved-changes guard: baseline dirty tracking + leave paths.
+"""Settings autosave: edits persist without a Save button (dv-l8wf).
 
-Everything here is offscreen and network-free: token is blank, the package
-size worker is stubbed out, and ``Config.save`` is monkeypatched so the real
-``config.json`` is never touched.
+Everything here is offscreen and network-free: token is blank unless a
+test sets one, the package size worker is stubbed out, and theme
+application is stubbed (the real switch repaints the whole app).
 """
+
+from __future__ import annotations
+
+import time
+from typing import Any
 
 import pytest
 from PySide6.QtGui import QCloseEvent
@@ -18,9 +23,8 @@ def pane(qapp, tmp_path, monkeypatch):
     from ui.settings_dialog import SettingsPane
 
     monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
-    # These tests are about dirty tracking, not theme application. The real
-    # persist() calls _apply_theme(), which swaps the app stylesheet over
-    # every live widget - 30-100s late in the suite for no coverage here.
+    # Theme application repaints every live widget; these tests are about
+    # persistence, not painting.
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
     cfg.dataverse.base_url = "https://demo.borealisdata.ca"
@@ -48,23 +52,39 @@ def window(win):
     pane._config.dataverse.api_token = token
 
 
-def test_chip_is_hidden_until_an_edit_changes_the_baseline(pane):
-    assert not pane.has_unsaved_changes()
-    assert pane._footer.dirty_chip.isHidden()
+def _flush(pane, qapp) -> None:
+    pane._flush_autosave()
+    for _ in range(3):
+        qapp.processEvents()
 
+
+def test_no_save_or_revert_button_remains(pane):
+    assert not hasattr(pane, "_footer")
+    assert not hasattr(pane, "_save_btn")
+    assert not hasattr(pane, "_revert_btn")
+    assert pane._save_status is not None
+
+
+def test_edit_autosaves_without_pressing_anything(pane, qapp, monkeypatch):
+    writes = []
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(k))
     pane.url_edit.setText("https://example.org")
-    assert pane.has_unsaved_changes()
-    assert not pane._footer.dirty_chip.isHidden()
-
-    # Edit then restore clears the chip again.
-    pane.url_edit.setText("https://demo.borealisdata.ca")
+    # Pending until the debounce/flush runs; nothing written yet.
+    assert writes == []
+    _flush(pane, qapp)
+    assert writes == [{"store_token": True}]
+    assert pane._config.dataverse.base_url == "https://example.org"
     assert not pane.has_unsaved_changes()
-    assert pane._footer.dirty_chip.isHidden()
+    assert "Saved" in pane._save_status.text()
 
 
-def test_trailing_slash_is_not_a_change(pane):
-    pane.url_edit.setText("https://demo.borealisdata.ca/")
-    assert not pane.has_unsaved_changes()
+def test_editing_finished_flushes_immediately(pane, qapp, monkeypatch):
+    writes = []
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(1))
+    pane.token_edit.setText("a-token")
+    pane.token_edit.editingFinished.emit()
+    assert writes == [1]
+    assert pane._config.dataverse.api_token == "a-token"
 
 
 @pytest.mark.parametrize(
@@ -75,29 +95,31 @@ def test_trailing_slash_is_not_a_change(pane):
         ("workspace_edit", "D:/tmp/workspace"),
     ],
 )
-def test_each_field_marks_and_clears_dirty(pane, attr, value):
+def test_each_field_autosaves_and_clears(pane, qapp, attr, value):
     edit = getattr(pane, attr)
     original = edit.text()
     edit.setText(value)
-    assert pane.has_unsaved_changes(), attr
+    assert pane._snapshot() != pane._baseline, attr
+    _flush(pane, qapp)
+    assert not pane.has_unsaved_changes(), attr
     edit.setText(original)
+    _flush(pane, qapp)
     assert not pane.has_unsaved_changes(), attr
 
 
-def test_tool_path_change_marks_dirty(pane):
+def test_tool_path_change_autosaves(pane, qapp):
     pane._tool_paths["tesseract"] = "C:/tools/tesseract.exe"
-    pane._refresh_dirty()
-    assert pane.has_unsaved_changes()
-    pane._tool_paths["tesseract"] = ""
-    pane._refresh_dirty()
+    pane._flush_autosave()
+    assert pane._config.app.tesseract == "C:/tools/tesseract.exe"
     assert not pane.has_unsaved_changes()
 
 
-def test_preset_change_that_rewrites_the_url_marks_dirty(qapp, tmp_path, monkeypatch):
+def test_preset_change_autosaves_the_rewritten_url(pane, qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
     cfg.dataverse.base_url = "https://example.org"
     cfg.dataverse.api_token = ""
@@ -106,132 +128,107 @@ def test_preset_change_that_rewrites_the_url_marks_dirty(qapp, tmp_path, monkeyp
     try:
         assert widget.preset_combo.currentText() == CUSTOM
         widget.preset_combo.setCurrentText(PRESET)
-        assert widget.has_unsaved_changes()
-        assert not widget._footer.dirty_chip.isHidden()
+        _flush(widget, qapp)
+        assert cfg.dataverse.base_url == "https://demo.borealisdata.ca"
+        assert not widget.has_unsaved_changes()
     finally:
         widget.deleteLater()
 
 
-def test_persist_writes_clears_and_emits_configuration_changed(pane, monkeypatch):
-    writes = []
-    changes = []
-    saves = []
-    monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(1))
-    pane.configurationChanged.connect(lambda: changes.append(True))
-    pane.saved.connect(lambda: saves.append(True))
+def test_theme_toggle_persists_immediately_and_survives_readback(pane, qapp, tmp_path):
+    from curation.config import Config
 
-    pane.url_edit.setText("https://example.org")
-    assert pane.persist() is True
-
-    assert writes == [1]
-    assert pane._config.dataverse.base_url == "https://example.org"
-    assert not pane.has_unsaved_changes()
-    assert pane._footer.dirty_chip.isHidden()
-    assert changes == [True]
-    assert saves == [], "persist() must not close the pane"
+    path = tmp_path / "config.json"
+    pane._config.source_path = path
+    pane.theme_toggle.setChecked(True)
+    _flush(pane, qapp)
+    assert pane._config.app.theme_mode == "dark"
+    reloaded = Config.load(path)
+    assert reloaded.app.theme_mode == "dark"
+    pane.theme_toggle.setChecked(False)
+    _flush(pane, qapp)
+    assert Config.load(path).app.theme_mode == "light"
 
 
-def test_persist_failure_keeps_dirty(pane, monkeypatch):
+def test_theme_only_save_skips_the_credential_store(pane, monkeypatch):
+    """A theme-only change must not pay the keyring/ACL write (dv-l8wf)."""
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: seen.append(k))
+    pane.token_edit.setText("tok")  # baseline first: token now stored
+    pane._flush_autosave()
+    seen.clear()
+    start = time.perf_counter()
+    pane.theme_toggle.setChecked(True)
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    # Flush inside the toggle already persisted; the save took the fast path.
+    assert seen == [{"store_token": False}], seen
+    assert elapsed_ms < 100, f"theme autosave took {elapsed_ms:.0f}ms"
+
+
+def test_autosave_failure_keeps_the_edit_and_reports_inline(pane, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk full")
 
     monkeypatch.setattr(pane._config, "save", boom)
     monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: None)
-
     pane.token_edit.setText("a-token")
-    assert pane.persist() is False
+    pane._flush_autosave()
     assert pane.has_unsaved_changes()
+    assert "disk full" in pane._save_status.text()
 
 
 @pytest.mark.parametrize("bad_url", ["ftp://example.org", "http://example.org", "httpx://x.test"])
-def test_persist_rejects_an_invalid_url(pane, monkeypatch, bad_url):
+def test_autosave_rejects_an_invalid_url_silently(pane, qapp, monkeypatch, bad_url):
     warnings = []
     monkeypatch.setattr(
         "ui.settings_dialog.show_warning",
         lambda *a, **k: warnings.append(True),
     )
     pane.url_edit.setText(bad_url)
-    assert pane.persist() is False
-    assert warnings == [True]
+    pane._flush_autosave()
+    # Inline report only while typing; the dialog is for leaving.
+    assert warnings == []
+    assert pane._save_status.text()
     assert pane.has_unsaved_changes()
-
-
-def test_revert_restores_every_field(pane, monkeypatch):
-    monkeypatch.setattr("ui.settings_dialog.confirm", lambda *a, **k: True)
-    original_url = pane.url_edit.text()
-    original_ws = pane.workspace_edit.text()
-
-    pane.url_edit.setText("https://example.org")
-    pane.workspace_edit.setText("D:/tmp/elsewhere")
-    pane._on_revert()
-
-    assert pane.url_edit.text() == original_url
-    assert pane.workspace_edit.text() == original_ws
-    assert not pane.has_unsaved_changes()
-    assert "Reverted" in pane._footer.status.text()
 
 
 def test_confirm_leave_is_free_when_clean(pane, monkeypatch):
-    monkeypatch.setattr(
-        "ui.settings_dialog.confirm_save_discard_cancel",
-        lambda *a, **k: pytest.fail("must not prompt when clean"),
-    )
     assert pane.confirm_leave() is True
 
 
-def test_confirm_leave_cancel_keeps_the_edit(pane, monkeypatch):
-    monkeypatch.setattr(
-        "ui.settings_dialog.confirm_save_discard_cancel",
-        lambda *a, **k: "cancel",
-    )
-    pane.url_edit.setText("https://example.org")
-    assert pane.confirm_leave() is False
-    assert pane.url_edit.text() == "https://example.org"
-    assert pane.has_unsaved_changes()
-
-
-def test_confirm_leave_discard_resets(pane, monkeypatch):
-    monkeypatch.setattr(
-        "ui.settings_dialog.confirm_save_discard_cancel",
-        lambda *a, **k: "discard",
-    )
-    pane.url_edit.setText("https://example.org")
-    assert pane.confirm_leave() is True
-    assert pane.url_edit.text() == "https://demo.borealisdata.ca"
-    assert not pane.has_unsaved_changes()
-
-
-def test_confirm_leave_save_persists(pane, monkeypatch):
-    monkeypatch.setattr(
-        "ui.settings_dialog.confirm_save_discard_cancel",
-        lambda *a, **k: "save",
-    )
+def test_confirm_leave_flushes_a_valid_edit(pane, monkeypatch):
     writes = []
     monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(1))
     pane.url_edit.setText("https://example.org")
-
     assert pane.confirm_leave() is True
     assert writes == [1]
     assert not pane.has_unsaved_changes()
+
+
+def test_confirm_leave_blocks_an_invalid_url_with_the_dialog(pane, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(
+        "ui.settings_dialog.show_warning",
+        lambda *a, **k: warnings.append(True),
+    )
+    pane.url_edit.setText("ftp://example.org")
+    assert pane.confirm_leave() is False
+    assert warnings == [True]
+    assert pane.has_unsaved_changes()
 
 
 def test_confirm_leave_save_failure_blocks_navigation(pane, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk full")
 
-    monkeypatch.setattr(
-        "ui.settings_dialog.confirm_save_discard_cancel",
-        lambda *a, **k: "save",
-    )
     monkeypatch.setattr(pane._config, "save", boom)
     monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: None)
-    pane.url_edit.setText("https://example.org")
-
+    pane.token_edit.setText("a-token")
     assert pane.confirm_leave() is False
     assert pane.has_unsaved_changes()
 
 
-# -- MainWindow guard -----------------------------------------------------
+# -- MainWindow guard (confirm_leave contract unchanged) ---------------------
 
 
 def test_show_pane_cancel_keeps_settings(window, monkeypatch):

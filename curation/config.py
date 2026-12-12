@@ -596,21 +596,37 @@ class Config:
                 pass
         return persisted, source
 
-    def save(self, path: Path | None = None) -> None:
+    def save(self, path: Path | None = None, *, store_token: bool = True) -> None:
+        """Write config.json, optionally skipping the credential store.
+
+        ``store_token=False`` is for saves where the (base_url, token)
+        pair is unchanged since the last store (a theme-only autosave):
+        the keyring write and the Windows ACL subprocess both run on
+        every full save and can block for seconds on domain/roaming
+        profiles (dv-7cy8, dv-l8wf). The persisted token field is then
+        repeated as-is (empty when keyring-backed), and the ACL work
+        only runs when a plaintext token actually lands in the file.
+        """
         import tempfile
 
         cfg_path = resolve_config_path(path or self.source_path)
-        # Resolve the ACL principal before writing anything: if it cannot be
-        # found, abort instead of replacing a working config with one we
-        # cannot protect (and instead of deleting the old file afterwards).
-        acl_principal: str | None = None
-        if os.name == "nt" and self.dataverse.api_token:
-            acl_principal = _windows_owner_principal()
         # Credential-store persistence: the in-memory token never lands on
         # disk when the store can hold it (migration path for legacy
         # plaintext configs: they become keyring-backed on first save).
         kr_key = self.dataverse.base_url.rstrip("/") or "token"
-        persisted, source = self._persist_token(kr_key)
+        if store_token:
+            persisted, source = self._persist_token(kr_key)
+        elif self.dataverse.api_token_source == "keyring":
+            persisted, source = "", "keyring"
+        else:
+            persisted, source = self.dataverse.api_token, "config"
+        # Resolve the ACL principal before writing anything: if it cannot be
+        # found, abort instead of replacing a working config with one we
+        # cannot protect (and instead of deleting the old file afterwards).
+        # Only a plaintext token in the file needs protecting.
+        acl_principal: str | None = None
+        if os.name == "nt" and persisted:
+            acl_principal = _windows_owner_principal()
         payload = {
             "version": CONFIG_SCHEMA_VERSION,
             "dataverse": {
