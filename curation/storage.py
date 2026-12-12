@@ -218,10 +218,12 @@ class AppState:
             pass
         self._conn.executescript(_SCHEMA)
         self._lock = threading.Lock()
+        self._closed = False
 
     def close(self) -> None:
         try:
             with self._lock:
+                self._closed = True
                 try:
                     self._conn.commit()
                 except Exception:
@@ -232,6 +234,24 @@ class AppState:
                 self._conn.close()
             except Exception:
                 pass
+
+    # -- locked read helpers (dv-tuz3) ---------------------------------------
+    # Readers take the same lock writers and close() take, and a reader
+    # that arrives after close() gets the empty default instead of a
+    # ProgrammingError from a closed connection. Rows are materialized
+    # inside the lock; callers post-process them outside it.
+
+    def _fetchone(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
+        with self._lock:
+            if self._closed:
+                return None
+            return self._conn.execute(sql, params).fetchone()
+
+    def _fetchall(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        with self._lock:
+            if self._closed:
+                return []
+            return self._conn.execute(sql, params).fetchall()
 
     # -- curation action log -------------------------------------------
 
@@ -265,14 +285,14 @@ class AppState:
 
     def list_actions(self, dataset_id: str, limit: int = 100) -> list[dict[str, Any]]:
         """Newest-first action log for one dataset."""
-        cur = self._conn.execute(
+        rows = self._fetchall(
             "SELECT timestamp, action, actor, notes, details_json "
             "FROM curation_actions WHERE dataset_id = ? "
             "ORDER BY timestamp DESC, id DESC LIMIT ?",
             (dataset_id, limit),
         )
         out: list[dict[str, Any]] = []
-        for row in cur.fetchall():
+        for row in rows:
             try:
                 details = json.loads(row["details_json"] or "{}")
             except Exception:
@@ -324,12 +344,11 @@ class AppState:
 
     def get_finding_disposition(self, dataset_id: str, key: str) -> dict[str, Any] | None:
         """One finding's disposition row, or None when unset."""
-        cur = self._conn.execute(
+        row = self._fetchone(
             "SELECT disposition, note, updated_at FROM finding_dispositions "
             "WHERE dataset_id = ? AND finding_key = ?",
             (dataset_id, key),
         )
-        row = cur.fetchone()
         if row is None:
             return None
         return {
@@ -340,13 +359,13 @@ class AppState:
 
     def list_finding_dispositions(self, dataset_id: str) -> dict[str, dict[str, Any]]:
         """{finding_key: {disposition, note, updated_at}} for one dataset."""
-        cur = self._conn.execute(
+        rows = self._fetchall(
             "SELECT finding_key, disposition, note, updated_at "
             "FROM finding_dispositions WHERE dataset_id = ?",
             (dataset_id,),
         )
         out: dict[str, dict[str, Any]] = {}
-        for row in cur.fetchall():
+        for row in rows:
             out[str(row["finding_key"])] = {
                 "disposition": str(row["disposition"] or ""),
                 "note": str(row["note"] or ""),
@@ -356,11 +375,10 @@ class AppState:
 
     def get_sensitivity_review(self, dataset_id: str) -> dict[str, Any] | None:
         """One dataset's sensitivity questionnaire, or None when never saved."""
-        cur = self._conn.execute(
+        row = self._fetchone(
             "SELECT answers_json, note, updated_at FROM sensitivity_reviews WHERE dataset_id = ?",
             (dataset_id,),
         )
-        row = cur.fetchone()
         if row is None:
             return None
         try:
@@ -382,7 +400,12 @@ class AppState:
     def set_sensitivity_review(
         self, dataset_id: str, answers: dict[str, Any], note: str = ""
     ) -> None:
-        """Upsert one dataset's sensitivity questionnaire (never raises)."""
+        """Upsert one dataset's sensitivity questionnaire.
+
+        Raises sqlite3.Error (ProgrammingError after close()) — this is
+        NOT a never-raises helper (dv-tuz3); callers that must survive a
+        failed write catch it themselves.
+        """
         from curation.sensitivity import normalize_answers
 
         payload = {str(k): str(v or "") for k, v in normalize_answers(answers).items()}
@@ -406,11 +429,10 @@ class AppState:
 
     def get_response_order(self, dataset_id: str) -> list[str]:
         """Return the persisted section order for one dataset (empty when never saved)."""
-        cur = self._conn.execute(
+        row = self._fetchone(
             "SELECT order_json FROM response_order WHERE dataset_id = ?",
             (dataset_id,),
         )
-        row = cur.fetchone()
         if row is None:
             return []
         try:
@@ -422,7 +444,12 @@ class AppState:
         return [str(item) for item in order if str(item)]
 
     def set_response_order(self, dataset_id: str, order: list[str]) -> None:
-        """Upsert one dataset's section order (never raises)."""
+        """Upsert one dataset's section order.
+
+        Raises sqlite3.Error (ProgrammingError after close()) — this is
+        NOT a never-raises helper (dv-tuz3); callers that must survive a
+        failed write catch it themselves.
+        """
         payload = [str(item) for item in (order or []) if str(item)]
         with self._lock:
             self._conn.execute(
@@ -483,12 +510,11 @@ class AppState:
             import curation.follow_ups as _fu
         except Exception:  # pragma: no cover - module is part of the app
             pass
-        cur = self._conn.execute(
+        row = self._fetchone(
             "SELECT dataset_id, opened_at, decision_label, last_update "
             "FROM follow_ups WHERE dataset_id = ?",
             (dataset_id,),
         )
-        row = cur.fetchone()
         if row is None:
             return None
         opened_at = str(row["opened_at"] or "")
@@ -509,11 +535,11 @@ class AppState:
             import curation.follow_ups as _fu
         except Exception:  # pragma: no cover - module is part of the app
             pass
-        cur = self._conn.execute(
+        rows = self._fetchall(
             "SELECT dataset_id, opened_at, decision_label, last_update FROM follow_ups"
         )
         out: dict[str, dict[str, Any]] = {}
-        for row in cur.fetchall():
+        for row in rows:
             opened_at = str(row["opened_at"] or "")
             last_update = str(row["last_update"] or "")
             out[str(row["dataset_id"])] = {
@@ -527,13 +553,12 @@ class AppState:
 
     def last_action(self, dataset_id: str, action: str) -> dict[str, Any] | None:
         """Newest action of a given type, or None."""
-        cur = self._conn.execute(
+        row = self._fetchone(
             "SELECT timestamp, action, actor, notes, details_json "
             "FROM curation_actions WHERE dataset_id = ? AND action = ? "
             "ORDER BY timestamp DESC, id DESC LIMIT 1",
             (dataset_id, action),
         )
-        row = cur.fetchone()
         if row is None:
             return None
         try:
@@ -555,11 +580,11 @@ class AppState:
         round trip no matter how long the queue is (dv-lv0m).
         """
         try:
-            cur = self._conn.execute(
+            rows = self._fetchall(
                 "SELECT DISTINCT dataset_id FROM curation_actions WHERE action = ?",
                 (str(action or ""),),
             )
-            return {str(row["dataset_id"]) for row in cur.fetchall() if row["dataset_id"]}
+            return {str(row["dataset_id"]) for row in rows if row["dataset_id"]}
         except Exception:
             return set()
 
