@@ -46,7 +46,7 @@ def _safe_run(check_cls: Any, files: list[Path]) -> list[CheckResult]:
                 check_id=check_cls.check_id,
                 level="error",
                 passed=False,
-                message=f"check crashed ({exc})",
+                message=f"check crashed ({type(exc).__name__})",
             )
         ]
 
@@ -64,7 +64,7 @@ def _safe_run_dataset(
                 check_id=check_cls.check_id,
                 level="error",
                 passed=False,
-                message=f"check crashed ({exc})",
+                message=f"check crashed ({type(exc).__name__})",
             )
         ]
 

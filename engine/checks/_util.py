@@ -278,7 +278,7 @@ def run_per_file(
                     check_id=f"{check.check_id}.openable",
                     level="error",
                     passed=False,
-                    message=f"{path.name}: inspection failed ({exc})",
+                    message=f"{path.name}: inspection failed ({type(exc).__name__})",
                 )
             )
     return results
