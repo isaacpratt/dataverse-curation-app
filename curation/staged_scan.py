@@ -19,6 +19,22 @@ scan without touching the disk again.
 
 Qt-free on purpose: the core may not import the view, and the view is one
 of the callers.
+
+Security/robustness notes (dv-75ux):
+
+* Symlinked files are skipped, exactly as ``engine.runner.collect_files``
+  skips them — a staged symlink could point outside the staged root, and
+  the manifest/content rules must never read through it.
+* A walk that fails with ``OSError`` is NOT an empty scan: the result
+  carries ``error`` (exception type only, never a path) and no files, so
+  callers surface it as unknown/incomplete instead of "nothing staged".
+* Fingerprint limitation: the per-file fingerprint is size + mtime +
+  ctime + a head/tail content sample. On Windows ``st_ctime_ns`` is the
+  file's creation time, not a change time, so a same-size in-place
+  rewrite that forges the mtime back AND edits only the unsampled middle
+  of a large file can be invisible to the content-rule memo. Detecting
+  that would need a full-content hash of every file on every scan, which
+  the walk deliberately does not pay.
 """
 
 from __future__ import annotations
@@ -55,6 +71,10 @@ class StagedScan:
     #: blake2b over (rel path, size, mtime/ctime, head+tail sample) of every
     #: file — see _tree_fingerprint. Empty string when nothing is staged.
     fingerprint: str = ""
+    #: Non-empty when the walk itself failed (dv-75ux): the scan is
+    #: incomplete, NOT "nothing staged". Carries the exception type only —
+    #: never a filesystem path. Empty for a normal (possibly empty) scan.
+    error: str = ""
 
     @property
     def count(self) -> int:
@@ -69,7 +89,7 @@ class StagedScan:
         in-place rewrites — including ones whose mtime was left or set back,
         which (count, bytes, newest mtime) alone cannot see.
         """
-        if not self.files:
+        if not self.files or self.error:
             return None
         return (len(self.files), self.total_bytes, self.newest_mtime_ns, self.fingerprint)
 
@@ -161,7 +181,10 @@ def _walk(root: Path) -> StagedScan:
             return StagedScan(root, (), frozenset(), frozenset(), 0, 0)
         for p in sorted(root.rglob("*")):
             try:
-                if not p.is_file():
+                # Symlinks are skipped (dv-75ux), mirroring
+                # engine.runner.collect_files: a staged link could read
+                # outside the staged root.
+                if p.is_symlink() or not p.is_file():
                     continue
                 st = p.stat()
             except OSError:
@@ -188,8 +211,19 @@ def _walk(root: Path) -> StagedScan:
             fingerprint.update(b"\x00")
             fingerprint.update(_file_fingerprint(p, st.st_size).encode("ascii"))
             fingerprint.update(b"\x00")
-    except OSError:
-        return StagedScan(root, (), frozenset(), frozenset(), 0, 0)
+    except OSError as exc:
+        # Never a normal empty scan (dv-75ux): an explicit error the
+        # caller surfaces as unknown/incomplete. Type only — a path in
+        # the message could leak the workspace layout to a report.
+        return StagedScan(
+            root,
+            (),
+            frozenset(),
+            frozenset(),
+            0,
+            0,
+            error=f"staged scan failed ({type(exc).__name__})",
+        )
     return StagedScan(
         root,
         tuple(files),
