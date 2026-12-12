@@ -1271,18 +1271,30 @@ def flush_table_style(
     """
     theme = _active_theme()
     bottom = "8px" if last else "0px"
-    return (
-        "QTableWidget { background: " + role("SURFACE_CARD", theme) + "; border: none; "
+    # Both table classes: the dashboard queue is a QTableView (virtual),
+    # every other flush table a QTableWidget. A QTableWidget-only sheet
+    # was dead rules on the queue, so its first column painted flush
+    # against the left edge. The default item padding repeats the global
+    # table face so a flush table keeps the same left inset (the header
+    # rules already repeat for the same reason).
+    padding = item_padding or "10px 12px"
+    face = (
+        " {sel} {{ background: " + role("SURFACE_CARD", theme) + "; border: none; "
         "border-top-left-radius: 0px; border-top-right-radius: 0px; "
         "border-bottom-left-radius: " + bottom + "; "
-        "border-bottom-right-radius: "
-        + bottom
-        + "; } "
+        "border-bottom-right-radius: " + bottom + "; }} "
+    )
+    return (
+        face.format(sel="QTableWidget")
+        + face.format(sel="QTableView")
         + header_section_qss(flush=True, theme=theme)
         + selection_qss("QTableWidget", theme=theme)
+        + selection_qss("QTableView", theme=theme)
         + scrollbar_lane_qss("QTableWidget", theme=theme)
+        + scrollbar_lane_qss("QTableView", theme=theme)
         + (f" QHeaderView {{ background: {header_background}; }}" if header_background else "")
-        + (f" QTableWidget::item {{ padding: {item_padding}; }}" if item_padding else "")
+        + f" QTableWidget::item {{ padding: {padding}; }} "
+        + f"QTableView::item {{ padding: {padding}; }}"
     )
 
 

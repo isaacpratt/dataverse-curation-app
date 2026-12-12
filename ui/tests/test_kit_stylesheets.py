@@ -135,6 +135,14 @@ def _builders() -> list[tuple[str, Callable[[], str]]]:
                 partial(theme.button_qss, kind, selector="QPushButton", scope="#TopNav"),
             )
         )
+    # Every flush table keeps the global left inset on BOTH table classes:
+    # the virtual queue is a QTableView, where QTableWidget-only rules are
+    # dead and its first column painted flush against the edge (dv-zboi).
+    flush = widgets.flush_table_style()
+    assert "QTableView::item { padding: 10px 12px; }" in flush
+    assert "QTableWidget::item { padding: 10px 12px; }" in flush
+    assert "QTableView { background:" in flush
+    assert "padding-left: 12px" not in flush  # shorthand padding only, by design above
     for state in ("todo", "done", "current", "blocked"):
         cases.append((f"workflow_step_qss {state}", partial(theme.workflow_step_qss, state)))
     return cases
