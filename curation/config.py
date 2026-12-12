@@ -603,9 +603,11 @@ class Config:
         pair is unchanged since the last store (a theme-only autosave):
         the keyring write and the Windows ACL subprocess both run on
         every full save and can block for seconds on domain/roaming
-        profiles (dv-7cy8, dv-l8wf). The persisted token field is then
-        repeated as-is (empty when keyring-backed), and the ACL work
-        only runs when a plaintext token actually lands in the file.
+        profiles (dv-7cy8, dv-l8wf). The fast path is only taken when the
+        token is already keyring-backed (or env-sourced, which is never
+        persisted); anything else falls through to the credential store.
+        The ACL work only runs when a plaintext token actually lands in
+        the file.
         """
         import tempfile
 
@@ -618,8 +620,17 @@ class Config:
             persisted, source = self._persist_token(kr_key)
         elif self.dataverse.api_token_source == "keyring":
             persisted, source = "", "keyring"
+        elif self.dataverse.api_token_source == "env":
+            # Env overrides win and are not persisted (see load()): a
+            # theme-only fast-path save must neither write the env secret
+            # to config.json in plaintext nor migrate it anywhere. The
+            # next load re-applies the env var, so source stays "env".
+            persisted, source = "", "env"
         else:
-            persisted, source = self.dataverse.api_token, "config"
+            # Legacy plaintext ("config"): the fast path must not repeat
+            # the token as-is; fall through to the credential store so it
+            # migrates (plaintext + ACL only when the store fails).
+            persisted, source = self._persist_token(kr_key)
         # Resolve the ACL principal before writing anything: if it cannot be
         # found, abort instead of replacing a working config with one we
         # cannot protect (and instead of deleting the old file afterwards).

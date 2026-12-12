@@ -438,6 +438,45 @@ def test_keyring_backed_save_skips_the_acl_subprocess(
     assert _read(tmp_path)["dataverse"]["api_token"] == ""
 
 
+def test_env_token_fast_path_save_writes_no_token_and_keeps_env_source(
+    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """store_token=False must never persist an env-sourced token (dv-mjh9)."""
+    _cfg_env(monkeypatch, DATAVERSE_API_TOKEN="env-secret-123")
+    _write(
+        tmp_path,
+        {
+            "dataverse": {"base_url": "https://example.test", "api_token": "", "collection": ""},
+            "app": {},
+        },
+    )
+    cfg = Config.load(tmp_path / "config.json")
+    assert cfg.dataverse.api_token == "env-secret-123"
+    assert cfg.dataverse.api_token_source == "env"
+
+    cfg.save(tmp_path / "config.json", store_token=False)
+
+    raw = _read(tmp_path)
+    assert raw["dataverse"]["api_token"] == ""
+    assert raw["dataverse"]["api_token_source"] == "env"
+    assert "env-secret-123" not in (tmp_path / "config.json").read_text(encoding="utf-8")
+
+
+def test_legacy_config_fast_path_save_migrates_to_keyring(
+    store: FakeKeyring, tmp_path: Path
+) -> None:
+    """store_token=False on a legacy plaintext token migrates it (dv-mjh9)."""
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "legacy-token"
+    cfg.dataverse.api_token_source = "config"
+    cfg.save(tmp_path / "config.json", store_token=False)
+    raw = _read(tmp_path)
+    assert raw["dataverse"]["api_token"] == ""
+    assert raw["dataverse"]["api_token_source"] == "keyring"
+    assert store.store[(cfg_module.KEYRING_SERVICE, "https://example.test")] == "legacy-token"
+
+
 # -- base URL validation (dv-v2e) -------------------------------------------
 
 
