@@ -231,6 +231,58 @@ def test_confirm_leave_save_failure_blocks_navigation(pane, monkeypatch):
 # -- MainWindow guard (confirm_leave contract unchanged) ---------------------
 
 
+def test_autosave_does_not_close_the_settings_pane(window, monkeypatch, tmp_path):
+    """Autosave persist must not eject the curator from Settings (dv-nh8t)."""
+    from ui.settings_dialog import SettingsPane
+
+    win, pane = window
+    pane._config.source_path = tmp_path / "config.json"
+    monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
+    monkeypatch.setattr(win._dashboard, "reload", lambda: None)
+    assert win._content_role() == "settings"
+
+    pane.url_edit.setText("https://example.org")
+    pane._flush_autosave()
+
+    assert win._content_role() == "settings", "autosave closed the Settings pane"
+    assert pane._config.dataverse.base_url == "https://example.org"
+
+
+def test_theme_toggle_does_not_close_the_settings_pane(window, monkeypatch, tmp_path):
+    """A theme toggle autosaves at once; the pane must stay put (dv-nh8t)."""
+    from ui.settings_dialog import SettingsPane
+
+    win, pane = window
+    pane._config.source_path = tmp_path / "config.json"
+    pane._config.app.theme_mode = "light"
+    pane.reload()
+    win._show_pane("settings")
+    monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
+    monkeypatch.setattr(win._dashboard, "reload", lambda: None)
+
+    pane.theme_toggle.setChecked(True)
+
+    assert win._content_role() == "settings", "theme toggle closed the Settings pane"
+    assert pane._config.app.theme_mode == "dark"
+
+
+def test_settings_nav_toggle_still_closes_the_pane(window, monkeypatch, tmp_path):
+    """The explicit close path (nav toggle off) still leaves Settings."""
+    from ui.settings_dialog import SettingsPane
+
+    win, pane = window
+    pane._config.source_path = tmp_path / "config.json"
+    monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
+    monkeypatch.setattr(win._dashboard, "reload", lambda: None)
+    pane.url_edit.setText("https://example.org")
+    pane._flush_autosave()
+    assert win._content_role() == "settings"
+
+    win._nav_settings.setChecked(False)
+
+    assert win._content_role() == "dashboard"
+
+
 def test_show_pane_cancel_keeps_settings(window, monkeypatch):
     win, pane = window
     pane.url_edit.setText("https://example.org")

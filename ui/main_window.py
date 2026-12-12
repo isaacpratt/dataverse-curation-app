@@ -1310,8 +1310,11 @@ class MainWindow(QMainWindow):
             )
 
     def _on_settings_saved(self) -> None:
+        # Autosave emits `saved` on every persist (debounce, editingFinished,
+        # theme toggle): closing the pane here ejected the curator from
+        # Settings mid-edit. The explicit nav toggle still closes it via
+        # _on_settings_toggled -> _show_pane(None) after confirm_leave.
         self._forget_last_view_on_config_change()
-        self._show_pane(None)
 
     def _forget_last_view_on_config_change(self) -> None:
         """Drop the last view when the instance or the token changed."""
