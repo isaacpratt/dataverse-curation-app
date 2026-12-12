@@ -1984,8 +1984,22 @@ QTableWidget::item {{
     padding: 10px 12px;
     border-bottom: 1px solid {role("SURFACE_SUBTLE", theme)};
 }}
+/* The virtual queue is a QTableView, not a QTableWidget: without its own
+   rule its cells painted flush against the left edge (no item padding). */
+QTableView {{
+    background: {role("SURFACE_CARD", theme)};
+    border: none;
+    gridline-color: {role("BORDER_SUBTLE", theme)};
+    selection-background-color: {role("ACCENT_SECONDARY", theme)};
+    alternate-background-color: {role("SURFACE_SUBTLE", theme)};
+}}
+QTableView::item {{
+    padding: 10px 12px;
+    border-bottom: 1px solid {role("SURFACE_SUBTLE", theme)};
+}}
 {header_section_qss(theme=theme)}
 {selection_qss("QTableWidget", theme=theme)}
+{selection_qss("QTableView", theme=theme)}
 
 /* ===== Tooltips ===== */
 /* Explicit light face for EVERY tooltip app-wide: without this, the global
@@ -2249,6 +2263,11 @@ QTabBar::tab:hover {{ color: {role("TEXT_PRIMARY", theme)}; }}
    (dv-f9ii). */
 QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}
 QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}
+/* Tab buttons keep a visible gap and a vertical inset instead of
+   stretching edge to edge (dv-l0u7): the margin is inside each tab's
+   rect, so the painted faces separate and the strip's size hint grows
+   to fit them (the sidebar header height is a floor, not a cap). */
+QTabBar::tab {{ margin: 7px 3px; }}
 
 /* ===== Progress ===== */
 QProgressBar {{

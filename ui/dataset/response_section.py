@@ -86,6 +86,10 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        try:
+            self._sync_sidebar()
+        except Exception:
+            pass
         self._emit_location("review")
 
     def _show_response_page(self) -> None:
@@ -107,6 +111,10 @@ class ResponseSection(DetailState):
         except Exception:
             pass
         self._refresh_workflow()
+        try:
+            self._sync_sidebar()
+        except Exception:
+            pass
         self._emit_location("response")
 
     def _emit_location(self, page: str, section: str = "") -> None:

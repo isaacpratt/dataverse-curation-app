@@ -22,6 +22,6 @@ Use Settings to tell Dataverse Docent which [Dataverse instance](../reference/gl
 
 6. Select **Test connection**. The app calls `GET /api/info/version` and shows whether the instance answers.
 
-7. Select **Save**. Settings are written to `config.json` and the dashboard reloads with the new instance and collection. Select **Revert** to discard your edits.
+7. Settings save automatically as you edit — there is no **Save** button. The status line under the card reports the last save; an invalid Base URL is reported there and blocks leaving Settings until it is fixed. The dashboard reloads with the new instance and collection.
 
-8. To switch instances later, open **Settings** (`Ctrl+,`) again, choose another preset or edit the fields, then select **Save**. The last choice is remembered: an installed build keeps `config.json` in `%APPDATA%\Dataverse Docent\`, a portable build creates it in the portable folder's root (the executable's parent), and a source run uses the working directory.
+8. To switch instances later, open **Settings** (`Ctrl+,`) again and choose another preset or edit the fields; the change is written as you go. The last choice is remembered: an installed build keeps `config.json` in `%APPDATA%\Dataverse Docent\`, a portable build creates it in the portable folder's root (the executable's parent), and a source run uses the working directory.

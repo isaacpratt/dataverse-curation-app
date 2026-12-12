@@ -596,21 +596,48 @@ class Config:
                 pass
         return persisted, source
 
-    def save(self, path: Path | None = None) -> None:
+    def save(self, path: Path | None = None, *, store_token: bool = True) -> None:
+        """Write config.json, optionally skipping the credential store.
+
+        ``store_token=False`` is for saves where the (base_url, token)
+        pair is unchanged since the last store (a theme-only autosave):
+        the keyring write and the Windows ACL subprocess both run on
+        every full save and can block for seconds on domain/roaming
+        profiles (dv-7cy8, dv-l8wf). The fast path is only taken when the
+        token is already keyring-backed (or env-sourced, which is never
+        persisted); anything else falls through to the credential store.
+        The ACL work only runs when a plaintext token actually lands in
+        the file.
+        """
         import tempfile
 
         cfg_path = resolve_config_path(path or self.source_path)
-        # Resolve the ACL principal before writing anything: if it cannot be
-        # found, abort instead of replacing a working config with one we
-        # cannot protect (and instead of deleting the old file afterwards).
-        acl_principal: str | None = None
-        if os.name == "nt" and self.dataverse.api_token:
-            acl_principal = _windows_owner_principal()
         # Credential-store persistence: the in-memory token never lands on
         # disk when the store can hold it (migration path for legacy
         # plaintext configs: they become keyring-backed on first save).
         kr_key = self.dataverse.base_url.rstrip("/") or "token"
-        persisted, source = self._persist_token(kr_key)
+        if store_token:
+            persisted, source = self._persist_token(kr_key)
+        elif self.dataverse.api_token_source == "keyring":
+            persisted, source = "", "keyring"
+        elif self.dataverse.api_token_source == "env":
+            # Env overrides win and are not persisted (see load()): a
+            # theme-only fast-path save must neither write the env secret
+            # to config.json in plaintext nor migrate it anywhere. The
+            # next load re-applies the env var, so source stays "env".
+            persisted, source = "", "env"
+        else:
+            # Legacy plaintext ("config"): the fast path must not repeat
+            # the token as-is; fall through to the credential store so it
+            # migrates (plaintext + ACL only when the store fails).
+            persisted, source = self._persist_token(kr_key)
+        # Resolve the ACL principal before writing anything: if it cannot be
+        # found, abort instead of replacing a working config with one we
+        # cannot protect (and instead of deleting the old file afterwards).
+        # Only a plaintext token in the file needs protecting.
+        acl_principal: str | None = None
+        if os.name == "nt" and persisted:
+            acl_principal = _windows_owner_principal()
         payload = {
             "version": CONFIG_SCHEMA_VERSION,
             "dataverse": {
@@ -651,6 +678,10 @@ class Config:
             except OSError:
                 pass
             raise
+        # The file is written: in-memory source must match what landed on
+        # disk, or a later fast-path save repeats the stale source and can
+        # silently drop a fallback token (dv-l3q9).
+        self.dataverse.api_token_source = source
         # Token at rest: restrict to owner where the OS supports it.
         try:
             os.chmod(cfg_path, 0o600)

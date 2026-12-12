@@ -372,16 +372,18 @@ def test_settings_uses_one_light_dark_switch(win, monkeypatch):
 
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     pane = win._ensure_settings()
+    # The toggle autosaves now (dv-l8wf): keep the real config.json out.
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: None)
     assert isinstance(pane.theme_toggle, ToggleSwitch)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
     original = pane.theme_toggle.isChecked()
     pane.theme_toggle.setChecked(not original)
     assert pane._config.app.theme_mode in ("light", "dark")
-    # Leave the shared window clean: a dirty Settings pane blocks teardown
-    # with the Save/Discard dialog.
+    # Toggling back autosaves the restore; nothing dirty is left behind.
     pane.theme_toggle.setChecked(original)
-    pane._refresh_dirty()
+    pane._flush_autosave()
+    assert not pane.has_unsaved_changes()
 
 
 # -- item 8: no forced page scrollbar on General -----------------------------
@@ -430,13 +432,19 @@ def test_dataset_scrollbar_lanes_are_page_coloured(qapp, tmp_path):
     try:
         response_scroll = view._response_page.findChild(QScrollArea, "DetailResponseScroll")
         assert response_scroll is not None
-        for scroll in (view._scroll, view._side_scroll, response_scroll):
+        # Main and response lanes sit on the page; the sidebar lane sits
+        # beside its flush card, so it takes the card colour (dv-b1zn) —
+        # a page lane there read as a mismatched strip on the checks page.
+        for scroll in (view._scroll, response_scroll):
             sheet = scroll.styleSheet()
             assert role("SURFACE_PAGE") in sheet
             assert "QScrollBar" in sheet
+        side_sheet = view._side_scroll.styleSheet()
+        assert role("SURFACE_CARD") in side_sheet
+        assert role("SURFACE_PAGE") not in side_sheet
         # The sidebar scroll is named and scoped like the main one (dv-gzi3).
         assert view._side_scroll.objectName() == "DetailSideScroll"
-        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in view._side_scroll.styleSheet()
+        assert "QScrollArea#DetailSideScroll QScrollBar:vertical" in side_sheet
     finally:
         view.close()
         view.deleteLater()
@@ -519,29 +527,68 @@ def test_focus_ring_is_drawn_inside_the_control_edge():
 
 
 def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
-    """Open: the toggle sits inset in the tab corner. Closed: pinned in the rail."""
+    """The toggle is pinned in the rail band in both states (dv-2kty).
+
+    The tab-corner placement clipped: the 50x36 md button overflowed its
+    32px corner and overlapped the last tab below ~340px of sidebar
+    width, so it read as vanished (dv-0doy's report, still live). One
+    fixed 32px icon button in the pinned rail band, toggled by click.
+    """
     from PySide6.QtCore import Qt
 
     view = _view(qapp, tmp_path)
     try:
+        view.resize(1100, 800)
+        for _ in range(6):
+            qapp.processEvents()
+        btn = view._sidebar_toggle_btn
+        # No corner widget competes with the tabs any more.
+        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
+        for collapsed in (False, True):
+            view._sidebar_user_collapsed = collapsed
+            view._sync_sidebar()
+            for _ in range(4):
+                qapp.processEvents()
+            assert btn.parentWidget() is view._rail_toggle_host
+            assert btn.isVisible()
+            assert (btn.width(), btn.height()) == (32, 32), (btn.width(), btn.height())
+            # Fully inside the pinned band, never inside the scrolling column.
+            assert not view._scroll.isAncestorOf(view._rail_toggle_host)
+            band = view._rail
+            centre = btn.mapTo(band, btn.rect().center())
+            assert band.rect().contains(centre), (band.rect(), centre)
+        # Clicking toggles the fold in both directions.
         view._sidebar_user_collapsed = False
         view._sync_sidebar()
-        # A wrapper carries the margin so the button's outline clears the
-        # card's top-right border arc (dv-kcvk).
-        corner = view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner)
-        assert corner is view._tab_corner
-        assert view._sidebar_toggle_btn.parentWidget() is corner
-        margins = view._tab_corner_lay.contentsMargins()
-        assert margins.right() >= 8
-        assert margins.top() >= 6
-        view._sidebar_user_collapsed = True
+        btn.click()
+        for _ in range(4):
+            qapp.processEvents()
+        assert view._sidebar_collapsed is True
+        btn.click()
+        for _ in range(4):
+            qapp.processEvents()
+        assert view._sidebar_collapsed is False
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_toggle_hides_on_the_response_page(qapp, tmp_path):
+    """The rail toggle folds the hidden Review sidebar on Response: hide it."""
+    view = _view(qapp, tmp_path)
+    try:
+        btn = view._sidebar_toggle_btn
+        assert btn.isVisible(), "toggle visible on the Review page"
+        view._show_response_page()
+        for _ in range(4):
+            qapp.processEvents()
+        assert not btn.isVisible(), "toggle must hide while _in_response"
         view._sync_sidebar()
-        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
-        # The rail band never scrolls, so the collapsed toggle stays in view
-        # (dv-0doy).
-        assert view._sidebar_toggle_btn.parentWidget() is view._rail_toggle_host
-        # The pinned band sits above the scrolling column, never inside it.
-        assert not view._scroll.isAncestorOf(view._rail_toggle_host)
+        assert not btn.isVisible(), "a resize sync must not resurrect it on Response"
+        view._show_review_page()
+        for _ in range(4):
+            qapp.processEvents()
+        assert btn.isVisible(), "toggle returns on the Review page"
     finally:
         view.close()
         view.deleteLater()
@@ -608,17 +655,19 @@ def test_log_card_header_wears_the_shared_tint(qapp):
         page.deleteLater()
 
 
-def test_settings_footer_has_no_hairline(qapp, tmp_path, monkeypatch):
-    """Settings closes with the content; Review configuration keeps the rule (dv-df8s)."""
+def test_settings_has_an_autosave_status_line_not_a_save_footer(qapp, tmp_path, monkeypatch):
+    """Autosave replaced the Save/Revert footer (dv-l8wf, dv-df8s spirit)."""
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
+    from ui.widgets import PaneFooter
 
     monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
-        assert "border-top" not in pane._footer.styleSheet()
+        assert pane.findChildren(PaneFooter) == []
+        assert "border-top" not in pane._save_status.styleSheet()
     finally:
         pane.close()
         pane.deleteLater()

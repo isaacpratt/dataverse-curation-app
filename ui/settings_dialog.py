@@ -5,10 +5,12 @@ demo at demo.borealisdata.ca plus a Custom entry for any other instance),
 enters an API token/collection alias, and chooses a local workspace.
 Persists to config.json via config.Config.
 
-Presented as a non-modal stack page (not a blocking dialog): Save persists
-and emits `saved`. Closed via the Settings nav toggle (no Close button by
-design). Edits are tracked against a baseline snapshot; leaving with unsaved
-changes asks Save / Discard / Cancel instead of silently discarding them.
+Presented as a non-modal stack page (not a blocking dialog). Settings
+save automatically (dv-l8wf): edits persist debounced on change and on
+finish-editing, the theme switch persists immediately, and a status
+line reports the last save or validation problem inline — there is no
+Save button and no leave-guard dialog. Closed via the Settings nav
+toggle (no Close button by design).
 """
 
 from __future__ import annotations
@@ -42,7 +44,6 @@ from curation.client import DataverseClient
 from curation.config import PRESETS, Config, normalise_base_url
 from ui.dialogs import (
     confirm,
-    confirm_save_discard_cancel,
     show_critical,
     show_info,
     show_warning,
@@ -57,7 +58,6 @@ from ui.theme import (
 )
 from ui.widgets import (
     AppTable,
-    PaneFooter,
     ToggleSwitch,
     make_action_button,
     make_card,
@@ -146,11 +146,11 @@ class _ProbeWorker(QThread):
 class SettingsPane(QWidget):
     """Edit dataverse.base_url/api_token/subtree, app.workspace and tool paths.
 
-    Persists to config.json on Save.
+    Persists to config.json automatically on edit (dv-l8wf).
     """
 
     saved = Signal()
-    # Emitted after any successful persist (explicit Save or save-on-leave).
+    # Emitted after any successful autosave persist.
     # MainWindow refreshes the dashboard from this without closing the pane.
     configurationChanged = Signal()
 
@@ -185,6 +185,11 @@ class SettingsPane(QWidget):
         self._loading = False
         self._dirty = False
         self._baseline: dict[str, str] = {}
+        # Theme a running fade will repaint to, if any. _apply_theme
+        # dedupes only against this target, and its generation guard
+        # supersedes a fade a rapid toggle-back has overtaken (dv-8rux).
+        self._pending_theme: str | None = None
+        self._fade_gen: int = 0
 
         outer = QVBoxLayout()
         # 20px top/bottom (was 24): the page fits a standard viewport without
@@ -496,41 +501,32 @@ class SettingsPane(QWidget):
         # the vertical navigation on the left (dv-mqts).
         outer.addWidget(self._build_card(tabs), 1)
 
-        # Shared Save/Revert footer — the same component Review configuration
-        # uses, so both pages speak one visual language.
-        self._footer = PaneFooter(
-            self,
-            save_tip=t("settings.save.footer_tip"),
-            revert_tip=t("settings.revert.footer_tip"),
-            # The settings card closes with the content, not a rule (dv-df8s);
-            # Review configuration keeps the shared footer's hairline.
-            hairline=False,
+        # Autosave status line in place of the old Save/Revert footer
+        # (dv-l8wf): fields persist debounced on change and immediately
+        # on finish-editing; the theme switch persists at once. The line
+        # only reports the last save / validation state (no hairline,
+        # dv-df8s spirit). Review configuration keeps its PaneFooter.
+        self._save_status = QLabel("")
+        self._save_status.setWordWrap(True)
+        self._save_status.setObjectName("CaptionSM")
+        self._save_status.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
-        self._footer.saveRequested.connect(self._on_save)
-        self._footer.revertRequested.connect(self._on_revert)
-        outer.addWidget(self._footer)
-        # Compatibility aliases for callers/tests that addressed the buttons.
-        self._save_btn = self._footer.save_btn
-        self._revert_btn = self._footer.revert_btn
+        outer.addWidget(self._save_status)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(400)
+        self._autosave_timer.timeout.connect(self._flush_autosave)
 
         for _edit in (self.url_edit, self.token_edit, self.subtree_edit, self.workspace_edit):
-            _edit.textChanged.connect(self._refresh_dirty)
-        self.preset_combo.currentTextChanged.connect(self._refresh_dirty)
+            _edit.textChanged.connect(lambda _t: self._schedule_autosave())
+            _edit.editingFinished.connect(self._flush_autosave)
+        self.preset_combo.currentTextChanged.connect(lambda _t: self._schedule_autosave())
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(outer)
-
-        try:
-            from PySide6.QtGui import QKeySequence, QShortcut
-
-            QShortcut(
-                QKeySequence("Ctrl+S", QKeySequence.SequenceFormat.PortableText),
-                self,
-                self._on_save,
-            )
-        except Exception:
-            pass
 
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         self._tool_paths: dict[str, str] = {}
@@ -849,8 +845,11 @@ class SettingsPane(QWidget):
             self._loading = False
         self._baseline = self._snapshot()
         self._dirty = False
-        self._footer.set_dirty(False)
-        self._footer.set_status("")
+        try:
+            self._autosave_timer.stop()
+        except Exception:
+            pass
+        self._set_save_status("")
 
     def _snapshot(self) -> dict[str, str]:
         """Return the persisted values in the form `persist()` writes them."""
@@ -864,50 +863,60 @@ class SettingsPane(QWidget):
             "theme_mode": "dark" if self.theme_toggle.isChecked() else "light",
         }
 
-    def _refresh_dirty(self) -> None:
+    # -- autosave (dv-l8wf) ---------------------------------------------------
+    # Fields persist debounced on change and immediately on
+    # finish-editing; the baseline snapshot still decides "changed"
+    # (and whether the credential store can be skipped on save).
+
+    def _set_save_status(self, text: str) -> None:
+        try:
+            self._save_status.setText(text or "")
+        except Exception:
+            pass
+
+    def _schedule_autosave(self) -> None:
         if self._loading:
             return
         self._dirty = self._snapshot() != self._baseline
         try:
-            self._footer.set_dirty(self._dirty)
+            self._autosave_timer.start()
         except Exception:
             pass
 
+    def _flush_autosave(self) -> None:
+        try:
+            self._autosave_timer.stop()
+        except Exception:
+            pass
+        if self._loading:
+            return
+        self._dirty = self._snapshot() != self._baseline
+        if self._dirty:
+            self.persist()
+
+    def _refresh_dirty(self) -> None:
+        """Kept for internal callers: an edit happened, so autosave it."""
+        self._schedule_autosave()
+
     def has_unsaved_changes(self) -> bool:
-        return bool(self._dirty)
+        """Report whether field values differ from the saved baseline.
+
+        Pure: never flushes or writes disk. A pending debounced edit
+        counts as unsaved until the autosave (or confirm_leave) persists it.
+        """
+        return self._snapshot() != self._baseline
 
     def confirm_leave(self, parent: QWidget | None = None) -> bool:
-        """Ask Save/Discard/Cancel when leaving with unsaved edits.
+        """Flush the autosave; navigation proceeds unless validation fails.
 
-        Returns True when navigation may proceed (saved or discarded), False
-        when the curator chose Cancel or a save failed.
+        With autosave there is nothing to discard and nothing to ask:
+        the only block is an invalid field (bad base URL), which keeps
+        the curator here to fix it — the same validation as persist().
         """
+        self._dirty = self._snapshot() != self._baseline
         if not self._dirty:
             return True
-        action = confirm_save_discard_cancel(
-            parent or self,
-            t("settings.unsaved.title"),
-            t("settings.unsaved.message"),
-        )
-        if action == "save":
-            return self.persist()
-        if action == "discard":
-            self._load_from_config()
-            return True
-        return False
-
-    def _on_revert(self) -> None:
-        if not self._dirty:
-            return
-        if not confirm(
-            self,
-            t("settings.revert.title"),
-            t("settings.revert.confirm"),
-            confirm_label=t("common.revert"),
-        ):
-            return
-        self._load_from_config()
-        self._footer.set_status(t("settings.revert.done"))
+        return self.persist(warn_invalid=True)
 
     def _on_preset_changed(self, label: str) -> None:
         preset_url = PRESETS.get(label, "")
@@ -1218,7 +1227,7 @@ class SettingsPane(QWidget):
                 self._tool_paths = {}
             self._tool_paths[key] = chosen
             self._refresh_extensions()
-            self._refresh_dirty()
+            self._flush_autosave()
 
     def _run_shell(self, func: Callable[[], tuple[bool, str, str]], status: str) -> None:
         """Run one blocking `func() -> (ok, title, message)` off the GUI thread."""
@@ -1682,8 +1691,15 @@ class SettingsPane(QWidget):
             # A good connection means the token is worth identifying.
             self._refresh_user_info()
 
-    def persist(self) -> bool:
-        """Validate and write config.json; no navigation, no `saved` signal."""
+    def persist(self, *, warn_invalid: bool = False) -> bool:
+        """Validate and write config.json; emit `saved` on success.
+
+        Autosave calls this with ``warn_invalid=False``: a mid-typing
+        invalid URL reports inline in the status line instead of
+        interrupting with a dialog. Leaving the pane flushes with the
+        dialog so a bad URL still blocks navigation (field validation
+        is kept; only the Save button is gone, dv-l8wf).
+        """
         # Nothing changed: skip the disk/keyring write, the retheme and the
         # dashboard refresh entirely (dv-7cy8).
         if self._snapshot() == self._baseline:
@@ -1697,11 +1713,13 @@ class SettingsPane(QWidget):
         try:
             base = normalise_base_url(self.url_edit.text())
         except ValueError:
-            show_warning(
-                self,
-                t("settings.title"),
-                t("settings.save.base_url_error"),
-            )
+            self._set_save_status(t("settings.save.base_url_error"))
+            if warn_invalid:
+                show_warning(
+                    self,
+                    t("settings.title"),
+                    t("settings.save.base_url_error"),
+                )
             return False
         ws = Path(
             self.workspace_edit.text().strip()
@@ -1718,21 +1736,34 @@ class SettingsPane(QWidget):
         self._config.app.exiftool = (self._tool_paths or {}).get("exiftool", "").strip()
         # Save the theme the switch shows (light/dark).
         self._config.app.theme_mode = "dark" if self.theme_toggle.isChecked() else "light"
+        # The credential-store write (and its ACL subprocess) only runs
+        # when the (base_url, token) pair actually changed; a theme-only
+        # or workspace-only autosave repeats the stored token as-is.
+        token_unchanged = (
+            base == (self._baseline.get("url") or "").strip().rstrip("/")
+            and self._config.dataverse.api_token == (self._baseline.get("token") or "").strip()
+        )
         try:
-            self._config.save()
-            # Apply theme immediately after saving
+            self._config.save(store_token=not token_unchanged)
+            # Apply theme immediately after saving (deduplicated inside:
+            # a toggle that already started its fade does not re-apply).
             self._apply_theme()
         except Exception as exc:
-            show_critical(
-                self,
-                t("settings.title"),
-                t("settings.save.failed", exc=exc),
-            )
+            self._set_save_status(t("settings.save.failed", exc=exc))
+            # Autosave retries on the next edit/flush: a modal per retry
+            # would spam. Status-line only here; the dialog is reserved
+            # for the leave path (confirm_leave passes warn_invalid=True).
+            if warn_invalid:
+                show_critical(
+                    self,
+                    t("settings.title"),
+                    t("settings.save.failed", exc=exc),
+                )
             return False
         self._baseline = self._snapshot()
         self._dirty = False
-        self._footer.set_dirty(False)
-        self._footer.set_status(t("settings.save.saved_to"))
+        self._set_save_status(t("settings.save.saved_to"))
+        self.saved.emit()
         new_connection = (
             self._config.dataverse.base_url,
             self._config.dataverse.api_token,
@@ -1743,16 +1774,14 @@ class SettingsPane(QWidget):
             self.configurationChanged.emit()
         return True
 
-    def _on_save(self) -> None:
-        if self.persist():
-            self.saved.emit()
-
     def _on_theme_toggled(self, checked: bool) -> None:
-        """Write the chosen light/dark mode and paint it live."""
+        """Persist the chosen light/dark mode at once and paint it live."""
         if self._loading:
             return
         self._config.app.theme_mode = "dark" if checked else "light"
-        self._refresh_dirty()
+        # Persist first (fast path: theme-only save skips the credential
+        # store), which also applies the theme once via persist().
+        self._flush_autosave()
         self._apply_theme()
 
     def _apply_theme(self) -> None:
@@ -1768,26 +1797,55 @@ class SettingsPane(QWidget):
         )
 
         theme = resolve_theme_mode(self._config.app.theme_mode)
+        window = self.window()
+        # A fade carrying a switch to the OTHER theme is running (rapid
+        # dark->light toggle): its pending swap would repaint the wrong
+        # palette at the dimmest point, after this call. Supersede it by
+        # bumping the fade generation — its _repaint guard below then
+        # no-ops, and its fade-in/restore still cleans the effect up.
+        # During fade-in the other fade has no swap left, so a mismatched
+        # request falls through to animate_theme_change, which repaints
+        # immediately on a window that already carries an effect (dv-8rux).
+        pending = getattr(self, "_pending_theme", None)
+        if pending is not None and pending != theme:
+            self._fade_gen = getattr(self, "_fade_gen", 0) + 1
+            self._pending_theme = None
+            pending = None
         # The toggle already paints a live switch; do not walk and re-polish
         # every widget again just because Settings was saved (dv-7cy8).
         if theme == ACTIVE_THEME:
             return
+        # A fade carrying this very switch is already running (the toggle
+        # starts one, then the autosave persist lands inside it): applying
+        # again ran a second full retheme synchronously — the multi-second
+        # freeze on save-right-after-switching (dv-l8wf). Dedupe only
+        # when the running fade targets this theme.
+        try:
+            effect = window.graphicsEffect()
+        except Exception:
+            effect = None
+        if effect is not None and pending == theme:
+            return
         app = QApplication.instance()
         if not isinstance(app, QApplication):
             set_active_theme(theme)
+            self._pending_theme = None
             return
+
+        gen = getattr(self, "_fade_gen", 0)
 
         # Swap the palette at the dimmest point of a short fade, so the
         # change reads as a transition rather than a one-frame cut. The
         # repaint also re-runs every scoped sheet (cards, buttons, tables),
         # which is the half Qt does not do for us (dv-4jm.7).
         def _repaint() -> None:
+            if gen != getattr(self, "_fade_gen", 0):
+                return  # superseded by a rapid toggle-back (dv-8rux)
             set_active_theme(theme)
+            self._pending_theme = None
             apply_theme(app, theme, retheme=True)
 
-        if theme == ACTIVE_THEME:
-            _repaint()
-        else:
-            # Fade the window the curator is looking at, not "the first
-            # visible top-level" - a process can hold several.
-            animate_theme_change(self.window(), _repaint)
+        # Fade the window the curator is looking at, not "the first
+        # visible top-level" - a process can hold several.
+        self._pending_theme = theme
+        animate_theme_change(window, _repaint)

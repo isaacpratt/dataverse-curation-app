@@ -317,6 +317,10 @@ class DetailState(TimerOwnerMixin, QWidget):
         """Fold the sidebar away, or open it again."""
         raise NotImplementedError
 
+    def _sync_sidebar(self) -> None:
+        """Sync sidebar fold state and its rail toggle visibility."""
+        raise NotImplementedError
+
     def _goto_section(self, attr: str) -> None:
         """Scroll the main column to the section with the given anchor."""
         raise NotImplementedError

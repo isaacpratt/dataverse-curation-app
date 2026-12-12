@@ -82,26 +82,26 @@ def main() -> int:
             "the dataset log stays a sidebar tab when folded (hidden with it)",
         )
 
-    # Unfold: the sidebar returns; the rail stays.
+    # Unfold: the sidebar returns; the rail stays. The toggle is pinned in
+    # the rail band in both states (dv-2kty): the tab corner clipped the
+    # old 50x36 button and overlapped the last tab at narrow widths.
     view._toggle_sidebar()
     for _ in range(8):
         app.processEvents()
     report.check(not view._side_scroll.isHidden(), "the sidebar unfolds via the toggle")
     report.check(not view._rail.isHidden(), "the rail is visible while unfolded")
-    corner = getattr(view, "_tab_corner", None)
+    from PySide6.QtCore import Qt as _Qt
+
     report.check(
-        corner is not None
-        and view._side_tabs.cornerWidget() is corner
-        and toggle.parentWidget() is corner,
-        "the unfolded toggle rides in an inset wrapper in the tab corner",
+        view._side_tabs.cornerWidget(_Qt.Corner.TopRightCorner) is None
+        and toggle.parentWidget() is view._rail_toggle_host,
+        "the unfolded toggle stays pinned in the rail band (no tab corner)",
     )
-    if corner is not None:
-        margins = corner.layout().contentsMargins()
-        report.check(
-            (margins.left(), margins.top(), margins.right(), margins.bottom()) == (0, 6, 8, 0),
-            "the tab-corner wrapper clears the card's top-right border arc",
-            f"margins={(margins.left(), margins.top(), margins.right(), margins.bottom())}",
-        )
+    report.check(
+        (toggle.width(), toggle.height()) == (32, 32) and toggle.isVisible(),
+        "the toggle is a fixed 32px visible button",
+        f"size={toggle.width()}x{toggle.height()} visible={toggle.isVisible()}",
+    )
 
     view.close()
     return report.finish()

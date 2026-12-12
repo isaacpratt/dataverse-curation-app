@@ -179,19 +179,21 @@ def set_sheet(widget: QWidget, name: str, *args: object, **kwargs: object) -> No
     _register(widget, name, *args, **kwargs)
 
 
-def set_scroll_lane(widget: QWidget, object_name: str) -> None:
-    """Name a scroll area and give it the page-coloured scrollbar lane.
+def set_scroll_lane(widget: QWidget, object_name: str, surface: str = "SURFACE_PAGE") -> None:
+    """Name a scroll area and give it the lane of the surface behind it.
 
     One call for every scroll area (main, side, response): the name
     scopes the lane rules and the sheet follows the surface behind
-    the scroll area (dv-gzi3).
+    the scroll area (dv-gzi3, dv-nvt4). The sidebar scroll passes
+    ``SURFACE_CARD``: its card is flush with the lane, so a page lane
+    showed as a strip beside the card (dv-b1zn).
     """
     widget.setObjectName(object_name)
     set_sheet(
         widget,
         "scrollbar_surface",
         f"QScrollArea#{object_name}",
-        "SURFACE_PAGE",
+        surface,
     )
 
 
@@ -1271,18 +1273,30 @@ def flush_table_style(
     """
     theme = _active_theme()
     bottom = "8px" if last else "0px"
-    return (
-        "QTableWidget { background: " + role("SURFACE_CARD", theme) + "; border: none; "
+    # Both table classes: the dashboard queue is a QTableView (virtual),
+    # every other flush table a QTableWidget. A QTableWidget-only sheet
+    # was dead rules on the queue, so its first column painted flush
+    # against the left edge. The default item padding repeats the global
+    # table face so a flush table keeps the same left inset (the header
+    # rules already repeat for the same reason).
+    padding = item_padding or "10px 12px"
+    face = (
+        " {sel} {{ background: " + role("SURFACE_CARD", theme) + "; border: none; "
         "border-top-left-radius: 0px; border-top-right-radius: 0px; "
         "border-bottom-left-radius: " + bottom + "; "
-        "border-bottom-right-radius: "
-        + bottom
-        + "; } "
+        "border-bottom-right-radius: " + bottom + "; }} "
+    )
+    return (
+        face.format(sel="QTableWidget")
+        + face.format(sel="QTableView")
         + header_section_qss(flush=True, theme=theme)
         + selection_qss("QTableWidget", theme=theme)
+        + selection_qss("QTableView", theme=theme)
         + scrollbar_lane_qss("QTableWidget", theme=theme)
+        + scrollbar_lane_qss("QTableView", theme=theme)
         + (f" QHeaderView {{ background: {header_background}; }}" if header_background else "")
-        + (f" QTableWidget::item {{ padding: {item_padding}; }}" if item_padding else "")
+        + f" QTableWidget::item {{ padding: {padding}; }} "
+        + f"QTableView::item {{ padding: {padding}; }}"
     )
 
 

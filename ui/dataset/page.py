@@ -60,6 +60,7 @@ from ui.widgets import (
     make_action_button,
     make_badge,
     make_body_label,
+    make_icon_button,
     make_multiline_input,
     make_page_heading,
     set_icon,
@@ -263,7 +264,9 @@ class DatasetDetailView(
         side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         side_scroll.setMinimumWidth(280)
         side_scroll.setMaximumWidth(400)
-        set_scroll_lane(side_scroll, "DetailSideScroll")
+        # The sidebar card is flush with this lane, so the lane takes the
+        # card colour (dv-b1zn); the main/response lanes sit on the page.
+        set_scroll_lane(side_scroll, "DetailSideScroll", "SURFACE_CARD")
         # The host owns the left/right air around the card. It folds with
         # the scroll area so no empty gutter remains at narrow widths.
         side_host = QWidget()
@@ -307,8 +310,10 @@ class DatasetDetailView(
         # the scrolling header: a control in the scrolling column disappears
         # above the fold the moment the user scrolls (dv-0doy).
         rail_row = QHBoxLayout()
-        rail_row.setContentsMargins(0, 0, 12, 0)
-        rail_row.setSpacing(8)
+        # The rail band spans the full page width (dv-abcd): no right
+        # margin or sibling spacing trims it short of the edge.
+        rail_row.setContentsMargins(0, 0, 0, 0)
+        rail_row.setSpacing(0)
         rail_row.addWidget(self._rail, 1)
         self._rail_toggle_host = QWidget()
         self._rail_toggle_host.setObjectName("DetailRailToggleHost")
@@ -316,7 +321,12 @@ class DatasetDetailView(
         rail_toggle_lay.setContentsMargins(0, 0, 0, 0)
         rail_toggle_lay.setSpacing(0)
         self._rail_toggle_lay = rail_toggle_lay
-        rail_row.addWidget(self._rail_toggle_host, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The folded toggle host rides INSIDE the rail band, after its
+        # stretch: the band stays edge-to-edge and the toggle pins to its
+        # right end (inset by the rail's own right margin).
+        rail_layout = self._rail.layout()
+        if rail_layout is not None:
+            rail_layout.addWidget(self._rail_toggle_host)
         top_lay.addLayout(rail_row)
         header_row = WrapRow()
         badge_row = QHBoxLayout()
@@ -400,19 +410,23 @@ class DatasetDetailView(
         self._checks_cancel_btn.setVisible(False)
         actions_row.addWidget(self._checks_cancel_btn)
         # Sidebar show/hide toggle - the rightmost control in the row; the
-        # rail is navigation, this is chrome (dv-6wb).
-        self._sidebar_toggle_btn = make_action_button("", kind="secondary", size="md")
-        try:
-            # Sidebar is open by default (_sidebar_collapsed = False), so the
-            # toggle shows the "collapse" icon (sidebar_hide = panel-right-close).
-            set_icon(self._sidebar_toggle_btn, "sidebar_hide")
-        except Exception:
-            self._sidebar_toggle_btn.setText(t("detail.sidebar.collapse_a11y"))
-        self._sidebar_toggle_btn.setToolTip(t("detail.sidebar.collapse_tip"))
-        self._sidebar_toggle_btn.setAccessibleName(t("detail.sidebar.collapse_a11y"))
+        # rail is navigation, this is chrome (dv-6wb). An icon button at a
+        # fixed 32px: the old md action button (50x36) overflowed its
+        # 32px-tall tab corner and overlapped the last tab at sidebar
+        # widths under ~340px (dv-2kty), so it clipped and read as vanished.
+        self._sidebar_toggle_btn = make_icon_button(
+            "sidebar_hide",
+            t("detail.sidebar.collapse_tip"),
+            accessible_name=t("detail.sidebar.collapse_a11y"),
+            kind="secondary",
+            size="sm",
+            fallback_text=t("detail.sidebar.collapse_a11y"),
+        )
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
-        # Placed by _place_sidebar_toggle: the tab corner while the sidebar is
-        # open, this pinned band while it is folded (dv-0doy).
+        # Pinned in the rail band in BOTH states (dv-0doy's folded home):
+        # one visible control that never moves and never scrolls away.
+        # The tab corner cannot hold it: 275px of tab labels plus the
+        # corner exceed the sidebar's narrow widths.
         self._rail_toggle_lay.addWidget(self._sidebar_toggle_btn)
         actions_host = QWidget()
         actions_host.setLayout(actions_row)
@@ -564,8 +578,12 @@ class DatasetDetailView(
 
         self._side_tabs = QTabWidget()
         self._side_tabs.setObjectName("DetailSideTabs")
-        # The tab strip is the sidebar's header; it matches the nav bar height (dv-w89n).
-        self._side_tabs.tabBar().setFixedHeight(48)
+        # The tab strip is the sidebar's header; 48px is a FLOOR matching
+        # the nav bar (dv-w89n), not a cap: at a larger app font/DPI the
+        # tab size hints outgrow 48px and a fixed height clips them
+        # (dv-l0u7). The bar grows to its size hint; the global tab
+        # margin insets each tab so neighbours keep a visible gap.
+        self._side_tabs.tabBar().setMinimumHeight(48)
 
         # In-app file preview (dv-koz): shows the head of the file the
         # curator clicked in the manifest; degrades to Missing-library
@@ -607,11 +625,16 @@ class DatasetDetailView(
         side_wrap.addStretch(1)
 
         side_container = QWidget()
+        # A plain QWidget paints a stylesheet background only with the
+        # styled-background attribute (the WorkflowRail lesson, dv-k9tz).
+        side_container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         side_container.setLayout(side_wrap)
         side_container.setObjectName("DetailSideContainer")
-        side_container.setStyleSheet(
-            transparent_surface_qss("DetailSideContainer", theme=ACTIVE_THEME)
-        )
+        # Opaque page surface, not transparent: a transparent container
+        # lets the scroll viewport's palette Base show in any gap the
+        # card does not cover. The card floats on the page colour; its
+        # lane takes the card colour where the card is flush (dv-b1zn).
+        set_sheet(side_container, "page_background", ("DetailSideContainer",))
         side_scroll.setWidget(side_container)
         side_scroll.setWidgetResizable(True)
 
@@ -853,45 +876,13 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
-            # The close control rides with the sidebar when it is open (the
-            # tab header's right corner); when folded, the same button stays
-            # pinned in the rail band so it never scrolls out of reach
-            # (dv-lx5t, dv-0doy).
-            self._place_sidebar_toggle(collapsed)
+            # The toggle stays pinned in the rail band in both fold states
+            # so it is always in view (dv-0doy, dv-2kty) — except on the
+            # Response page, where the Review sidebar it folds is hidden
+            # (the Response page has its own recommendations sidebar).
+            self._sidebar_toggle_btn.setVisible(not getattr(self, "_in_response", False))
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.
-        except Exception:
-            pass
-
-    def _place_sidebar_toggle(self, collapsed: bool) -> None:
-        """Move the sidebar toggle between the tab header and the rail band."""
-        btn = getattr(self, "_sidebar_toggle_btn", None)
-        tabs = getattr(self, "_side_tabs", None)
-        if btn is None or tabs is None:
-            return
-        try:
-            corner = getattr(self, "_tab_corner", None)
-            if collapsed:
-                if corner is not None and tabs.cornerWidget(Qt.Corner.TopRightCorner) is corner:
-                    tabs.setCornerWidget(None, Qt.Corner.TopRightCorner)
-                if btn.parentWidget() is not self._rail_toggle_host:
-                    self._rail_toggle_lay.addWidget(btn)
-                btn.setVisible(True)
-            else:
-                # The corner widget is wrapped with a margin: a bare button
-                # sits on the card's edge and clips its outline (dv-kcvk).
-                if corner is None:
-                    corner = QWidget()
-                    corner_lay = QHBoxLayout(corner)
-                    corner_lay.setContentsMargins(0, 6, 8, 0)
-                    corner_lay.setSpacing(0)
-                    self._tab_corner = corner
-                    self._tab_corner_lay = corner_lay
-                if btn.parentWidget() is not corner:
-                    self._tab_corner_lay.addWidget(btn)
-                if tabs.cornerWidget(Qt.Corner.TopRightCorner) is not corner:
-                    tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
-                btn.setVisible(True)
         except Exception:
             pass
 
