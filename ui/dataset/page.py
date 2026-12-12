@@ -60,6 +60,7 @@ from ui.widgets import (
     make_action_button,
     make_badge,
     make_body_label,
+    make_icon_button,
     make_multiline_input,
     make_page_heading,
     set_icon,
@@ -409,19 +410,23 @@ class DatasetDetailView(
         self._checks_cancel_btn.setVisible(False)
         actions_row.addWidget(self._checks_cancel_btn)
         # Sidebar show/hide toggle - the rightmost control in the row; the
-        # rail is navigation, this is chrome (dv-6wb).
-        self._sidebar_toggle_btn = make_action_button("", kind="secondary", size="md")
-        try:
-            # Sidebar is open by default (_sidebar_collapsed = False), so the
-            # toggle shows the "collapse" icon (sidebar_hide = panel-right-close).
-            set_icon(self._sidebar_toggle_btn, "sidebar_hide")
-        except Exception:
-            self._sidebar_toggle_btn.setText(t("detail.sidebar.collapse_a11y"))
-        self._sidebar_toggle_btn.setToolTip(t("detail.sidebar.collapse_tip"))
-        self._sidebar_toggle_btn.setAccessibleName(t("detail.sidebar.collapse_a11y"))
+        # rail is navigation, this is chrome (dv-6wb). An icon button at a
+        # fixed 32px: the old md action button (50x36) overflowed its
+        # 32px-tall tab corner and overlapped the last tab at sidebar
+        # widths under ~340px (dv-2kty), so it clipped and read as vanished.
+        self._sidebar_toggle_btn = make_icon_button(
+            "sidebar_hide",
+            t("detail.sidebar.collapse_tip"),
+            accessible_name=t("detail.sidebar.collapse_a11y"),
+            kind="secondary",
+            size="sm",
+            fallback_text=t("detail.sidebar.collapse_a11y"),
+        )
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
-        # Placed by _place_sidebar_toggle: the tab corner while the sidebar is
-        # open, this pinned band while it is folded (dv-0doy).
+        # Pinned in the rail band in BOTH states (dv-0doy's folded home):
+        # one visible control that never moves and never scrolls away.
+        # The tab corner cannot hold it: 275px of tab labels plus the
+        # corner exceed the sidebar's narrow widths.
         self._rail_toggle_lay.addWidget(self._sidebar_toggle_btn)
         actions_host = QWidget()
         actions_host.setLayout(actions_row)
@@ -867,45 +872,11 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
-            # The close control rides with the sidebar when it is open (the
-            # tab header's right corner); when folded, the same button stays
-            # pinned in the rail band so it never scrolls out of reach
-            # (dv-lx5t, dv-0doy).
-            self._place_sidebar_toggle(collapsed)
+            # The toggle stays pinned in the rail band in both states so
+            # it is always in view (dv-0doy, dv-2kty).
+            self._sidebar_toggle_btn.setVisible(True)
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.
-        except Exception:
-            pass
-
-    def _place_sidebar_toggle(self, collapsed: bool) -> None:
-        """Move the sidebar toggle between the tab header and the rail band."""
-        btn = getattr(self, "_sidebar_toggle_btn", None)
-        tabs = getattr(self, "_side_tabs", None)
-        if btn is None or tabs is None:
-            return
-        try:
-            corner = getattr(self, "_tab_corner", None)
-            if collapsed:
-                if corner is not None and tabs.cornerWidget(Qt.Corner.TopRightCorner) is corner:
-                    tabs.setCornerWidget(None, Qt.Corner.TopRightCorner)
-                if btn.parentWidget() is not self._rail_toggle_host:
-                    self._rail_toggle_lay.addWidget(btn)
-                btn.setVisible(True)
-            else:
-                # The corner widget is wrapped with a margin: a bare button
-                # sits on the card's edge and clips its outline (dv-kcvk).
-                if corner is None:
-                    corner = QWidget()
-                    corner_lay = QHBoxLayout(corner)
-                    corner_lay.setContentsMargins(0, 6, 8, 0)
-                    corner_lay.setSpacing(0)
-                    self._tab_corner = corner
-                    self._tab_corner_lay = corner_lay
-                if btn.parentWidget() is not corner:
-                    self._tab_corner_lay.addWidget(btn)
-                if tabs.cornerWidget(Qt.Corner.TopRightCorner) is not corner:
-                    tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
-                btn.setVisible(True)
         except Exception:
             pass
 

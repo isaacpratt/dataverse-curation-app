@@ -525,29 +525,47 @@ def test_focus_ring_is_drawn_inside_the_control_edge():
 
 
 def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
-    """Open: the toggle sits inset in the tab corner. Closed: pinned in the rail."""
+    """The toggle is pinned in the rail band in both states (dv-2kty).
+
+    The tab-corner placement clipped: the 50x36 md button overflowed its
+    32px corner and overlapped the last tab below ~340px of sidebar
+    width, so it read as vanished (dv-0doy's report, still live). One
+    fixed 32px icon button in the pinned rail band, toggled by click.
+    """
     from PySide6.QtCore import Qt
 
     view = _view(qapp, tmp_path)
     try:
+        view.resize(1100, 800)
+        for _ in range(6):
+            qapp.processEvents()
+        btn = view._sidebar_toggle_btn
+        # No corner widget competes with the tabs any more.
+        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
+        for collapsed in (False, True):
+            view._sidebar_user_collapsed = collapsed
+            view._sync_sidebar()
+            for _ in range(4):
+                qapp.processEvents()
+            assert btn.parentWidget() is view._rail_toggle_host
+            assert btn.isVisible()
+            assert (btn.width(), btn.height()) == (32, 32), (btn.width(), btn.height())
+            # Fully inside the pinned band, never inside the scrolling column.
+            assert not view._scroll.isAncestorOf(view._rail_toggle_host)
+            band = view._rail
+            centre = btn.mapTo(band, btn.rect().center())
+            assert band.rect().contains(centre), (band.rect(), centre)
+        # Clicking toggles the fold in both directions.
         view._sidebar_user_collapsed = False
         view._sync_sidebar()
-        # A wrapper carries the margin so the button's outline clears the
-        # card's top-right border arc (dv-kcvk).
-        corner = view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner)
-        assert corner is view._tab_corner
-        assert view._sidebar_toggle_btn.parentWidget() is corner
-        margins = view._tab_corner_lay.contentsMargins()
-        assert margins.right() >= 8
-        assert margins.top() >= 6
-        view._sidebar_user_collapsed = True
-        view._sync_sidebar()
-        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
-        # The rail band never scrolls, so the collapsed toggle stays in view
-        # (dv-0doy).
-        assert view._sidebar_toggle_btn.parentWidget() is view._rail_toggle_host
-        # The pinned band sits above the scrolling column, never inside it.
-        assert not view._scroll.isAncestorOf(view._rail_toggle_host)
+        btn.click()
+        for _ in range(4):
+            qapp.processEvents()
+        assert view._sidebar_collapsed is True
+        btn.click()
+        for _ in range(4):
+            qapp.processEvents()
+        assert view._sidebar_collapsed is False
     finally:
         view.close()
         view.deleteLater()
