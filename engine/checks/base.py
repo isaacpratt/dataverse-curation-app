@@ -30,33 +30,76 @@ def _redact_entry(entry: Any, raw_key: str) -> Any:
     return out
 
 
+def _collect_redaction(node: Any, raws: list[str]) -> Any:
+    """Recursive redaction walk (dv-hxc6); appends every raw value removed.
+
+    Touches the two value-bearing shapes at ANY depth: secret-scan
+    entries (a ``secret`` key) and PII samples (a ``type`` + ``value``
+    pair). A bare ``value`` key without a ``type`` sibling is ordinary
+    producer data (metadata values, counts) and is left alone. Returns
+    the input object unchanged when nothing below it needed redacting.
+    """
+    if isinstance(node, dict):
+        is_sample = "value" in node and "type" in node
+        changed = False
+        out: dict[str, Any] = {}
+        lengths: dict[str, int] = {}
+        for key, value in node.items():
+            if (is_sample and key == "value" and isinstance(value, str) and value != REDACTED) or (
+                key == "secret" and isinstance(value, str) and value != REDACTED
+            ):
+                out[key] = REDACTED
+                lengths[key] = len(value)
+                raws.append(value)
+                changed = True
+            else:
+                walked = _collect_redaction(value, raws)
+                out[key] = walked
+                if walked is not value:
+                    changed = True
+        if not changed:
+            return node
+        for length in lengths.values():
+            out.setdefault("length", length)
+        return out
+    if isinstance(node, list):
+        changed = False
+        out_list: list[Any] = []
+        for item in node:
+            walked = _collect_redaction(item, raws)
+            out_list.append(walked)
+            if walked is not item:
+                changed = True
+        return out_list if changed else node
+    if isinstance(node, tuple):
+        walked_tuple = tuple(_collect_redaction(item, raws) for item in node)
+        return (
+            walked_tuple
+            if any(a is not b for a, b in zip(walked_tuple, node, strict=True))
+            else node
+        )
+    return node
+
+
+def _redact_details_collect(details: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Collect the cleaned details and every raw value removed from them."""
+    raws: list[str] = []
+    cleaned = _collect_redaction(details, raws)
+    return (cleaned if isinstance(cleaned, dict) else details), raws
+
+
 def redact_sensitive_details(details: dict[str, Any]) -> dict[str, Any]:
     """Return ``details`` with raw PII/secret sampled values redacted.
 
-    Only the two value-bearing shapes are touched: PII ``samples`` entries
-    (``{"type", "value"}`` from the PII checks) and secret-scan ``findings``
-    entries (``{"rule_id", ..., "secret"}``). Everything else — counts,
-    types, locations, lengths — is preserved so verdicts and labels are
-    unchanged. Returns the input unchanged when nothing needs redacting.
+    Only the two value-bearing shapes are touched, at any depth (dv-hxc6):
+    PII samples (``{"type", "value"}`` from the PII checks) and secret-scan
+    findings (``{"rule_id", ..., "secret"}``). Everything else — counts,
+    types, locations, lengths, ordinary ``value`` payloads — is preserved
+    so verdicts and labels are unchanged. Returns the input unchanged
+    when nothing needs redacting.
     """
-
-    def _needs(entries: Any, raw_key: str) -> bool:
-        return isinstance(entries, list) and any(
-            isinstance(item, dict) and item.get(raw_key) not in (None, REDACTED) for item in entries
-        )
-
-    samples = details.get("samples")
-    findings = details.get("findings")
-    if not _needs(samples, "value") and not _needs(findings, "secret"):
-        return details
-    out = dict(details)
-    if _needs(samples, "value") and isinstance(samples, list):
-        out["samples"] = [_redact_entry(item, "value") for item in samples]
-    if _needs(findings, "secret") and isinstance(findings, list):
-        # An entry already redacted at its construction site (with a
-        # length) needs no work; _redact_entry is a no-op for it.
-        out["findings"] = [_redact_entry(item, "secret") for item in findings]
-    return out
+    cleaned, _raws = _redact_details_collect(details)
+    return cleaned
 
 
 @dataclass
@@ -86,7 +129,18 @@ class CheckResult:
         # sites; this keeps JSON, Markdown and UI detail renderings (which
         # read ``details`` directly) clean for every other path too.
         if isinstance(self.details, dict):
-            self.details = redact_sensitive_details(self.details)
+            self.details, raws = _redact_details_collect(self.details)
+            # A producer that embedded a sampled value in its prose must
+            # not leak it there either (dv-hxc6): scrub the exact raw
+            # values removed from details out of message/rationale/
+            # remediation. Crash messages are additionally type-only at
+            # their construction sites (runner, _util.run_per_file).
+            for raw in raws:
+                if not raw:
+                    continue
+                self.message = self.message.replace(raw, REDACTED)
+                self.rationale = self.rationale.replace(raw, REDACTED)
+                self.remediation = self.remediation.replace(raw, REDACTED)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

@@ -107,7 +107,10 @@ def test_run_per_file_isolates_a_failing_check(tmp_path: Path) -> None:
     assert len(calls) == 1
     assert results
     assert results[0].level == "error"
-    assert "kaboom" in results[0].message
+    # Crash messages are type-only (dv-hxc6): the exception text may quote
+    # sampled file content, so it never reaches the report.
+    assert "RuntimeError" in results[0].message
+    assert "kaboom" not in results[0].message
 
 
 def test_verdict_unreviewed_without_signals() -> None:

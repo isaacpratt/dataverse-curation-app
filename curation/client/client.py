@@ -365,8 +365,11 @@ class DataverseClient(_DownloadsMixin):
         known after the first response, so progress can be reported as
         "page N of M". Termination is belt-and-suspenders — the loop ends
         when the collected count reaches the total, when a page comes back
-        short or empty (the ground truth for a corpus that shifts under a
-        long crawl), or when the runaway guard trips. Whatever ends it, the
+        empty, when a page comes back short with no total left to chase
+        (unknown total, or the total already received — a short page while
+        `total_count` says more exist means the server clamped the page
+        size, so paging continues from the actual offset), or when the
+        runaway guard trips. Whatever ends it, the
         collected count is reconciled against the total and any gap is
         logged loudly instead of pretending the pull was complete.
 
@@ -384,6 +387,7 @@ class DataverseClient(_DownloadsMixin):
         total_shrank = False
         hit_page_cap = False
         page = 0
+        start = 0
         while page < max_pages:
             if is_cancelled is not None:
                 try:
@@ -392,7 +396,6 @@ class DataverseClient(_DownloadsMixin):
                 except Exception:
                     pass
             page += 1
-            start = (page - 1) * per_page
             batch, total_count = self._search_page(subtree, per_page, start)
             if total_count is not None and (total_expected is None or total_count < total_expected):
                 total_shrank = total_expected is not None
@@ -405,6 +408,10 @@ class DataverseClient(_DownloadsMixin):
                 get_app_log().info(f"Search page {page} (start={start}): empty — stopping")
                 break
             documents_received += len(batch)
+            # Advance by what the server actually returned, not by the
+            # requested per_page: a server-clamped page size (or a short
+            # page mid-crawl) must not skip the documents after it.
+            start += len(batch)
             new = 0
             page_shadows = 0
             for d in batch:
@@ -433,9 +440,14 @@ class DataverseClient(_DownloadsMixin):
                     progress(page, pages_total or 0, len(all_datasets))
                 except Exception:
                     pass
-            if len(batch) < per_page:
-                # Short page: the corpus is exhausted (or the server
-                # clamped per_page). Ground truth — stop here.
+            if len(batch) < per_page and (
+                total_expected is None or documents_received >= total_expected
+            ):
+                # Short page with no total left to chase: the corpus is
+                # exhausted. A short page while total_count says more
+                # documents exist (server clamped per_page, transient
+                # short page) is NOT exhaustion — the next iteration
+                # pages on from `start`, advanced by len(batch) above.
                 break
             if total_expected is not None and documents_received >= total_expected:
                 # Compare documents to documents. Comparing unique datasets to
@@ -1227,14 +1239,27 @@ class DataverseClient(_DownloadsMixin):
         data, api_version, tried = self._fetch_version_data(
             identifier, version, fall_back_on_auth=True
         )
-        if api_version != f":{version.lstrip(':').lower()}":
+        requested = f":{version.lstrip(':').lower()}"
+        is_fallback = api_version != requested
+        if is_fallback:
             get_app_log().error(
                 f"Inventory for {identifier}: requested :{version} unavailable, "
                 f"using {api_version} (tried {tried}) — "
                 "verify you are reviewing the intended version"
             )
         files = normalize_files(_version_files_data(data))
-        set_cached_inventory(self._base_url, self._api_token, identifier, files, version)
+        if not is_fallback:
+            set_cached_inventory(self._base_url, self._api_token, identifier, files, version)
+        else:
+            # Never cache a fallback under the REQUESTED version: a later
+            # draft request would then be served the published inventory
+            # with no warning. Cache it under the version actually
+            # returned (when that is a real version specifier) so an
+            # explicit request for that version still hits, while the
+            # requested version refetches — and re-warns — every time.
+            actual = api_version.lstrip(":").lower()
+            if actual and actual != "unversioned":
+                set_cached_inventory(self._base_url, self._api_token, identifier, files, actual)
         return files
 
     def get_variable_metadata(self, file_id: str) -> dict[str, dict[str, str]] | None:

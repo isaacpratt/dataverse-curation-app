@@ -6,7 +6,7 @@ from engine.checks.base import CheckResult
 from engine.report import DatasetReport
 
 
-def _report(rows):
+def _report(rows) -> DatasetReport:
     return DatasetReport(
         persistent_id="p",
         label="l",
@@ -15,7 +15,7 @@ def _report(rows):
     )
 
 
-def _row(qid, band, score, passed, level, message="m"):
+def _row(qid, band, score, passed, level, message="m") -> CheckResult:
     return CheckResult(
         check_id=qid,
         level=level,
@@ -83,6 +83,37 @@ class TestApproveGate:
         blocked, msg = view._sensitivity_blocks()
         assert blocked is True
         assert "0 of 1" in msg
+
+    def test_gate_fails_closed_when_dispositions_raise(self, view):
+        """A corrupt dispositions store must block, not silently unblock (dv-v6pz)."""
+        import curation.applog as applog
+
+        view._ruleset = {"requires_sensitivity": True}
+        view._report = _report(
+            [
+                _row(
+                    "sensitivity.human-participants",
+                    "likely-yes",
+                    82,
+                    False,
+                    "warning",
+                )
+            ]
+        )
+
+        def _corrupt():
+            raise RuntimeError("dispositions store corrupt")
+
+        view._dispositions_map = _corrupt
+        applog.clear()
+        try:
+            blocked, msg = view._sensitivity_blocks()
+            text = "\n".join(applog.lines())
+        finally:
+            applog.clear()
+        assert blocked is True
+        assert "0 of 1" in msg
+        assert "sensitivity gate check failed" in text
 
     def test_gate_passes_complete(self, view):
         from curation.storage import finding_key

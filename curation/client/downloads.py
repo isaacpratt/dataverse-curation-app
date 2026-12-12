@@ -334,11 +334,21 @@ class _DownloadsMixin:
                             ds["has_draft"] = True
                         _mark_readable(ds, used_version, str(ds.get("state") or ""))
                         result["enriched"] += 1
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        # A failed row patch must not vanish silently: the
+                        # counts stay as they were, but the Log page says
+                        # which dataset and why (dv-o8cd).
+                        get_app_log().error(
+                            f"Enrichment patch failed for "
+                            f"{ds.get('persistent_id') or 'unknown'}: "
+                            f"{type(exc).__name__}: {exc}"
+                        )
                     _bump()
-        except Exception:
-            pass
+        except Exception as exc:
+            get_app_log().error(
+                f"Enrichment pool failed ({type(exc).__name__}): {exc} — "
+                "remaining rows stay unenriched"
+            )
         return result
 
     # -- download ------------------------------------------------------------
