@@ -165,6 +165,91 @@ def test_theme_only_save_skips_the_credential_store(pane, monkeypatch):
     assert elapsed_ms < 100, f"theme autosave took {elapsed_ms:.0f}ms"
 
 
+# Offscreen-only painter noise from the opacity effect's source pixmap
+# while the retheme lands at the dimmest point; the palette assertions
+# below are the contract (also seen only under pytest-qt's capture).
+@pytest.mark.qt_log_ignore(
+    "QPainter::begin: A paint device can only be painted by one painter at a time",
+    "QPainter::translate: Painter not active",
+    "QPainter::worldTransform: Painter not active",
+    "QPainter::setWorldTransform: Painter not active",
+    "QWidgetEffectSourcePrivate::pixmap: Painter not active",
+)
+def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, monkeypatch):
+    """A fade to the other theme must not repaint over a rapid toggle-back.
+
+    The running dark fade's pending swap used to survive a light toggle
+    issued during fade-out, leaving dark painted while config said light
+    (dv-8rux). This pane uses the real _apply_theme (no stub).
+    """
+    import time
+
+    from curation.config import Config
+    from ui import theme as theme_mod
+    from ui.settings_dialog import SettingsPane
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    theme_mod.set_active_theme("light")
+    theme_mod.apply_theme(qapp, "light", retheme=True)
+    qapp.processEvents()
+    cfg = Config()
+    cfg.dataverse.base_url = "https://demo.borealisdata.ca"
+    cfg.dataverse.api_token = ""
+    cfg.app.workspace = tmp_path
+    cfg.app.theme_mode = "light"
+    cfg.source_path = tmp_path / "config.json"
+    pane = SettingsPane(cfg)
+    pane.show()
+    qapp.processEvents()
+    try:
+        # Start the dark fade; during fade-out the palette is still light.
+        cfg.app.theme_mode = "dark"
+        pane._apply_theme()
+        qapp.processEvents()
+        assert theme_mod.ACTIVE_THEME == "light"
+        assert pane.window().graphicsEffect() is not None
+
+        # Toggle straight back to light before the dimmest point.
+        cfg.app.theme_mode = "light"
+        pane._apply_theme()
+
+        # Wait past where the old fade-out would have swapped (140 ms).
+        deadline = time.perf_counter() + 0.45
+        while time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert cfg.app.theme_mode == "light"
+        assert theme_mod.ACTIVE_THEME == "light", "stale dark swap repainted over the toggle-back"
+        assert pane.window().graphicsEffect() is None
+
+        # Same-theme dedupe still holds: a second dark request during the
+        # fade-out does not retheme synchronously, and the fade completes.
+        cfg.app.theme_mode = "dark"
+        pane._apply_theme()
+        qapp.processEvents()
+        assert theme_mod.ACTIVE_THEME == "light"
+        pane._apply_theme()
+        qapp.processEvents()
+        assert theme_mod.ACTIVE_THEME == "light", "same-theme fade was re-applied synchronously"
+        deadline = time.perf_counter() + 1.0
+        while time.perf_counter() < deadline and theme_mod.ACTIVE_THEME != "dark":
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert theme_mod.ACTIVE_THEME == "dark"
+        # Let fade-in finish and the effect come off before teardown:
+        # closing a window mid-fade trips offscreen painter warnings.
+        deadline = time.perf_counter() + 1.0
+        while time.perf_counter() < deadline and pane.window().graphicsEffect() is not None:
+            qapp.processEvents()
+            time.sleep(0.005)
+    finally:
+        pane.close()
+        pane.deleteLater()
+        theme_mod.set_active_theme("light")
+        theme_mod.apply_theme(qapp, "light", retheme=True)
+        qapp.processEvents()
+
+
 def test_autosave_failure_keeps_the_edit_and_reports_inline(pane, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk full")

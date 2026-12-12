@@ -185,6 +185,11 @@ class SettingsPane(QWidget):
         self._loading = False
         self._dirty = False
         self._baseline: dict[str, str] = {}
+        # Theme a running fade will repaint to, if any. _apply_theme
+        # dedupes only against this target, and its generation guard
+        # supersedes a fade a rapid toggle-back has overtaken (dv-8rux).
+        self._pending_theme: str | None = None
+        self._fade_gen: int = 0
 
         outer = QVBoxLayout()
         # 20px top/bottom (was 24): the page fits a standard viewport without
@@ -1785,6 +1790,20 @@ class SettingsPane(QWidget):
         )
 
         theme = resolve_theme_mode(self._config.app.theme_mode)
+        window = self.window()
+        # A fade carrying a switch to the OTHER theme is running (rapid
+        # dark->light toggle): its pending swap would repaint the wrong
+        # palette at the dimmest point, after this call. Supersede it by
+        # bumping the fade generation — its _repaint guard below then
+        # no-ops, and its fade-in/restore still cleans the effect up.
+        # During fade-in the other fade has no swap left, so a mismatched
+        # request falls through to animate_theme_change, which repaints
+        # immediately on a window that already carries an effect (dv-8rux).
+        pending = getattr(self, "_pending_theme", None)
+        if pending is not None and pending != theme:
+            self._fade_gen = getattr(self, "_fade_gen", 0) + 1
+            self._pending_theme = None
+            pending = None
         # The toggle already paints a live switch; do not walk and re-polish
         # every widget again just because Settings was saved (dv-7cy8).
         if theme == ACTIVE_THEME:
@@ -1792,29 +1811,34 @@ class SettingsPane(QWidget):
         # A fade carrying this very switch is already running (the toggle
         # starts one, then the autosave persist lands inside it): applying
         # again ran a second full retheme synchronously — the multi-second
-        # freeze on save-right-after-switching (dv-l8wf). The window's
-        # opacity effect only ever comes from animate_theme_change.
+        # freeze on save-right-after-switching (dv-l8wf). Dedupe only
+        # when the running fade targets this theme.
         try:
-            if self.window().graphicsEffect() is not None:
-                return
+            effect = window.graphicsEffect()
         except Exception:
-            pass
+            effect = None
+        if effect is not None and pending == theme:
+            return
         app = QApplication.instance()
         if not isinstance(app, QApplication):
             set_active_theme(theme)
+            self._pending_theme = None
             return
+
+        gen = getattr(self, "_fade_gen", 0)
 
         # Swap the palette at the dimmest point of a short fade, so the
         # change reads as a transition rather than a one-frame cut. The
         # repaint also re-runs every scoped sheet (cards, buttons, tables),
         # which is the half Qt does not do for us (dv-4jm.7).
         def _repaint() -> None:
+            if gen != getattr(self, "_fade_gen", 0):
+                return  # superseded by a rapid toggle-back (dv-8rux)
             set_active_theme(theme)
+            self._pending_theme = None
             apply_theme(app, theme, retheme=True)
 
-        if theme == ACTIVE_THEME:
-            _repaint()
-        else:
-            # Fade the window the curator is looking at, not "the first
-            # visible top-level" - a process can hold several.
-            animate_theme_change(self.window(), _repaint)
+        # Fade the window the curator is looking at, not "the first
+        # visible top-level" - a process can hold several.
+        self._pending_theme = theme
+        animate_theme_change(window, _repaint)
