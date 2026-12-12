@@ -2263,6 +2263,11 @@ QTabBar::tab:hover {{ color: {role("TEXT_PRIMARY", theme)}; }}
    (dv-f9ii). */
 QTabBar::tab:first {{ border-top-left-radius: {RADIUS_LG}; }}
 QTabBar::tab:last {{ border-top-right-radius: {RADIUS_LG}; }}
+/* Tab buttons keep a visible gap and a vertical inset instead of
+   stretching edge to edge (dv-l0u7): the margin is inside each tab's
+   rect, so the painted faces separate and the strip's size hint grows
+   to fit them (the sidebar header height is a floor, not a cap). */
+QTabBar::tab {{ margin: 7px 3px; }}
 
 /* ===== Progress ===== */
 QProgressBar {{

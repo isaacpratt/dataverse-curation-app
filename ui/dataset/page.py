@@ -578,8 +578,12 @@ class DatasetDetailView(
 
         self._side_tabs = QTabWidget()
         self._side_tabs.setObjectName("DetailSideTabs")
-        # The tab strip is the sidebar's header; it matches the nav bar height (dv-w89n).
-        self._side_tabs.tabBar().setFixedHeight(48)
+        # The tab strip is the sidebar's header; 48px is a FLOOR matching
+        # the nav bar (dv-w89n), not a cap: at a larger app font/DPI the
+        # tab size hints outgrow 48px and a fixed height clips them
+        # (dv-l0u7). The bar grows to its size hint; the global tab
+        # margin insets each tab so neighbours keep a visible gap.
+        self._side_tabs.tabBar().setMinimumHeight(48)
 
         # In-app file preview (dv-koz): shows the head of the file the
         # curator clicked in the manifest; degrades to Missing-library
