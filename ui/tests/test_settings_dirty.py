@@ -58,6 +58,22 @@ def _flush(pane, qapp) -> None:
         qapp.processEvents()
 
 
+def test_trailing_slash_is_not_a_change(pane):
+    pane.url_edit.setText("https://demo.borealisdata.ca/")
+    assert not pane.has_unsaved_changes()
+
+
+def test_has_unsaved_changes_is_pure_and_writes_nothing(pane, monkeypatch):
+    writes = []
+    monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(k))
+    pane.token_edit.setText("a-token")
+    assert pane.has_unsaved_changes()
+    assert writes == [], "has_unsaved_changes must not flush to disk"
+    pane._flush_autosave()
+    assert writes == [{"store_token": True}]
+    assert not pane.has_unsaved_changes()
+
+
 def test_no_save_or_revert_button_remains(pane):
     assert not hasattr(pane, "_footer")
     assert not hasattr(pane, "_save_btn")

@@ -899,9 +899,12 @@ class SettingsPane(QWidget):
         self._schedule_autosave()
 
     def has_unsaved_changes(self) -> bool:
-        """Flush any pending autosave, then report what is still unwritten."""
-        self._flush_autosave()
-        return bool(self._dirty)
+        """Report whether field values differ from the saved baseline.
+
+        Pure: never flushes or writes disk. A pending debounced edit
+        counts as unsaved until the autosave (or confirm_leave) persists it.
+        """
+        return self._snapshot() != self._baseline
 
     def confirm_leave(self, parent: QWidget | None = None) -> bool:
         """Flush the autosave; navigation proceeds unless validation fails.
