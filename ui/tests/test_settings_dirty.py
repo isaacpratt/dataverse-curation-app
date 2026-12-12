@@ -94,6 +94,25 @@ def test_edit_autosaves_without_pressing_anything(pane, qapp, monkeypatch):
     assert "Saved" in pane._save_status.text()
 
 
+def test_debounce_timer_fires_and_writes_to_disk(pane, tmp_path):
+    """Letting the 400 ms timer fire persists with no explicit flush (dv-l8wf)."""
+    from PySide6.QtTest import QTest
+
+    path = tmp_path / "config.json"
+    pane._config.source_path = path
+    pane.url_edit.setText("https://example.org")
+    assert not path.exists()
+
+    QTest.qWait(600)
+
+    assert path.exists(), "debounce timer never fired a write"
+    import json
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["dataverse"]["base_url"] == "https://example.org"
+    assert not pane.has_unsaved_changes()
+
+
 def test_editing_finished_flushes_immediately(pane, qapp, monkeypatch):
     writes = []
     monkeypatch.setattr(pane._config, "save", lambda *a, **k: writes.append(1))
@@ -166,19 +185,103 @@ def test_theme_toggle_persists_immediately_and_survives_readback(pane, qapp, tmp
     assert Config.load(path).app.theme_mode == "light"
 
 
-def test_theme_only_save_skips_the_credential_store(pane, monkeypatch):
-    """A theme-only change must not pay the keyring/ACL write (dv-l8wf)."""
-    seen: list[dict[str, Any]] = []
-    monkeypatch.setattr(pane._config, "save", lambda *a, **k: seen.append(k))
-    pane.token_edit.setText("tok")  # baseline first: token now stored
-    pane._flush_autosave()
-    seen.clear()
-    start = time.perf_counter()
-    pane.theme_toggle.setChecked(True)
-    elapsed_ms = (time.perf_counter() - start) * 1000
-    # Flush inside the toggle already persisted; the save took the fast path.
-    assert seen == [{"store_token": False}], seen
-    assert elapsed_ms < 100, f"theme autosave took {elapsed_ms:.0f}ms"
+# Same offscreen effect-source painter noise as the fade test below: this
+# pane uses the real _apply_theme, so its fade retheme lands under capture.
+@pytest.mark.qt_log_ignore(
+    "QPainter::begin: A paint device can only be painted by one painter at a time",
+    "QPainter::translate: Painter not active",
+    "QPainter::worldTransform: Painter not active",
+    "QPainter::setWorldTransform: Painter not active",
+    "QWidgetEffectSourcePrivate::pixmap: Painter not active",
+)
+def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch):
+    """Real Config.save fast path: no keyring/ACL work, under 100 ms (dv-l8wf).
+
+    Only the credential-store/ACL boundary is stubbed (a counting keyring
+    that sleeps if written, a counting subprocess.run); Config.save and
+    _apply_theme are real, so the timing measures the actual fast path.
+    """
+    import json
+    import subprocess
+
+    import curation.config as cfg_module
+    from curation.config import Config
+    from ui import theme as theme_mod
+    from ui.settings_dialog import SettingsPane
+
+    class CountingKeyring:
+        def __init__(self) -> None:
+            self.store: dict[tuple[str, str], str] = {}
+            self.set_calls = 0
+            self.delay = 0.0
+
+        def get_password(self, service: str, username: str) -> str | None:
+            return self.store.get((service, username))
+
+        def set_password(self, service: str, username: str, password: str) -> None:
+            self.set_calls += 1
+            if self.delay:
+                time.sleep(self.delay)
+            self.store[(service, username)] = password
+
+        def delete_password(self, service: str, username: str) -> None:
+            self.store.pop((service, username), None)
+
+    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    keyring = CountingKeyring()
+    monkeypatch.setattr(cfg_module, "_keyring", keyring)
+    theme_mod.set_active_theme("light")
+    theme_mod.apply_theme(qapp, "light", retheme=True)
+    qapp.processEvents()
+
+    path = tmp_path / "config.json"
+    cfg = Config()
+    cfg.dataverse.base_url = "https://demo.borealisdata.ca"
+    cfg.dataverse.api_token = "tok"
+    cfg.app.workspace = tmp_path
+    cfg.app.theme_mode = "light"
+    cfg.source_path = path
+    cfg.save(path)  # baseline: token now keyring-backed
+    assert cfg.dataverse.api_token_source == "keyring"
+
+    pane = SettingsPane(cfg)
+    pane.show()
+    qapp.processEvents()
+    try:
+        acl_calls: list[Any] = []
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: acl_calls.append(a))
+        keyring.set_calls = 0
+        keyring.delay = 2.0  # a regressed full save blows the timing budget
+
+        start = time.perf_counter()
+        pane.theme_toggle.setChecked(True)
+        elapsed_ms = (time.perf_counter() - start) * 1000
+
+        assert keyring.set_calls == 0, "theme-only save touched the credential store"
+        assert acl_calls == [], "theme-only save ran the ACL subprocess"
+        assert elapsed_ms < 100, f"theme autosave took {elapsed_ms:.0f}ms"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert raw["app"]["theme_mode"] == "dark"
+        assert raw["dataverse"]["api_token"] == ""
+        assert raw["dataverse"]["api_token_source"] == "keyring"
+
+        def _settle() -> None:
+            deadline = time.perf_counter() + 1.5
+            while time.perf_counter() < deadline and pane.window().graphicsEffect() is not None:
+                qapp.processEvents()
+                time.sleep(0.005)
+
+        _settle()
+        assert theme_mod.ACTIVE_THEME == "dark"
+        pane.theme_toggle.setChecked(False)  # restore light (and its fade)
+        _settle()
+        assert theme_mod.ACTIVE_THEME == "light"
+    finally:
+        pane.close()
+        pane.deleteLater()
+        theme_mod.set_active_theme("light")
+        theme_mod.apply_theme(qapp, "light", retheme=True)
+        qapp.processEvents()
 
 
 # Offscreen-only painter noise from the opacity effect's source pixmap
