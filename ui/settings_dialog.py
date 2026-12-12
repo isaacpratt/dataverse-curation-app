@@ -1750,11 +1750,15 @@ class SettingsPane(QWidget):
             self._apply_theme()
         except Exception as exc:
             self._set_save_status(t("settings.save.failed", exc=exc))
-            show_critical(
-                self,
-                t("settings.title"),
-                t("settings.save.failed", exc=exc),
-            )
+            # Autosave retries on the next edit/flush: a modal per retry
+            # would spam. Status-line only here; the dialog is reserved
+            # for the leave path (confirm_leave passes warn_invalid=True).
+            if warn_invalid:
+                show_critical(
+                    self,
+                    t("settings.title"),
+                    t("settings.save.failed", exc=exc),
+                )
             return False
         self._baseline = self._snapshot()
         self._dirty = False

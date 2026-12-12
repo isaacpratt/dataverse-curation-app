@@ -270,10 +270,13 @@ def test_autosave_failure_keeps_the_edit_and_reports_inline(pane, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk full")
 
+    criticals = []
     monkeypatch.setattr(pane._config, "save", boom)
-    monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: None)
+    monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: criticals.append(True))
     pane.token_edit.setText("a-token")
     pane._flush_autosave()
+    pane._flush_autosave()  # a retry must not pop another modal
+    assert criticals == [], "autosave IO failure must be status-line only"
     assert pane.has_unsaved_changes()
     assert "disk full" in pane._save_status.text()
 
@@ -322,10 +325,12 @@ def test_confirm_leave_save_failure_blocks_navigation(pane, monkeypatch):
     def boom(*_a, **_k):
         raise OSError("disk full")
 
+    criticals = []
     monkeypatch.setattr(pane._config, "save", boom)
-    monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: None)
+    monkeypatch.setattr("ui.settings_dialog.show_critical", lambda *a, **k: criticals.append(True))
     pane.token_edit.setText("a-token")
     assert pane.confirm_leave() is False
+    assert criticals == [True], "the leave path keeps the failure dialog"
     assert pane.has_unsaved_changes()
 
 
