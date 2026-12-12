@@ -37,6 +37,16 @@ RAISE_THRESHOLD = 40
 # Q2 no-signal score is 0 (Likely no) but never a determination.
 Q2_NO_SIGNAL = 0
 
+# Q5 small-cell counting is not checked: a k<5 cell count needs per-cell
+# frequencies of quasi-identifier combinations, and none reach the engine —
+# variable metadata carries labels and types only, and the tabular scan
+# keeps a bounded sample, not cell counts. Q5 says so explicitly instead
+# of inventing an absent signal.
+SMALL_CELL_NOT_CHECKED = (
+    "small-cell (k<5) counting is not checked: no per-cell frequencies "
+    "reach the engine (variable metadata carries labels and types only)"
+)
+
 #: Source kind for a path, used for the authority weighting.
 _METADATA_SUFFIXES = (".json", ".xml", ".ddi")
 _TABULAR_SUFFIXES = (".csv", ".tsv")
@@ -309,31 +319,43 @@ def eval_consent_reb(evidence: DatasetEvidence) -> Assessment:
 def eval_identifier_risk(
     evidence: DatasetEvidence, context: dict[str, Any] | None = None
 ) -> Assessment:
-    """Q5. Raised only when Q1 >= 40; column + structural signals."""
+    """Q5. Raised only when Q1 >= 40; column + structural signals.
+
+    Small-cell (k<5) counting is reported as not checked (see
+    ``SMALL_CELL_NOT_CHECKED``) — it is never scored from a default boolean.
+    """
     context = context or {}
     signals: list[Signal] = []
     for t in evidence.tabular:
         signals.extend(q5_column_signals(t.columns, source=t.path))
     pii_count = int(context.get("pii_finding_count") or 0)
     quasi = bool(context.get("quasi_identifier"))
-    small_cell = bool(context.get("small_cell"))
-    if pii_count or quasi or small_cell:
+    if pii_count or quasi:
         signals.extend(
             q5_structural_signals(
                 pii_findings=pii_count,
                 quasi_identifier=quasi,
-                small_cell=small_cell,
                 source="scan",
             )
         )
     if not evidence.tabular and not signals:
-        return _not_scanned("no tabular sources or identifier findings to scan")
+        return _not_scanned(
+            f"no tabular sources or identifier findings to scan; {SMALL_CELL_NOT_CHECKED}"
+        )
     coverage = 1.0
     if evidence.tabular:
         coverage = min(coverage_for(t) for t in evidence.tabular)
-    return score_signals(
+    assessment = score_signals(
         signals, coverage=coverage, scanned_note=f"{len(evidence.tabular)} tabular file(s)"
     )
+    # The not-checked signal rides the evidence and rationale so a curator
+    # (and the exported record) sees that absence of a small-cell signal is
+    # "not counted", never "no small cells".
+    assessment.evidence.append(
+        {"indicator": "small-cell (k<5) not checked", "source": "engine", "weight": 0}
+    )
+    assessment.rationale = f"{assessment.rationale} {SMALL_CELL_NOT_CHECKED.capitalize()}."
+    return assessment
 
 
 def evaluate_all(

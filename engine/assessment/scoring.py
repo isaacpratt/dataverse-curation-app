@@ -32,7 +32,6 @@ from engine.assessment.lexicons import (
     Q5_COLUMN_NAME,
     Q5_PII_FINDING,
     Q5_QUASI_IDENTIFIER,
-    Q5_SMALL_CELL,
 )
 
 # Fixed bands (plan §4). ``not-scanned`` is not a score band; ``incomplete``
@@ -246,15 +245,17 @@ def q5_structural_signals(
     *,
     pii_findings: int,
     quasi_identifier: bool,
-    small_cell: bool,
     source: str,
 ) -> list[Signal]:
-    """Q5 structural signals from the scan (counts/booleans, never values)."""
+    """Q5 structural signals from the scan (counts/booleans, never values).
+
+    No small-cell signal: cell frequencies never reach the engine, so Q5
+    reports small-cell counting as not checked (questions.py) instead of
+    scoring a fabricated absent/present boolean.
+    """
     out: list[Signal] = []
     if pii_findings > 0:
         out.append(Signal("piigex/CA finding", source, Q5_PII_FINDING, "metadata"))
     if quasi_identifier:
         out.append(Signal("quasi-identifier tuple", source, Q5_QUASI_IDENTIFIER, "metadata"))
-    if small_cell:
-        out.append(Signal("small cell (k<5)", source, Q5_SMALL_CELL, "metadata"))
     return out
