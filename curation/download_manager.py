@@ -6,6 +6,7 @@ checksum verification against the Dataverse inventory. Network work runs on
 Qt worker threads; see docs/internal/explanation/architecture.md.
 """
 
+import hashlib
 import os
 import shutil
 import threading
@@ -22,6 +23,21 @@ _STAGE_LOCKS: dict[str, threading.Lock] = {}
 
 
 _STAGE_LOCKS_GUARD = threading.Lock()
+
+# Windows device names that can never name a directory on disk.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+# Zip-extraction caps (zip-bomb guard, dv-o8cd): a bundle may expand to at
+# most this many times its compressed size (with a floor for tiny bundles),
+# and at most this many members. The running extracted total is enforced
+# while streaming members out, not from the archive's declared sizes.
+_MAX_ZIP_MEMBERS = 100_000
+_MAX_EXTRACTED_MULTIPLE = 100
+_MAX_EXTRACTED_FLOOR_BYTES = 16 * 1024 * 1024
 
 
 class _CumulativeProgress:
@@ -115,6 +131,15 @@ class DownloadManager:
         sanitized = sanitized.lstrip(".")
         if not sanitized:
             sanitized = "_dataset"
+        # Windows reserved device names: CON.txt is still CON to Win32.
+        if sanitized.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
+            sanitized = "_" + sanitized
+        if len(sanitized) > 120:
+            # Hash the FULL pid into the tail so two long PIDs sharing a
+            # 120-char prefix cannot collide into one directory (which
+            # would make one dataset's files overwrite another's).
+            digest = hashlib.sha1(sanitized.encode("utf-8")).hexdigest()[:8]
+            sanitized = sanitized[:111] + "-" + digest
         return self._workspace / "downloads" / sanitized[:120]
 
     def files_dir(self, persistent_id: str) -> Path:
@@ -235,7 +260,9 @@ class DownloadManager:
                         except OSError:
                             missing.append(path)
                             continue
-                        if not expected or actual == expected:
+                        # Unknown expected size: a 0-byte staged file is a
+                        # truncated download, not a staged file.
+                        if (expected and actual == expected) or (not expected and actual > 0):
                             continue
                         # Size mismatch on the expected path — still missing.
                         missing.append(path)
@@ -254,8 +281,10 @@ class DownloadManager:
                     except (TypeError, ValueError):
                         expected_fb = 0
                     if not expected_fb:
-                        continue
-                    if expected_fb in staged_sizes.get(base, []):
+                        # Unknown size: accept only a nonempty staged file.
+                        if any(sz > 0 for sz in staged_sizes.get(base, [])):
+                            continue
+                    elif expected_fb in staged_sizes.get(base, []):
                         continue
             except Exception:
                 pass
@@ -447,7 +476,12 @@ class DownloadManager:
             inv: Any = inventory if inventory is not None else self.inventory(persistent_id)
         except Exception:
             return []
-        root = self.files_dir(persistent_id)
+        # Resolve once: _contained returns resolved paths, and
+        # dest.relative_to(root) below must compare like with like — an
+        # unresolved (relative or junctioned) workspace root raised
+        # ValueError AFTER a successful download, recording a phantom
+        # failure for a file that was on disk (dv-o8cd).
+        root = self.files_dir(persistent_id).resolve()
         if not isinstance(inv, list):
             return []
         self._original_failures = []
@@ -459,6 +493,7 @@ class DownloadManager:
                 progress.stream() if isinstance(progress, _CumulativeProgress) else progress
             )
             dest: Path | None = None
+            part_path: Path | None = None
             file_id = ""
             try:
                 if is_cancelled and is_cancelled():
@@ -491,28 +526,45 @@ class DownloadManager:
                     ):
                         return dest.relative_to(root).as_posix()
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                # Stream to dest + ".part" and publish with os.replace only
+                # after a complete, size-checked transfer: a killed stream
+                # must never leave a truncated file at the final path,
+                # where skip-if-staged would later accept it (dv-o8cd).
+                part_path = Path(str(dest) + ".part")
                 self._client.download_datafile_original(
-                    file_id, dest, progress=stream_progress, is_cancelled=is_cancelled
+                    file_id, part_path, progress=stream_progress, is_cancelled=is_cancelled
                 )
+                try:
+                    actual_size = part_path.stat().st_size
+                except OSError as exc:
+                    raise RuntimeError(f"downloaded original missing for file {file_id}") from exc
+                if expected and actual_size != expected:
+                    raise RuntimeError(
+                        f"original download size mismatch for file {file_id}: "
+                        f"expected {expected} bytes, got {actual_size}"
+                    )
+                if not expected and actual_size == 0:
+                    raise RuntimeError(f"original download for file {file_id} is empty (0 bytes)")
+                os.replace(part_path, dest)
+                part_path = None
                 return dest.relative_to(root).as_posix()
             except DownloadCancelled:
-                # Curator cancelled: drop the in-flight partial, then let the
+                # Curator cancelled: drop the in-flight .part, then let the
                 # cancellation travel up — it is not a per-file failure.
+                # The final dest was never touched by this stream.
                 try:
-                    if dest is not None and dest.is_file():
-                        dest.unlink()
+                    if part_path is not None:
+                        part_path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 raise
             except Exception as exc:
+                # Clean up the .part at ANY size: a partial transfer left
+                # behind looks staged to a later run.
                 try:
-                    if dest is not None and dest.is_file():
-                        try:
-                            if dest.stat().st_size == 0:
-                                dest.unlink()
-                        except OSError:
-                            pass
-                except Exception:
+                    if part_path is not None:
+                        part_path.unlink(missing_ok=True)
+                except OSError:
                     pass
                 failure = {
                     "file_id": file_id,
@@ -776,8 +828,22 @@ class DownloadManager:
     def _safe_extract(bundle: Path, dest: Path) -> None:
         dest.mkdir(parents=True, exist_ok=True)
         root = dest.resolve()
+        # Zip-bomb caps (dv-o8cd): the precheck on the bundle's compressed
+        # Content-Length cannot bound expansion, so cap the running
+        # extracted total (and the member count) while streaming members
+        # out, measured on bytes actually written.
+        try:
+            bundle_size = bundle.stat().st_size
+        except OSError:
+            bundle_size = 0
+        extracted_cap = max(bundle_size * _MAX_EXTRACTED_MULTIPLE, _MAX_EXTRACTED_FLOOR_BYTES)
         with zipfile.ZipFile(bundle) as archive:
-            for member in archive.infolist():
+            members = archive.infolist()
+            if len(members) > _MAX_ZIP_MEMBERS:
+                raise RuntimeError(
+                    f"unsafe archive: {len(members)} entries exceeds the {_MAX_ZIP_MEMBERS} cap"
+                )
+            for member in members:
                 # Refuse symlinks: a link inside dest could redirect a later
                 # member's write outside the workspace (TOCTOU-proofing the
                 # containment check below is not possible with extractall).
@@ -786,7 +852,33 @@ class DownloadManager:
                 target = (dest / member.filename).resolve()
                 if not target.is_relative_to(root):
                     raise RuntimeError(f"unsafe archive entry: {member.filename}")
-            archive.extractall(dest)
+            extracted = 0
+            for member in members:
+                target = (dest / member.filename).resolve()
+                if member.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, open(target, "wb") as out:
+                    while True:
+                        chunk = source.read(1024 * 64)
+                        if not chunk:
+                            break
+                        extracted += len(chunk)
+                        if extracted > extracted_cap:
+                            raise RuntimeError(
+                                "unsafe archive: extracted size exceeds the "
+                                f"{extracted_cap}-byte cap for a {bundle_size}-byte bundle"
+                            )
+                        out.write(chunk)
+                # Preserve the archived mtime (extractall did); best-effort.
+                try:
+                    import time as _time
+
+                    moment = _time.mktime((*member.date_time, 0, 0, -1))
+                    os.utime(target, (moment, moment))
+                except Exception:
+                    pass
 
     def _extract(self, bundle: Path, dest: Path) -> None:
         # Extract beside the target, then swap: a corrupt bundle or an
