@@ -1733,8 +1733,7 @@ class SettingsPane(QWidget):
         # or workspace-only autosave repeats the stored token as-is.
         token_unchanged = (
             base == (self._baseline.get("url") or "").strip().rstrip("/")
-            and self._config.dataverse.api_token
-            == (self._baseline.get("token") or "").strip()
+            and self._config.dataverse.api_token == (self._baseline.get("token") or "").strip()
         )
         try:
             self._config.save(store_token=not token_unchanged)

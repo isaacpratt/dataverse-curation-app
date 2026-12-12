@@ -11,6 +11,7 @@ Run: python tools/probes/probe_ui_persistent.py
 from __future__ import annotations
 
 import sys
+from collections import Counter
 
 from _common import Report, boot
 
@@ -40,36 +41,20 @@ def _ink_minx(img, y0: int, y1: int) -> int | None:
     return minx
 
 
-def main() -> int:
-    app, cfg = boot()
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QTableWidgetItem
-
-    from ui import theme
-    from ui.dataset import DatasetDetailView
-    from ui.queue_table import VirtualQueueTable
-    from ui.widgets import AppTable, set_flush_table_style
-
-    report = Report("persistent UI reports")
-    view = DatasetDetailView(
-        cfg,
-        "doi:10.5072/FK2/PERSISTENT",
-        "Persistent probe",
-        cached_metadata={"id": 1},
-        cached_inventory=[],
-    )
-    view.resize(1400, 800)
-    view.show()
-    for _ in range(10):
+def _pump(app, rounds: int = 5) -> None:
+    for _ in range(rounds):
         app.processEvents()
 
-    # --- item 1: sidebar toggle pinned in the rail band, both states ---
+
+def _check_toggle(app, view, report) -> None:
+    """Item 1: sidebar toggle pinned in the rail band, both states."""
+    from PySide6.QtCore import Qt
+
     btn = view._sidebar_toggle_btn
     for collapsed in (False, True):
         view._sidebar_user_collapsed = collapsed
         view._sync_sidebar()
-        for _ in range(5):
-            app.processEvents()
+        _pump(app)
         report.check(
             btn.parentWidget() is view._rail_toggle_host
             and view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None,
@@ -84,15 +69,17 @@ def main() -> int:
     view._sidebar_user_collapsed = False
     view._sync_sidebar()
     btn.click()
-    for _ in range(5):
-        app.processEvents()
+    _pump(app)
     report.check(view._sidebar_collapsed is True, "toggle click collapses the sidebar")
     btn.click()
-    for _ in range(5):
-        app.processEvents()
+    _pump(app)
     report.check(view._sidebar_collapsed is False, "toggle click expands the sidebar")
 
-    # --- item 2: tab header floor + painted gaps between tab faces ---
+
+def _check_tab_header(view, report) -> None:
+    """Item 2: tab-bar floor (48px, uncapped) + painted gaps between faces."""
+    from ui import theme
+
     tab_bar = view._side_tabs.tabBar()
     report.check(
         tab_bar.height() >= 48 and tab_bar.height() >= tab_bar.sizeHint().height(),
@@ -118,22 +105,21 @@ def main() -> int:
         else:
             clusters.append([x])
     centres = [sum(c) // len(c) for c in clusters]
-    face_gaps = [
-        centres[i + 2] - centres[i + 1] - 1 for i in range(0, len(centres) - 2, 2)
-    ]
+    face_gaps = [centres[i + 2] - centres[i + 1] - 1 for i in range(0, len(centres) - 2, 2)]
     report.check(
         len(centres) == 6 and all(g >= 4 for g in face_gaps),
         "painted tab faces keep gaps between neighbours",
         f"edge centres={centres} face gaps={face_gaps}",
     )
 
-    # --- item 4: rail band == top bar width, both fold states ---
+
+def _check_rail(app, view, report) -> None:
+    """Item 4: rail band == top-bar width, both fold states."""
     top = view._rail.parentWidget()
     for collapsed in (False, True):
         view._sidebar_user_collapsed = collapsed
         view._sync_sidebar()
-        for _ in range(5):
-            app.processEvents()
+        _pump(app)
         report.check(
             view._rail.width() == top.width(),
             f"rail spans the full top-bar width (collapsed={collapsed})",
@@ -142,7 +128,14 @@ def main() -> int:
     view._sidebar_user_collapsed = False
     view._sync_sidebar()
 
-    # --- item 5: first-column ink inset on both table classes ---
+
+def _check_tables(app, report) -> None:
+    """Item 5: first-column ink inset on both table classes."""
+    from PySide6.QtWidgets import QTableWidgetItem
+
+    from ui.queue_table import VirtualQueueTable
+    from ui.widgets import AppTable, set_flush_table_style
+
     vt = VirtualQueueTable(
         [("a", "AlphaTitle", True), ("b", "Beta", True)],
         widths={0: 220, 1: 120},
@@ -152,8 +145,7 @@ def main() -> int:
     vt.set_rows([{"a": "CellTextHere", "b": "x"}])
     vt.resize(340, 220)
     vt.show()
-    for _ in range(8):
-        app.processEvents()
+    _pump(app, 8)
     vimg = _grab(vt)
     row_ink = _ink_minx(vimg, 45, 75)
     report.check(
@@ -175,8 +167,7 @@ def main() -> int:
         at.setItem(i, 1, QTableWidgetItem("x"))
     at.resize(340, 220)
     at.show()
-    for _ in range(8):
-        app.processEvents()
+    _pump(app, 8)
     aimg = _grab(at)
     a_row = _ink_minx(aimg, 45, 75)
     a_hdr = _ink_minx(aimg, 2, 24)
@@ -187,14 +178,19 @@ def main() -> int:
         a_hdr is not None and a_hdr >= 10, "AppTable header labels are inset", f"ink x={a_hdr}"
     )
 
-    # --- item 7: lane colours follow their surfaces, both themes ---
+
+def _check_lanes(app, view, report) -> None:
+    """Item 7: lane colours follow their surfaces, both themes."""
+    from PySide6.QtCore import Qt
+
+    from ui import theme
+
     side = view._side_scroll
     side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
     for name in ("light", "dark"):
         theme.set_active_theme(name)
         theme.apply_theme(app, name, retheme=True)
-        for _ in range(6):
-            app.processEvents()
+        _pump(app, 6)
         page_hex = theme.role("SURFACE_PAGE", name).lower()
         card_hex = theme.role("SURFACE_CARD", name).lower()
         report.check(
@@ -210,14 +206,11 @@ def main() -> int:
         # Rendered: force the sidebar bar visible and compare lane vs card.
         side.setMinimumHeight(10)
         view.resize(1400, 300)
-        for _ in range(8):
-            app.processEvents()
+        _pump(app, 8)
         simg = _grab(side)
         if simg.width() > 30 and side.verticalScrollBar().isVisible():
             # The handle travels the lane column; the lane colour is the
             # column's non-handle colour, sampled beside the card surface.
-            from collections import Counter
-
             lane_col = Counter(
                 simg.pixelColor(simg.width() - 4, yy).name().lower()
                 for yy in range(0, simg.height(), 3)
@@ -235,12 +228,34 @@ def main() -> int:
         else:
             report.check(False, f"sidebar bar visible to sample ({name})", "bar hidden")
         view.resize(1400, 800)
-        for _ in range(5):
-            app.processEvents()
+        _pump(app)
     side.setMinimumHeight(0)
     side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
     theme.set_active_theme("light")
     theme.apply_theme(app, "light", retheme=True)
+
+
+def main() -> int:
+    app, cfg = boot()
+    from ui.dataset import DatasetDetailView
+
+    report = Report("persistent UI reports")
+    view = DatasetDetailView(
+        cfg,
+        "doi:10.5072/FK2/PERSISTENT",
+        "Persistent probe",
+        cached_metadata={"id": 1},
+        cached_inventory=[],
+    )
+    view.resize(1400, 800)
+    view.show()
+    _pump(app, 10)
+
+    _check_toggle(app, view, report)
+    _check_tab_header(view, report)
+    _check_rail(app, view, report)
+    _check_tables(app, report)
+    _check_lanes(app, view, report)
 
     view.close()
     app.processEvents()
