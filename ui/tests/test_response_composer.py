@@ -490,6 +490,22 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
             qapp.processEvents()
         y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
         assert abs(y) <= 2, f"anchored row moved {y}px after collapsing"
+        # Expanding again (the letter narrows, rows above the anchor grow)
+        # must restore the same row to the top just as exactly.
+        composer.set_collapsed(False)
+        at_top = False
+        for _ in range(500):
+            y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+            if abs(y) > 2:
+                at_top = False
+            elif at_top:
+                break
+            else:
+                at_top = True
+            QTest.qWait(10)
+            qapp.processEvents()
+        y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+        assert abs(y) <= 2, f"anchored row moved {y}px after expanding"
     finally:
         scroll.close()
         scroll.deleteLater()
