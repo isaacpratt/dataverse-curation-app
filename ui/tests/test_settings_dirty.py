@@ -332,9 +332,12 @@ def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, m
         cfg.app.theme_mode = "light"
         pane._apply_theme()
 
-        # Wait past where the old fade-out would have swapped (140 ms).
-        deadline = time.perf_counter() + 0.45
-        while time.perf_counter() < deadline:
+        # Wait for the superseded fade to run its full course (fade-out
+        # swap attempt + fade-in + effect removal): effect-gone proves
+        # the stale swap was attempted and did not repaint dark.
+        # Condition-based, not a fixed sleep, so loaded xdist workers pass.
+        deadline = time.perf_counter() + 2.5
+        while time.perf_counter() < deadline and pane.window().graphicsEffect() is not None:
             qapp.processEvents()
             time.sleep(0.005)
         assert cfg.app.theme_mode == "light"
@@ -350,14 +353,14 @@ def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, m
         pane._apply_theme()
         qapp.processEvents()
         assert theme_mod.ACTIVE_THEME == "light", "same-theme fade was re-applied synchronously"
-        deadline = time.perf_counter() + 1.0
+        deadline = time.perf_counter() + 2.5
         while time.perf_counter() < deadline and theme_mod.ACTIVE_THEME != "dark":
             qapp.processEvents()
             time.sleep(0.005)
         assert theme_mod.ACTIVE_THEME == "dark"
         # Let fade-in finish and the effect come off before teardown:
         # closing a window mid-fade trips offscreen painter warnings.
-        deadline = time.perf_counter() + 1.0
+        deadline = time.perf_counter() + 2.5
         while time.perf_counter() < deadline and pane.window().graphicsEffect() is not None:
             qapp.processEvents()
             time.sleep(0.005)
