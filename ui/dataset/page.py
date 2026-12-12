@@ -309,8 +309,10 @@ class DatasetDetailView(
         # the scrolling header: a control in the scrolling column disappears
         # above the fold the moment the user scrolls (dv-0doy).
         rail_row = QHBoxLayout()
-        rail_row.setContentsMargins(0, 0, 12, 0)
-        rail_row.setSpacing(8)
+        # The rail band spans the full page width (dv-abcd): no right
+        # margin or sibling spacing trims it short of the edge.
+        rail_row.setContentsMargins(0, 0, 0, 0)
+        rail_row.setSpacing(0)
         rail_row.addWidget(self._rail, 1)
         self._rail_toggle_host = QWidget()
         self._rail_toggle_host.setObjectName("DetailRailToggleHost")
@@ -318,7 +320,12 @@ class DatasetDetailView(
         rail_toggle_lay.setContentsMargins(0, 0, 0, 0)
         rail_toggle_lay.setSpacing(0)
         self._rail_toggle_lay = rail_toggle_lay
-        rail_row.addWidget(self._rail_toggle_host, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The folded toggle host rides INSIDE the rail band, after its
+        # stretch: the band stays edge-to-edge and the toggle pins to its
+        # right end (inset by the rail's own right margin).
+        rail_layout = self._rail.layout()
+        if rail_layout is not None:
+            rail_layout.addWidget(self._rail_toggle_host)
         top_lay.addLayout(rail_row)
         header_row = WrapRow()
         badge_row = QHBoxLayout()
