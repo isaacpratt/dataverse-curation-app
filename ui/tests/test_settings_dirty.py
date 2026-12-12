@@ -94,19 +94,31 @@ def test_edit_autosaves_without_pressing_anything(pane, qapp, monkeypatch):
     assert "Saved" in pane._save_status.text()
 
 
-def test_debounce_timer_fires_and_writes_to_disk(pane, tmp_path):
+def test_debounce_timer_fires_and_writes_to_disk(pane, qtbot, tmp_path, monkeypatch):
     """Letting the 400 ms timer fire persists with no explicit flush (dv-l8wf)."""
-    from PySide6.QtTest import QTest
+    import json
 
+    import curation.config as cfg_module
+
+    class FakeKeyring:
+        def get_password(self, service: str, username: str) -> str | None:
+            return None
+
+        def set_password(self, service: str, username: str, password: str) -> None:
+            pass
+
+        def delete_password(self, service: str, username: str) -> None:
+            pass
+
+    monkeypatch.setattr(cfg_module, "_keyring", FakeKeyring())
     path = tmp_path / "config.json"
     pane._config.source_path = path
     pane.url_edit.setText("https://example.org")
     assert not path.exists()
 
-    QTest.qWait(600)
-
-    assert path.exists(), "debounce timer never fired a write"
-    import json
+    # Condition-based wait (not a fixed qWait): under -n 4 load a fixed
+    # 600 ms slice can starve the timer; waitUntil polls with events.
+    qtbot.waitUntil(lambda: path.exists(), timeout=5000)
 
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["dataverse"]["base_url"] == "https://example.org"
