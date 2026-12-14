@@ -14,9 +14,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QKeyEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
@@ -26,8 +27,10 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -70,18 +73,26 @@ _ARROW_ROLE: dict[str, str] = {
 #: Bound on the collapse re-anchor loop; the loop also stops on its own
 #: once the row positions stop changing (see ``_settle_anchor``).
 _SETTLE_ATTEMPTS = 90
-#: The reflow after a collapse/expand is deferred: the width change lands
-#: at once, but the AutoText re-wraps arrive a few event-loop turns later.
-#: Unchanged positions before that rewrap has even started are
-#: indistinguishable from a settled reflow, so the loop may not exit
-#: until it has polled this many times (dv-qcjj).
+#: The reflow is deferred (re-wraps arrive turns later), so unchanged
+#: positions early on mean "not started", not "settled": minimum polls.
 _SETTLE_MIN_POLLS = 12
-#: Consecutive polls with identical layout signature required to call
-#: the reflow settled. The exiting poll still restores first, so a
-#: scrollbar-range clamp after the previous restore cannot strand the
-#: anchor (dv-qcjj).
+#: Consecutive identical layout signatures required to call the reflow
+#: settled; the exiting poll still restores first (dv-qcjj).
 _SETTLE_STABLE_POLLS = 3
 _SETTLE_INTERVAL_MS = 16
+
+#: Scroll keys: while an anchor settles, any of these cancels it at once
+#: (dv-y1kg) — the curator has taken the scroll position back.
+_SCROLL_KEYS = frozenset(
+    {
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+        Qt.Key.Key_Home,
+        Qt.Key.Key_End,
+    }
+)
 
 
 class ArrowOverlay(QWidget):
@@ -213,6 +224,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._filter = "all"
         self._highlights = True
         self._collapsed = False
+        self._scroll_generation = 0
+        self._anchor_bar: QScrollBar | None = None
+        self._anchor_filter_installed = False
         self._loading = False
         self._waiting = False
         self._cards: dict[str, FindingCard] = {}
@@ -700,7 +714,8 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         the new document. The row that was at the top of the viewport is
         restored to the same place (dv-m2t8). When no row straddles the
         viewport top, there is nothing to re-anchor and the scroll position
-        is left alone (dv-eyav).
+        is left alone (dv-eyav). Scrolling during the settle window cancels
+        the anchor immediately and keeps the curator's position (dv-y1kg).
         """
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
@@ -715,9 +730,11 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             # Hiding the column widens the letter, which rewraps every
             # AutoText and changes row heights over several event-loop turns.
             # A single singleShot(0) lands before that settles, so re-anchor
-            # for as long as the row positions keep moving (dv-8l9j).
-            self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
+            # for as long as the row positions keep moving (dv-8l9j). A user
+            # scroll during the window cancels the anchor at once (dv-y1kg).
+            self._scroll_generation += 1
             generation = self._scroll_generation
+            self._arm_scroll_cancel(anchor[0])
             self._owned_timer(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
 
     def _settle_anchor(
@@ -741,21 +758,87 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         (dv-qcjj). Identical positions early on mean "not started
         yet", not "settled", hence the minimum poll count.
         """
-        if generation != getattr(self, "_scroll_generation", 0):
+        if generation != self._scroll_generation:
+            # Cancelled by a user scroll or superseded by a newer toggle;
+            # whoever owns the current generation handles the cleanup.
             return
         if attempts <= 0:
             self._restore_scroll(anchor)
+            self._finish_anchor()
             return
         self._restore_scroll(anchor)
         positions = self._row_positions()
         stable = stable + 1 if positions == previous else 0
         polls += 1
         if polls >= _SETTLE_MIN_POLLS and stable >= _SETTLE_STABLE_POLLS:
+            self._finish_anchor()
             return
         self._owned_timer(
             _SETTLE_INTERVAL_MS,
             lambda: self._settle_anchor(anchor, generation, attempts - 1, positions, stable, polls),
         )
+
+    # -- user-scroll cancellation (dv-y1kg) ---------------------------------
+
+    def _arm_scroll_cancel(self, bar: QScrollBar) -> None:
+        """Watch ``bar`` (and wheel/keys in its scroll area) until settling ends.
+
+        User intent only: ``sliderPressed``/``sliderMoved``/``actionTriggered``
+        fire on drags and bar keyboard use, never on our programmatic
+        ``setValue`` restores. Signals stay connected for the bar's lifetime
+        and are inert while unarmed; the app event filter lives only for the
+        settle window.
+        """
+        if self._anchor_bar is not bar:
+            if self._anchor_bar is not None:
+                old = self._anchor_bar
+                for signal in (old.sliderPressed, old.sliderMoved, old.actionTriggered):
+                    try:
+                        signal.disconnect(self._cancel_anchor)
+                    except (RuntimeError, TypeError):
+                        pass
+            bar.sliderPressed.connect(self._cancel_anchor)
+            bar.sliderMoved.connect(self._cancel_anchor)
+            bar.actionTriggered.connect(self._cancel_anchor)
+            self._anchor_bar = bar
+        if not self._anchor_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.installEventFilter(self)
+                self._anchor_filter_installed = True
+
+    def _cancel_anchor(self, *_args: Any) -> None:
+        """Stop settling now, leaving the curator's scroll position untouched."""
+        if self._anchor_bar is None:
+            return
+        self._scroll_generation += 1
+        self._finish_anchor()
+
+    def _finish_anchor(self) -> None:
+        """Disarm the cancel watch (settle finished or was cancelled)."""
+        self._anchor_bar = None
+        if self._anchor_filter_installed:
+            self._anchor_filter_installed = False
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self._anchor_bar is not None and self._in_scroll_area(watched):
+            etype = event.type()
+            if etype == QEvent.Type.Wheel or (
+                etype == QEvent.Type.KeyPress
+                and isinstance(event, QKeyEvent)
+                and event.key() in _SCROLL_KEYS
+            ):
+                self._cancel_anchor()
+        return super().eventFilter(watched, event)
+
+    def _in_scroll_area(self, widget: QObject) -> bool:
+        area = self._scroll_area()
+        if area is None or not isinstance(widget, QWidget):
+            return False
+        return widget is area or area.isAncestorOf(widget)
 
     def _scroll_area(self) -> QScrollArea | None:
         """Return the page scroll area this composer lives in, if any."""
