@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
@@ -129,7 +130,13 @@ class ResponseSection(DetailState):
             pass
 
     def _refresh_response(self, force: bool = False) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        """Rebuild findings + draft (skips overwriting manual edits unless forced)."""
+        """Rebuild findings + draft from the current results.
+
+        A dirty draft no longer blocks the rebuild (dv-ypxw): fresh
+        findings replace the cards/order, then the curator's edits are
+        reapplied by section id over them. Only ``force`` (Regenerate)
+        discards edits outright.
+        """
         if getattr(self, "_response_loading", False):
             return
         try:
@@ -142,10 +149,16 @@ class ResponseSection(DetailState):
             except Exception:
                 pass
             return
+        preserved: Any = None
         if self._response_dirty and self._response_sections and not force:
-            # Findings may have changed; keep the composer with the
-            # curator's edits - Regenerate is the explicit way to rebuild.
-            return
+            # Findings may have changed (a checks re-run): capture the
+            # curator's edits now; they are reapplied by section id over
+            # the fresh findings below, so the recommendations refresh
+            # without silently overwriting the draft (dv-ypxw).
+            try:
+                preserved = self._response_composer.saved_state()
+            except Exception:
+                preserved = None
         try:
             ruleset = self._ruleset if isinstance(self._ruleset, dict) and self._ruleset else None
             if ruleset is None:
@@ -195,7 +208,16 @@ class ResponseSection(DetailState):
             finally:
                 self._response_loading = False
             self._response_dirty = False
-            if not force and getattr(self, "_response_pending", False):
+            applied_preserved = False
+            if preserved is not None:
+                try:
+                    applied_preserved = bool(self._response_composer.apply_saved_state(preserved))
+                except Exception:
+                    applied_preserved = False
+                if applied_preserved:
+                    self._response_sections = list(self._response_composer.sections())
+                    self._response_dirty = True
+            if not applied_preserved and not force and getattr(self, "_response_pending", False):
                 # The working copy was parsed before the findings existed
                 # (the page restores it at build time, which can be before
                 # metadata arrives). Apply it over the fresh sections, so a
@@ -209,8 +231,17 @@ class ResponseSection(DetailState):
                 # resurrect the discarded text later.
                 self._response_pending = False
                 self._save_working_draft()
+            elif applied_preserved:
+                # Persist the preserved edits on the new structure, so a
+                # reopen lands on the same letter (and stays dirty-aware).
+                self._save_working_draft()
         except Exception:
-            pass
+            # A failed rebuild must not present the previous findings as
+            # the current set: say so instead of leaving them standing.
+            try:
+                self._response_composer.set_waiting(True)
+            except Exception:
+                pass
 
     def _update_response_chrome(self) -> None:
         try:
