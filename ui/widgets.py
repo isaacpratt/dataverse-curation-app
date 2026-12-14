@@ -211,12 +211,31 @@ def ancestor_named(widget: QWidget, object_name: str) -> QWidget | None:
 def _reapply_card(card: QWidget) -> None:
     """Repaint a card and its top bar (one face, two widgets)."""
     theme = _active_theme()
-    card.setStyleSheet(
-        f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
-        f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
-    )
+    if card.property("flushCard"):
+        # A panel flush inside a host card (the dataset sidebar's stacked
+        # panels): the host owns the one outline, so this face carries a
+        # transparent edge and only its bottom corners round — to the same
+        # 8px the host arc uses, inset by the edge it replaces (dv-ckli).
+        card.setStyleSheet(
+            f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
+            "border: 1px solid transparent; border-top-left-radius: 0px; "
+            "border-top-right-radius: 0px; border-bottom-left-radius: 8px; "
+            "border-bottom-right-radius: 8px; }"
+        )
+    else:
+        card.setStyleSheet(
+            f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
+            f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
+        )
     top = card.findChild(QFrame, "CardTopBar")
-    if top is not None:
+    # A top bar carrying its own "band" spec (the tinted sidebar/log headers)
+    # repaints itself; restyling it here would clobber the tint whenever this
+    # reapply happens to run after the band's own repaint (dv-ckli).
+    _band_specs = getattr(top, _theme.RETHEME_ATTR, None) if top is not None else None
+    if top is not None and not (
+        isinstance(_band_specs, list)
+        and any(len(s) == 3 and s[0] == "band" for s in _band_specs if isinstance(s, tuple))
+    ):
         # A card nested directly under a tab bar meets it edge to edge:
         # curved top corners would read as a notch in the sidebar (dv-0aoh).
         corner = "0px" if card.property("nestedCard") else "8px"
