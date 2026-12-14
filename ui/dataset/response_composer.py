@@ -68,8 +68,20 @@ _ARROW_ROLE: dict[str, str] = {
 }
 
 #: Bound on the collapse re-anchor loop; the loop also stops on its own
-#: once the row positions stop changing.
-_SETTLE_ATTEMPTS = 40
+#: once the row positions stop changing (see ``_settle_anchor``).
+_SETTLE_ATTEMPTS = 90
+#: The reflow after a collapse/expand is deferred: the width change lands
+#: at once, but the AutoText re-wraps arrive a few event-loop turns later.
+#: Unchanged positions before that rewrap has even started are
+#: indistinguishable from a settled reflow, so the loop may not exit
+#: until it has polled this many times (dv-qcjj).
+_SETTLE_MIN_POLLS = 12
+#: Consecutive polls with identical layout signature required to call
+#: the reflow settled. The exiting poll still restores first, so a
+#: scrollbar-range clamp after the previous restore cannot strand the
+#: anchor (dv-qcjj).
+_SETTLE_STABLE_POLLS = 3
+_SETTLE_INTERVAL_MS = 16
 
 
 class ArrowOverlay(QWidget):
@@ -710,25 +722,39 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
 
     def _settle_anchor(
         self,
-        anchor: tuple[Any, QWidget],
+        anchor: tuple[Any, QWidget, int],
         generation: int,
         attempts: int,
         previous: tuple[tuple[int, int], ...] | None = None,
+        stable: int = 0,
+        polls: int = 0,
     ) -> None:
         """Re-apply the scroll anchor until the reflow settles (dv-8l9j).
 
-        The loop stops on its own once two consecutive polls show the same
-        row positions, so a longer (multi-turn) reflow is followed rather
-        than cut off at a fixed attempt count.
+        Every poll restores first — including the exiting one — and the
+        loop only stops after ``_SETTLE_MIN_POLLS`` polls with
+        ``_SETTLE_STABLE_POLLS`` consecutive identical layout signatures.
+        The old loop exited on the first pair of identical polls,
+        without restoring: on the real page the second poll still
+        preceded the deferred rewrap, so expanding left the anchored
+        row 112px below the top with nothing left to correct it
+        (dv-qcjj). Identical positions early on mean "not started
+        yet", not "settled", hence the minimum poll count.
         """
-        if generation != getattr(self, "_scroll_generation", 0) or attempts <= 0:
+        if generation != getattr(self, "_scroll_generation", 0):
             return
-        positions = self._row_positions()
-        if previous is not None and positions == previous:
+        if attempts <= 0:
+            self._restore_scroll(anchor)
             return
         self._restore_scroll(anchor)
+        positions = self._row_positions()
+        stable = stable + 1 if positions == previous else 0
+        polls += 1
+        if polls >= _SETTLE_MIN_POLLS and stable >= _SETTLE_STABLE_POLLS:
+            return
         self._owned_timer(
-            16, lambda: self._settle_anchor(anchor, generation, attempts - 1, positions)
+            _SETTLE_INTERVAL_MS,
+            lambda: self._settle_anchor(anchor, generation, attempts - 1, positions, stable, polls),
         )
 
     def _scroll_area(self) -> QScrollArea | None:
@@ -740,21 +766,24 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             node = node.parentWidget()
         return None
 
-    def _scroll_anchor(self) -> tuple[Any, QWidget] | None:
-        """(scrollbar, row) for the row at the top of the viewport.
+    def _scroll_anchor(self) -> tuple[Any, QWidget, int] | None:
+        """(scrollbar, row, y) for the row at the top of the viewport.
 
         Everything is measured in the viewport's coordinates: it is the one
         widget both the rows and the viewport top can be mapped into. Only a
         row that straddles the viewport top (``y <= 0 <= y + height``) can
         be re-anchored at it; a row that starts below the top is not an
         anchor, or restoring would scroll the view down to it (dv-eyav).
+        The row's own viewport ``y`` is captured with it: a natural scroll
+        position almost never has the row exactly at y=0, and restoring to
+        0 instead of the captured offset is itself the jump (dv-qcjj).
         """
         area = self._scroll_area()
         if area is None:
             return None
         viewport = area.viewport()
         bar = area.verticalScrollBar()
-        best: tuple[Any, QWidget] | None = None
+        best: tuple[Any, QWidget, int] | None = None
         best_y = 0
         for row in self._rows.values():
             if not row.isVisible() or not viewport.isAncestorOf(row):
@@ -763,28 +792,31 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             if y > 0 or y + row.height() <= 0:
                 continue
             if best is None or y < best_y:
-                best, best_y = (bar, row), y
+                best, best_y = (bar, row, y), y
         return best
 
-    def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
-        """Put the anchored row back where it was at the viewport top.
+    def _restore_scroll(self, anchor: tuple[Any, QWidget, int]) -> None:
+        """Put the anchored row back at its captured viewport offset.
 
         The anchor was captured only when the row straddled the viewport
-        top (``_scroll_anchor``), so restoring it to the top is correct in
-        both directions: after the reflow the row may sit above the top
-        (the column above it shrank) or below it (the letter header grew
-        or the column above it taller). Refusing the below-top case left
-        the view displaced by exactly that growth (expand: +16px).
+        top (``_scroll_anchor``), so restoring it to that same offset is
+        correct in both directions: after the reflow the row may sit
+        above the top (the column above it shrank) or below it (the
+        letter header grew or the column above it taller). Refusing the
+        below-top case left the view displaced by exactly that growth
+        (expand: +16px, dv-r3x1); restoring to y=0 rather than the
+        captured offset displaced it by the offset itself (dv-qcjj).
         """
-        bar, row = anchor
+        bar, row, offset = anchor
         try:
             area = self._scroll_area()
             viewport = area.viewport() if area is not None else None
             if viewport is None or not viewport.isAncestorOf(row):
                 return
             y = row.mapTo(viewport, QPoint(0, 0)).y()
-            if y:
-                bar.setValue(max(0, bar.value() + y))
+            delta = y - offset
+            if delta:
+                bar.setValue(max(0, bar.value() + delta))
         except Exception:
             pass
 
@@ -794,7 +826,10 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         A row's viewport y shifts with the scrollbar value, so the
         scroll-independent position is ``y_viewport + scrollbar value``.
         The settle loop compares these to see whether the reflow
-        (AutoText re-wraps) has settled.
+        (AutoText re-wraps) has settled. The trailing entry is the
+        scrollbar range: a range shrink can clamp the bar after a
+        restore, and that change must reset the settle loop's
+        stability count rather than read as "settled" (dv-qcjj).
         """
         area = self._scroll_area()
         if area is None:
@@ -807,6 +842,7 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
                 continue
             y = row.mapTo(viewport, QPoint(0, 0)).y()
             positions.append((y + bar.value(), row.height()))
+        positions.append((bar.maximum(), bar.pageStep()))
         return tuple(positions)
 
     def is_collapsed(self) -> bool:
