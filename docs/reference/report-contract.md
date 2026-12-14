@@ -87,6 +87,8 @@ Checksum mismatch is not a check result and never carries one of these badges: i
 
 A "check not executed" result from `_util.missing_library()` is `warning + passed:true + details.skipped`, so it renders as Skipped (GUI) / SKIPPED (Markdown), not Warning/WARN.
 
+Sensitivity not-scanned rows (`band: not-scanned`) are `warning + passed:false + details.skipped:true` (for example `reason: "inventory not loaded"` in a headless run). Classification keys off the flag alone, so they count as Skipped — never as findings and never as passes — on every surface (headless findings and exit code, the verdict, Markdown, the GUI all count through `engine.status`). The `sensitivity.identifier-risk` row additionally carries `details.small_cell: {checked: false, reason}` because small-cell (k<5) counting is not run (no per-cell frequencies reach the engine); absence of a small-cell signal must be read as "not counted", not "none found".
+
 Always-emit: when a module runs, it emits exactly one `CheckResult` per owned (specific/sub-)check_id — passes included. (The module's family ID itself is emitted only where it is the sole owned ID, alongside sub-IDs for `inventory.extensions`, or as a crash fallback; see [Checks reference](checks.md#registry-guidance).) Absent IDs mean "never ran", never a silent pass. `status.summarize()` aggregates passed / failed-error / failed-warning / skipped / total; `file_status()` rolls a file row up to one label.
 
 ## Finding-list caps

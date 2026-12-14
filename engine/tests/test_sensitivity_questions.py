@@ -199,3 +199,57 @@ class TestCheckEmits:
         results = {r.check_id: r for r in SensitivityCheck().run_dataset([d / "README.md"], {})}
         assert results["sensitivity.consent-reb"].band is None
         assert results["sensitivity.consent-reb"].details.get("skipped") is True
+
+
+class TestQ5SmallCellNotChecked:
+    """Small-cell counting is deprecated, never a fabricated boolean (dv-vg2f)."""
+
+    def test_q5_evidence_and_rationale_say_not_checked(self, tmp_path):
+        d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
+        (d / "data.csv").write_text("email,age\nana@example.com,31\n", encoding="utf-8")
+        out = evaluate_all(scan([d / "README.md", d / "data.csv"]), {"pii_finding_count": 1})
+        q5 = out["sensitivity.identifier-risk"]["assessment"]
+        assert out["sensitivity.identifier-risk"]["raised"] is True
+        # No scored small-cell signal (the old +30 "small cell (k<5)").
+        assert not any(e["indicator"] == "small cell (k<5)" for e in q5.evidence)
+        assert not any(e["weight"] == 30 for e in q5.evidence)
+        # An explicit zero-weight not-checked entry instead.
+        not_checked = [e for e in q5.evidence if "not checked" in e["indicator"]]
+        assert len(not_checked) == 1
+        assert not_checked[0]["weight"] == 0
+        assert "not checked" in q5.rationale
+        assert "no per-cell frequencies" in q5.rationale
+
+    def test_q5_result_details_carry_not_checked(self, tmp_path):
+        d = _write(
+            tmp_path,
+            "hp",
+            "# study\ninterviews with patients\nsurvey respondents\n",
+        )
+        (d / "data.csv").write_text("email\nana@example.com\n", encoding="utf-8")
+        results = {
+            r.check_id: r
+            for r in SensitivityCheck().run_dataset(
+                [d / "README.md", d / "data.csv"], {"pii_finding_count": 1}
+            )
+        }
+        q5 = results["sensitivity.identifier-risk"]
+        assert q5.band is not None  # Q1 raised it, so it is scored, not a skip
+        small_cell = q5.details.get("small_cell") or {}
+        assert small_cell.get("checked") is False
+        assert "per-cell frequencies" in small_cell.get("reason", "")
+
+    def test_q5_not_scanned_reason_says_not_checked(self, tmp_path):
+        d = _write(tmp_path, "hp", "# study\ninterviews with patients\n")
+        (d / "notes.md").write_text("# notes\nsurvey respondents\n", encoding="utf-8")
+        results = {
+            r.check_id: r
+            for r in SensitivityCheck().run_dataset([d / "README.md", d / "notes.md"], {})
+        }
+        q5 = results["sensitivity.identifier-risk"]
+        # Q1 >= 40 over the two doc sources raises Q5, but there is nothing
+        # tabular or structural to score: not-scanned, with the small-cell
+        # note riding both the reason and the structured detail.
+        assert q5.band == "not-scanned"
+        assert "not checked" in q5.details.get("reason", "")
+        assert (q5.details.get("small_cell") or {}).get("checked") is False

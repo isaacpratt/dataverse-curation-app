@@ -124,8 +124,8 @@ GUIDANCE: dict[str, tuple[str, str]] = {
         "Record the REB approval and consent wording, and de-identify or restrict anything they do not cover.",
     ),
     "sensitivity.identifier-risk": (
-        "Direct identifiers and small cells make a nominally de-identified dataset re-identifiable.",
-        "Remove or generalise direct identifiers, check small cells, and document any remaining disclosure risk.",
+        "Direct identifiers make a nominally de-identified dataset re-identifiable. The automatic scan does not count small cells (quasi-identifier combinations held by fewer than five records), so a low score says nothing about cell sizes.",
+        "Remove or generalise direct identifiers and document any remaining disclosure risk. Count the records in each quasi-identifier combination yourself: combinations with fewer than five records are small cells to generalise, suppress, or restrict.",
     ),
     # -- code --------------------------------------------------------------
     "format.code.readable": (

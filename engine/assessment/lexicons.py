@@ -159,11 +159,12 @@ Q4_NONE: tuple[tuple[int, tuple[str, ...]], ...] = (
     ),
 )
 
-# Q5 — direct identifiers and small cells (structural signals, not phrases).
+# Q5 — direct identifiers (structural signals, not phrases). Small-cell
+# (k<5) counting is not run: no per-cell frequencies reach the engine, so
+# there is deliberately no small-cell weight (see questions.py).
 Q5_PII_FINDING = 60
 Q5_COLUMN_NAME = 40
 Q5_QUASI_IDENTIFIER = 25
-Q5_SMALL_CELL = 30
 
 # Column-name fragments that suggest a direct identifier.
 Q5_COLUMN_FRAGMENTS: tuple[str, ...] = (

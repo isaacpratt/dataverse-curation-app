@@ -273,17 +273,13 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; c
         except Exception as exc:
             print(t("app.cli.run_failed", exc=exc), file=sys.stderr)
             return 2
-        errors = sum(1 for r in report.dataset_checks if r.level == "error" and not r.passed) + sum(
-            1 for f in report.files for r in f.checks if r.level == "error" and not r.passed
-        )
-        warnings = sum(
-            1 for r in report.dataset_checks if r.level in {"warning", "error"} and not r.passed
-        ) + sum(
-            1
-            for f in report.files
-            for r in f.checks
-            if r.level in {"warning", "error"} and not r.passed
-        )
+        # Count through the shared taxonomy (engine.status): Skipped rows
+        # (details.skipped, e.g. sensitivity not-scanned) are never
+        # findings, matching the verdict line below and the GUI counts.
+        from engine.status import finding_counts
+
+        all_results = list(report.dataset_checks) + [c for f in report.files for c in f.checks]
+        errors, warnings = finding_counts(all_results)
         written = str(out_path)
         if args.format == "both":
             sibling = out_path.with_suffix(".md" if out_path.suffix.lower() != ".md" else ".json")

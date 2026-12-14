@@ -114,8 +114,6 @@ class TestPhraseSignals:
     def test_q5_columns_and_structural(self):
         cols = q5_column_signals(["email", "age", "postal_code"], source="ddi")
         assert any(s.weight == 40 for s in cols)
-        struct = q5_structural_signals(
-            pii_findings=2, quasi_identifier=True, small_cell=False, source="scan"
-        )
+        struct = q5_structural_signals(pii_findings=2, quasi_identifier=True, source="scan")
         assert any(s.weight == 60 for s in struct)
         assert any(s.weight == 25 for s in struct)

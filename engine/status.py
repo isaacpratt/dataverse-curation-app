@@ -3,7 +3,9 @@
 Single source of truth for the tree view, Markdown export and headless
 summaries. Wire-compatible: SKIPPED is warning+passed with
 details.skipped=True (see _util.missing_library/skipped), so old payloads
-without the flag keep their previous meaning.
+without the flag keep their previous meaning. Classification keys off
+``details.skipped`` alone, so a passed=False not-scanned row (the
+sensitivity questions) is Skipped too — never a finding.
 """
 
 from typing import Any
@@ -38,6 +40,18 @@ def summarize(results: list[Any]) -> dict[str, Any]:
     counts["failed"] = counts["failed-error"] + counts["failed-warning"]
     counts["total"] = len(results)
     return counts
+
+
+def finding_counts(results: list[Any]) -> tuple[int, int]:
+    """Return (error-level findings, all findings) through ``classify``.
+
+    The one counting rule every surface shares (headless summary and exit
+    code, verdict, UI): Skipped rows — ``details.skipped`` at any
+    level/passed value, e.g. sensitivity not-scanned rows — never count as
+    findings, and a not-scanned row is never a pass either.
+    """
+    summary = summarize(results)
+    return summary["failed-error"], summary["failed"]
 
 
 def file_status(checks: list[Any]) -> tuple[str, int]:

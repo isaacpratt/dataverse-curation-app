@@ -228,10 +228,13 @@ def run_report(  # noqa: C901 - grandfathered; complexity burns down as dv-hcg d
         # Per-ruleset settings a dataset-level check may need (README
         # section rules, dv-81q); None means "use the built-in defaults".
         "ruleset": ruleset,
-        # Sensitivity Q5/Q1 structural signals (dv-8492).
+        # Sensitivity Q5/Q1 structural signals (dv-8492). No small-cell
+        # entry: per-cell frequencies never reach the engine (variable
+        # metadata is label/type only, and the tabular scan keeps a bounded
+        # sample), so Q5 reports small-cell counting as not checked rather
+        # than receiving a fabricated boolean here.
         "pii_finding_count": pii_finding_count,
         "quasi_identifier": _has_quasi_identifier(variable_metadata),
-        "small_cell": False,  # requires a full k-anonymity pass; deferred
     }
     _report_progress(
         f"Found {len(files)} file(s), starting {len(dataset_level_checks())} dataset-level check(s)…"
