@@ -512,6 +512,192 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         qapp.processEvents()
 
 
+def _wait_for_offset(qapp: Any, row: Any, viewport: Any, expected: int) -> int:
+    """Pump to quiescence until ``row`` sits at ``expected`` in the viewport.
+
+    Waits on the measured position itself (stable for five consecutive
+    10ms polls) rather than a fixed ``qWait``: the reflow and the settle
+    loop span several turns, and a fixed wait is what made the anchored
+    test load-sensitive.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    stable = 0
+    y = row.mapTo(viewport, QPoint(0, 0)).y()
+    for _ in range(600):
+        QTest.qWait(10)
+        qapp.processEvents()
+        y = row.mapTo(viewport, QPoint(0, 0)).y()
+        if abs(y - expected) <= 2:
+            stable += 1
+            if stable >= 5:
+                break
+        else:
+            stable = 0
+    return int(y)
+
+
+def _long_sections() -> list[dict[str, Any]]:
+    return [
+        _section(
+            f"s{index}",
+            field=f"Field {index}",
+            message=(
+                "A paragraph long enough to wrap over several lines when the "
+                "letter is narrow, so the column has real height. " * 4
+            ),
+        )
+        for index in range(14)
+    ]
+
+
+_RULESET = {"response_header": "Hello,", "response_footer": "Thank you."}
+
+
+def test_collapse_and_expand_preserve_a_mid_row_scroll_offset(qapp: Any) -> None:
+    """A row cut off by the viewport top must stay cut off by the same amount.
+
+    The anchored-row test above places its row exactly at y=0, which
+    masked the real defect (dv-qcjj): ``_restore_scroll`` snapped the
+    anchor to y=0, so a natural mid-row scroll (row top 37px above the
+    viewport) jumped down by exactly that offset on collapse. The
+    settle loop also exited after one unchanged poll, before the
+    deferred rewrap landed. Both directions must restore y=-37.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    try:
+        composer.set_data(
+            _long_sections(),
+            ruleset=_RULESET,
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/COMPOSER",
+        )
+        scroll.setWidget(composer)
+        scroll.resize(900, 520)
+        scroll.show()
+        for _ in range(5):
+            qapp.processEvents()
+        QTest.qWait(50)
+        bar = scroll.verticalScrollBar()
+        target = composer._rows["s7"]
+        viewport = scroll.viewport()
+        # Natural mid-row position: the row straddles the viewport top.
+        bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+        QTest.qWait(50)
+        qapp.processEvents()
+        assert target.mapTo(viewport, QPoint(0, 0)).y() == -37
+        anchor = composer._scroll_anchor()
+        assert anchor is not None
+        assert anchor[1] is target
+
+        composer._recommendations_collapse_btn.click()
+        y = _wait_for_offset(qapp, target, viewport, -37)
+        assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
+
+        composer._collapse_show.click()
+        y = _wait_for_offset(qapp, target, viewport, -37)
+        assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
+    qapp: Any, tmp_path: Any
+) -> None:
+    """The same anchoring, on the real DatasetDetailView Response page.
+
+    The bare-scroll harness reflows on a different tick than the real
+    page (``DetailResponseScroll`` inside the stacked pages, assessment
+    card below the composer), which is why the #63 fix passed there and
+    still jumped in the app (dv-qcjj). Measured on the base code this
+    landed at y=0 after collapse and y=+112 after expand.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    from curation.config import Config
+    from ui.dataset import DatasetDetailView
+
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    view = DatasetDetailView(
+        cfg,
+        "doi:10.5072/FK2/ANCHOR",
+        "A dataset",
+        cached_metadata={"id": 1},
+        cached_inventory=[],
+    )
+    try:
+        view.resize(1400, 900)
+        view.show()
+        for _ in range(10):
+            qapp.processEvents()
+        view._show_response_page()
+        composer = view._response_composer
+        composer.set_data(
+            _long_sections(),
+            ruleset=_RULESET,
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/ANCHOR",
+        )
+        for _ in range(10):
+            qapp.processEvents()
+        QTest.qWait(200)
+        scroll = composer._scroll_area()
+        assert scroll is not None
+        assert scroll.objectName() == "DetailResponseScroll"
+        bar = scroll.verticalScrollBar()
+        viewport = scroll.viewport()
+        target = composer._rows["s7"]
+
+        # Natural top first (bar 0, no straddling row): toggling must not
+        # scroll. Done before the anchored checks because those run a
+        # settle loop for a few hundred ms, which would (correctly)
+        # restore its anchor over a manual bar.setValue(0).
+        assert bar.value() == 0
+        assert composer._scroll_anchor() is None
+        composer._recommendations_collapse_btn.click()
+        QTest.qWait(600)
+        qapp.processEvents()
+        assert bar.value() == 0, f"collapse at natural top scrolled to {bar.value()}"
+        composer._collapse_show.click()
+        QTest.qWait(600)
+        qapp.processEvents()
+        assert bar.value() == 0, f"expand at natural top scrolled to {bar.value()}"
+        assert not composer.is_collapsed()
+
+        bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+        QTest.qWait(100)
+        qapp.processEvents()
+        assert target.mapTo(viewport, QPoint(0, 0)).y() == -37
+        anchor = composer._scroll_anchor()
+        assert anchor is not None
+        assert anchor[1] is target
+
+        composer._recommendations_collapse_btn.click()
+        y = _wait_for_offset(qapp, target, viewport, -37)
+        assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
+
+        composer._collapse_show.click()
+        y = _wait_for_offset(qapp, target, viewport, -37)
+        assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
+    finally:
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()
+
+
 def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
     """With the viewport top above the first row, toggling must not scroll.
 
