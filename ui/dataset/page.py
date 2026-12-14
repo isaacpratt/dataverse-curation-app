@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QScrollArea,
     QSizePolicy,
-    QTabWidget,
+    QStackedWidget,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -60,6 +61,7 @@ from ui.widgets import (
     make_action_button,
     make_badge,
     make_body_label,
+    make_card_top_bar,
     make_icon_button,
     make_multiline_input,
     make_page_heading,
@@ -222,9 +224,7 @@ class DatasetDetailView(
         root.addWidget(top)
 
         # ---- Pages: Review (existing assessment layout) + Response (draft) ----
-        from PySide6.QtWidgets import QStackedWidget as _QStackedWidget
-
-        self._pages = _QStackedWidget()
+        self._pages = QStackedWidget()
         self._pages.setObjectName("DetailPages")
         root.addWidget(self._pages, 1)
         review_page = QWidget()
@@ -287,7 +287,7 @@ class DatasetDetailView(
         # 1) the three-button section rail, directly under the app nav bar
         #    and above everything else in the page;
         # 2) the chips row (DOI link, status, curation label) with the
-        #    actions on its right, the sidebar toggle last;
+        #    actions on its right;
         # 3) the identity row: title + labelled date on the left, the
         #    compact status widget on the right (it reserves no height
         #    while idle).
@@ -306,27 +306,12 @@ class DatasetDetailView(
         # Match the app top-nav bar height (48px, main_window) so the two bars
         # line up (dv-zx3a).
         self._rail.setFixedHeight(48)
-        # The folded sidebar's "show" control lives in this pinned band, not in
-        # the scrolling header: a control in the scrolling column disappears
-        # above the fold the moment the user scrolls (dv-0doy).
+        # The rail band spans the full page width (dv-abcd); no sidebar
+        # control rides in it (the toggle placement is `_sync_sidebar`'s).
         rail_row = QHBoxLayout()
-        # The rail band spans the full page width (dv-abcd): no right
-        # margin or sibling spacing trims it short of the edge.
         rail_row.setContentsMargins(0, 0, 0, 0)
         rail_row.setSpacing(0)
         rail_row.addWidget(self._rail, 1)
-        self._rail_toggle_host = QWidget()
-        self._rail_toggle_host.setObjectName("DetailRailToggleHost")
-        rail_toggle_lay = QHBoxLayout(self._rail_toggle_host)
-        rail_toggle_lay.setContentsMargins(0, 0, 0, 0)
-        rail_toggle_lay.setSpacing(0)
-        self._rail_toggle_lay = rail_toggle_lay
-        # The folded toggle host rides INSIDE the rail band, after its
-        # stretch: the band stays edge-to-edge and the toggle pins to its
-        # right end (inset by the rail's own right margin).
-        rail_layout = self._rail.layout()
-        if rail_layout is not None:
-            rail_layout.addWidget(self._rail_toggle_host)
         top_lay.addLayout(rail_row)
         header_row = WrapRow()
         badge_row = QHBoxLayout()
@@ -359,10 +344,8 @@ class DatasetDetailView(
         badges_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         header_row.add(badges_host)
 
-        # Actions that stay in the fixed header: the in-flight cancels, the
-        # curation record export and the primary button, with the sidebar
-        # toggle LAST so the whole set reads left-to-right and the layout
-        # control sits at the far right (dv-gfx.2).
+        # Actions in the scrolling header: the in-flight cancels, the curation
+        # record export and the primary button (not the sidebar toggle).
         # Download/Verify and Load/Reload metadata live in the File checks and
         # Dataset checks section headers below (user decision 2026-11-20); the
         # Export reports button is gone.
@@ -409,11 +392,10 @@ class DatasetDetailView(
         self._checks_cancel_btn.clicked.connect(self._on_cancel_checks_click)
         self._checks_cancel_btn.setVisible(False)
         actions_row.addWidget(self._checks_cancel_btn)
-        # Sidebar show/hide toggle - the rightmost control in the row; the
-        # rail is navigation, this is chrome (dv-6wb). An icon button at a
-        # fixed 32px: the old md action button (50x36) overflowed its
-        # 32px-tall tab corner and overlapped the last tab at sidebar
-        # widths under ~340px (dv-2kty), so it clipped and read as vanished.
+        # Sidebar toggle: the same 32px secondary icon button as the Response
+        # sidebar's collapse control. `_sync_sidebar` reparents this one
+        # button between the sidebar header (open) and the Dataset checks
+        # header (closed), so there is always exactly one.
         self._sidebar_toggle_btn = make_icon_button(
             "sidebar_hide",
             t("detail.sidebar.collapse_tip"),
@@ -423,11 +405,7 @@ class DatasetDetailView(
             fallback_text=t("detail.sidebar.collapse_a11y"),
         )
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
-        # Pinned in the rail band in BOTH states (dv-0doy's folded home):
-        # one visible control that never moves and never scrolls away.
-        # The tab corner cannot hold it: 275px of tab labels plus the
-        # corner exceed the sidebar's narrow widths.
-        self._rail_toggle_lay.addWidget(self._sidebar_toggle_btn)
+        self._sidebar_toggle_home = ""
         actions_host = QWidget()
         actions_host.setLayout(actions_row)
         self._actions_host = actions_host
@@ -576,40 +554,55 @@ class DatasetDetailView(
         side_wrap.setContentsMargins(0, 0, 0, 0)
         self._side_wrap = side_wrap
 
-        self._side_tabs = QTabWidget()
-        self._side_tabs.setObjectName("DetailSideTabs")
-        # The tab strip is the sidebar's header; 48px is a FLOOR matching
-        # the nav bar (dv-w89n), not a cap: at a larger app font/DPI the
-        # tab size hints outgrow 48px and a fixed height clips them
-        # (dv-l0u7). The bar grows to its size hint; the global tab
-        # margin insets each tab so neighbours keep a visible gap.
-        self._side_tabs.tabBar().setMinimumHeight(48)
+        # The sidebar header is the shared card top bar (`make_card_top_bar`,
+        # the builder `make_card` uses): a blue header section holding the tab
+        # buttons and, at its right end, the close toggle. A standalone QTabBar
+        # in a real layout row, so the toggle keeps its 16px inset at every
+        # width and the tabs elide around it at 280px (old tab corner: dv-0doy).
+        side_band, side_band_lay = make_card_top_bar()
+        self._sidebar_header_band = side_band
+        self._sidebar_header_lay = side_band_lay
 
-        # In-app file preview (dv-koz): shows the head of the file the
-        # curator clicked in the manifest; degrades to Missing-library
-        # notices or an Open-folder fallback when it can't render.
+        self._side_tab_bar = QTabBar()
+        self._side_tab_bar.setObjectName("DetailSideTabBar")
+        # Tabs elide at the sidebar minimum; the toggle is never squeezed.
+        self._side_tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
+        self._side_tab_bar.setUsesScrollButtons(False)
+        self._side_tab_bar.setExpanding(False)
+        # The band's 12px vertical margins replace the global tab margin
+        # (7px, dv-l0u7): faces sit flush, the band matches the Response
+        # sidebar's height, and the 3px horizontal margin keeps face gaps.
+        self._side_tab_bar.setStyleSheet(
+            "QTabBar#DetailSideTabBar::tab { margin: 0px 3px; padding: 6px 12px; }"
+        )
+        self._side_tab_bar.addTab(t("detail.sections.preview"))
+        self._side_tab_bar.addTab(t("detail.sections.version_log"))
+        self._side_tab_bar.addTab(t("detail.sections.dataset_log"))
+        side_band_lay.addWidget(self._side_tab_bar, 1)
+
+        # Panels under the band, in tab order: preview, versions, log (dv-gfx.6).
+        self._side_stack = QStackedWidget()
+        self._side_stack.setObjectName("DetailSideStack")
         self._preview_card = self._build_preview_card()
-        self._side_tabs.addTab(self._preview_card, t("detail.sections.preview"))
-
-        # Version log between the preview and the dataset log (dv-gfx.6):
-        # the sidebar reads preview → versions → log, most context first.
+        self._side_stack.addWidget(self._preview_card)
         self._version_card = self._build_version_card()
-        self._side_tabs.addTab(self._version_card, t("detail.sections.version_log"))
-
+        self._side_stack.addWidget(self._version_card)
         self._dataset_log_card = self._build_dataset_log_card()
-        self._side_tabs.addTab(self._dataset_log_card, t("detail.sections.dataset_log"))
+        self._side_stack.addWidget(self._dataset_log_card)
+        self._side_tab_bar.currentChanged.connect(self._side_stack.setCurrentIndex)
 
-        # The tabs ARE the sidebar's header: put them in a card so the
-        # whole panel reads as one surface with a header, not a bare tab
-        # widget stuck to the page edge.
+        # One card surface around band + panels (nested top corners are
+        # squared by the nestedCard rule below).
         side_card = QFrame()
         side_card.setObjectName("Card")
         side_card_lay = QVBoxLayout(side_card)
-        # No inset: the tab strip is clipped by the card radius, so a ring of
+        # No inset: the band is clipped by the card radius, so a ring of
         # card face around it read as a second outline (dv-qmpp).
         side_card_lay.setContentsMargins(0, 0, 0, 0)
         side_card_lay.setSpacing(0)
-        side_card_lay.addWidget(self._side_tabs)
+        side_card_lay.addWidget(side_band)
+        side_card_lay.addWidget(self._side_stack)
+        # Registered after the band is in, so theme switches re-dress it.
         set_sheet(side_card, "card")
         try:
             from ui.theme import apply_elevation
@@ -844,8 +837,10 @@ class DatasetDetailView(
         """Fold the sticky sidebar away on a narrow window.
 
         The user can fold or unfold it by hand; until they do, the width
-        decides. The section links move into the top bar's Sections menu.
-        The dataset log stays in the sidebar (it is simply hidden with it).
+        decides. The one toggle button rides in the sidebar header while
+        the sidebar is open and in the Dataset checks card header while
+        it is closed. The dataset log stays in the sidebar (it is simply
+        hidden with it).
         """
         try:
             if self._sidebar_user_collapsed is None:
@@ -876,10 +871,19 @@ class DatasetDetailView(
                 if not collapsed
                 else t("detail.sidebar.show_action")
             )
-            # The toggle stays pinned in the rail band in both fold states
-            # so it is always in view (dv-0doy, dv-2kty) — except on the
-            # Response page, where the Review sidebar it folds is hidden
-            # (the Response page has its own recommendations sidebar).
+            # Placement: open -> sidebar header band right of the tabs;
+            # closed -> right end of the Dataset checks card header. One
+            # button reparented between them. Hidden on the Response page,
+            # whose own sidebar it does not fold.
+            if collapsed:
+                target_lay = getattr(self, "_meta_header_lay", None)
+                target_home = "checks"
+            else:
+                target_lay = getattr(self, "_sidebar_header_lay", None)
+                target_home = "sidebar"
+            if target_lay is not None and self._sidebar_toggle_home != target_home:
+                target_lay.addWidget(self._sidebar_toggle_btn)
+                self._sidebar_toggle_home = target_home
             self._sidebar_toggle_btn.setVisible(not getattr(self, "_in_response", False))
             # The dataset log stays in the sidebar - it's hidden/shown with
             # the sidebar scroll area, not moved to the main column.

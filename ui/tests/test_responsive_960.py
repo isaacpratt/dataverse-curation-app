@@ -174,7 +174,7 @@ def test_sidebar_folds_away_on_a_narrow_window(small_window, detail, qapp):
     assert not detail._sidebar_toggle_btn.isHidden(), "the sidebar toggle must stay visible"
     # The dataset log stays in the sidebar (hidden with it) - it does not
     # move to the main column (dv-3d0.1). It is a tab of the sidebar panel.
-    assert detail._side_tabs.indexOf(detail._dataset_log_card) >= 0, (
+    assert detail._side_stack.indexOf(detail._dataset_log_card) >= 0, (
         "the dataset log must stay a sidebar tab when the sidebar folds"
     )
     assert not _layout_holds(detail._main_wrap, detail._dataset_log_card)

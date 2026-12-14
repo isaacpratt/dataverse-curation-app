@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QScrollArea,
     QStackedWidget,
+    QTabBar,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -119,7 +120,20 @@ class DetailState(TimerOwnerMixin, QWidget):
     _sidebar_collapsed: bool
     _sidebar_user_collapsed: bool | None
     #: The button that folds the sidebar away (the narrow-window toggle).
+    #: It lives in the sidebar header band while the sidebar is open and
+    #: in the Dataset checks card header while it is closed — one button,
+    #: reparented by ``_sync_sidebar``, never duplicated.
     _sidebar_toggle_btn: AppButton
+    #: Where ``_sidebar_toggle_btn`` currently sits: ``"sidebar"`` (its
+    #: header band) or ``"checks"`` (the Dataset checks card header); ""
+    #: until the first sync places it.
+    _sidebar_toggle_home: str
+    #: The sidebar's blue header band (the shared card top bar) and layout.
+    _sidebar_header_band: QFrame
+    _sidebar_header_lay: QHBoxLayout
+    #: The sidebar's tab buttons and stacked panels (preview/versions/log).
+    _side_tab_bar: QTabBar
+    _side_stack: QStackedWidget
     #: The keyboard shortcuts the page installed, so it can drop them.
     _shortcuts: list[QShortcut]
     #: Fires once the page has settled, so a slow instance can load the
@@ -183,6 +197,9 @@ class DetailState(TimerOwnerMixin, QWidget):
 
     # -- the metadata card --------------------------------------------------
     _meta_card: QFrame
+    #: The Dataset checks card's header layout: the closed sidebar's
+    #: toggle takes its right end (after the tools row).
+    _meta_header_lay: QHBoxLayout
     _meta_summary: QLabel
     _meta_filter: QComboBox
     _profile_combo: QComboBox
@@ -318,7 +335,7 @@ class DetailState(TimerOwnerMixin, QWidget):
         raise NotImplementedError
 
     def _sync_sidebar(self) -> None:
-        """Sync sidebar fold state and its rail toggle visibility."""
+        """Sync sidebar fold state, toggle icon and toggle placement."""
         raise NotImplementedError
 
     def _goto_section(self, attr: str) -> None:

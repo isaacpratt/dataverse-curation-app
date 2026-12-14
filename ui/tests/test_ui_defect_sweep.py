@@ -238,7 +238,8 @@ def test_sidebar_is_a_card_inside_a_spaced_host(qapp, tmp_path):
         card = view._side_card
         assert isinstance(card, QFrame)
         assert card.objectName() == "Card"
-        assert view._side_tabs.parent() is card
+        assert view._side_stack.parent() is card
+        assert view._sidebar_header_band.parent() is card
         host_lay = view._side_host.layout()
         assert host_lay.contentsMargins().left() > 0
         assert host_lay.contentsMargins().right() > 0
@@ -462,18 +463,49 @@ def test_scrollbar_lane_follows_the_surface_behind_it():
             assert "QScrollArea#X QScrollBar:horizontal" in sheet
 
 
-def test_sidebar_tab_strip_has_the_nav_bar_height_and_button_face(qapp, tmp_path):
-    """The sidebar header is 48px and its tabs wear the standard button face (dv-w89n)."""
+def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path):
+    """The dataset sidebar header is the Response sidebar header band (dv-j4z1).
+
+    Same builder (`make_card_top_bar`), so the computed values must match
+    exactly: stylesheet (resolved palette), band height, contents
+    margins, spacing, and the 32px toggle button size. The tab buttons
+    still wear the standard secondary button face (dv-w89n).
+    """
+    from PySide6.QtWidgets import QFrame
+
     from ui.theme import RADIUS_LG, button_qss, global_qss
 
     view = _view(qapp, tmp_path)
     try:
-        tab_bar = view._side_tabs.tabBar()
-        assert tab_bar is not None
-        assert tab_bar.height() == 48, tab_bar.height()
+        band = view._sidebar_header_band
+        resp_top = view._response_composer._sidebar_card.findChild(QFrame, "CardTopBar")
+        assert resp_top is not None
+        assert band.styleSheet() == resp_top.styleSheet(), (
+            band.styleSheet(),
+            resp_top.styleSheet(),
+        )
+        margins = band.layout().contentsMargins()
+        resp_margins = resp_top.layout().contentsMargins()
+        assert margins == resp_margins, (margins, resp_margins)
+        assert band.layout().spacing() == resp_top.layout().spacing() == 12
+        assert band.height() == resp_top.sizeHint().height(), (
+            band.height(),
+            resp_top.sizeHint().height(),
+        )
+        assert band.sizeHint().height() == resp_top.sizeHint().height()
+        dataset_toggle = view._sidebar_toggle_btn
+        response_toggle = view._response_composer._recommendations_collapse_btn
+        assert (
+            (dataset_toggle.width(), dataset_toggle.height())
+            == (
+                response_toggle.width(),
+                response_toggle.height(),
+            )
+            == (32, 32)
+        )
+        # The tab buttons live in the band and wear the standard face.
+        assert band.isAncestorOf(view._side_tab_bar)
         sheet = global_qss("light")
-        # The tab buttons carry the standard button face, not the
-        # transparent/padding-only rule.
         standard = button_qss("secondary", selector="QTabBar::tab", theme="light")
         assert standard in sheet
         start = sheet.find("QTabBar::tab {")
@@ -526,69 +558,173 @@ def test_focus_ring_is_drawn_inside_the_control_edge():
         assert ":focus {{" not in local
 
 
-def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
-    """The toggle is pinned in the rail band in both states (dv-2kty).
+def test_sidebar_toggle_moves_between_sidebar_and_checks_headers(qapp, tmp_path):
+    """Open: toggle in the sidebar header band. Closed: Dataset checks header (dv-j4z1).
 
-    The tab-corner placement clipped: the 50x36 md button overflowed its
-    32px corner and overlapped the last tab below ~340px of sidebar
-    width, so it read as vanished (dv-0doy's report, still live). One
-    fixed 32px icon button in the pinned rail band, toggled by click.
+    The rail-pinned placement (dv-2kty) is gone: no rail toggle host, the
+    rail carries no toggle, and the one 32px button is reparented between
+    the sidebar band (beside the tab buttons) and the right end of the
+    Dataset checks card header. Clicking each placement round-trips.
     """
-    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame
+
+    def _pump() -> None:
+        for _ in range(6):
+            qapp.processEvents()
 
     view = _view(qapp, tmp_path)
     try:
-        view.resize(1100, 800)
-        for _ in range(6):
-            qapp.processEvents()
+        view.resize(1400, 800)
+        _pump()
         btn = view._sidebar_toggle_btn
-        # No corner widget competes with the tabs any more.
-        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
-        for collapsed in (False, True):
-            view._sidebar_user_collapsed = collapsed
-            view._sync_sidebar()
-            for _ in range(4):
-                qapp.processEvents()
-            assert btn.parentWidget() is view._rail_toggle_host
-            assert btn.isVisible()
-            assert (btn.width(), btn.height()) == (32, 32), (btn.width(), btn.height())
-            # Fully inside the pinned band, never inside the scrolling column.
-            assert not view._scroll.isAncestorOf(view._rail_toggle_host)
-            band = view._rail
-            centre = btn.mapTo(band, btn.rect().center())
-            assert band.rect().contains(centre), (band.rect(), centre)
-        # Clicking toggles the fold in both directions.
+        band = view._sidebar_header_band
+        meta_top = view._meta_card.findChild(QFrame, "CardTopBar")
+        assert meta_top is not None
+        assert not hasattr(view, "_rail_toggle_host"), "the rail toggle host is gone"
+        assert not view._rail.isAncestorOf(btn)
+
+        # Open: in the sidebar header band, right of the tab buttons.
         view._sidebar_user_collapsed = False
         view._sync_sidebar()
+        _pump()
+        assert btn.parentWidget() is band
+        assert band.isAncestorOf(view._side_tab_bar)
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (32, 32)
+        assert btn.x() >= view._side_tab_bar.x() + view._side_tab_bar.width()
+        assert band.width() - (btn.x() + btn.width()) == 16, "band right inset"
+        assert not meta_top.isAncestorOf(btn)
+
+        # Click the band placement: folds, and the same button reappears
+        # at the right end of the Dataset checks header.
         btn.click()
-        for _ in range(4):
+        _pump()
+        assert view._sidebar_collapsed is True
+        assert btn.parentWidget() is meta_top
+        assert meta_top.isAncestorOf(view._load_meta_btn)
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (32, 32)
+        assert btn.x() > view._load_meta_btn.x(), "toggle sits after the header tools"
+        assert meta_top.width() - (btn.x() + btn.width()) == 16, "checks-header right inset"
+        assert not band.isAncestorOf(btn)
+
+        # Click the checks-header placement: unfolds back into the band.
+        btn.click()
+        _pump()
+        assert view._sidebar_collapsed is False
+        assert btn.parentWidget() is band
+        assert btn.isVisible()
+        assert not meta_top.isAncestorOf(btn)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_header_composes_at_the_280px_minimum(qapp, tmp_path):
+    """At the 280px sidebar minimum the close button stays whole and clickable (dv-j4z1).
+
+    The tab buttons elide to fit beside the toggle: no tab rect may
+    intersect the toggle rect, the toggle must sit fully inside the
+    header band with its 16px right inset, and clicking it folds (then
+    the checks-header placement reopens).
+    """
+    from PySide6.QtCore import QRect
+
+    def _pump() -> None:
+        for _ in range(8):
             qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view.resize(1400, 800)
+        _pump()
+        # 304 = 280 (the sidebar minimum) + the host's 12px air each side.
+        view._side_host.setFixedWidth(304)
+        _pump()
+        assert view._side_scroll.width() == 280, view._side_scroll.width()
+        assert view._side_card.width() == 280
+        band = view._sidebar_header_band
+        btn = view._sidebar_toggle_btn
+        tab_bar = view._side_tab_bar
+        assert btn.parentWidget() is band
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (32, 32)
+        assert btn.x() >= 0
+        assert btn.x() + btn.width() <= band.width()
+        assert band.width() - (btn.x() + btn.width()) == 16
+        # Toggle rect in tab-bar coordinates (both live in the band).
+        toggle_in_tabs = QRect(
+            btn.x() - tab_bar.x(), btn.y() - tab_bar.y(), btn.width(), btn.height()
+        )
+        for i in range(tab_bar.count()):
+            rect = tab_bar.tabRect(i)
+            assert rect.width() > 0, (i, rect)
+            assert not rect.intersects(toggle_in_tabs), (i, rect, toggle_in_tabs)
+            assert rect.right() <= tab_bar.width(), (i, rect, tab_bar.width())
+        # Fully visible means clickable at the minimum width.
+        btn.click()
+        _pump()
         assert view._sidebar_collapsed is True
         btn.click()
-        for _ in range(4):
-            qapp.processEvents()
+        _pump()
         assert view._sidebar_collapsed is False
+        assert btn.parentWidget() is band
     finally:
         view.close()
         view.deleteLater()
 
 
 def test_sidebar_toggle_hides_on_the_response_page(qapp, tmp_path):
-    """The rail toggle folds the hidden Review sidebar on Response: hide it."""
+    """No dataset toggle on Response (dv-j4z1 rework of the dv-kez0(e) check).
+
+    The dataset toggle folds the Review sidebar, which the Response page
+    hides, so it must be invisible there in both fold states — but the
+    Response page keeps its own sidebar collapse control. Returning to
+    Review restores the dataset toggle in the placement its fold state
+    dictates (band when open, checks header when closed).
+    """
+    from PySide6.QtWidgets import QFrame
+
+    def _pump() -> None:
+        for _ in range(6):
+            qapp.processEvents()
+
     view = _view(qapp, tmp_path)
     try:
         btn = view._sidebar_toggle_btn
-        assert btn.isVisible(), "toggle visible on the Review page"
+        band = view._sidebar_header_band
+        meta_top = view._meta_card.findChild(QFrame, "CardTopBar")
+        assert btn.isVisible(), "open toggle visible in the band on Review"
+        assert btn.parentWidget() is band, "open toggle in the band on Review"
+
         view._show_response_page()
-        for _ in range(4):
-            qapp.processEvents()
-        assert not btn.isVisible(), "toggle must hide while _in_response"
+        _pump()
+        assert not btn.isVisible(), "dataset toggle must hide while _in_response"
+        assert view._response_composer._recommendations_collapse_btn.isVisible(), (
+            "the Response sidebar keeps its own collapse control"
+        )
         view._sync_sidebar()
         assert not btn.isVisible(), "a resize sync must not resurrect it on Response"
+
         view._show_review_page()
-        for _ in range(4):
-            qapp.processEvents()
-        assert btn.isVisible(), "toggle returns on the Review page"
+        _pump()
+        assert btn.isVisible(), "open toggle returns on Review"
+        assert btn.parentWidget() is band, "open toggle returns to the band"
+
+        # Closed state: same hiding, and back in the checks header.
+        view._sidebar_user_collapsed = True
+        view._sync_sidebar()
+        _pump()
+        assert btn.parentWidget() is meta_top
+        assert btn.isVisible()
+        view._show_response_page()
+        _pump()
+        assert not btn.isVisible(), "closed toggle must also hide on Response"
+        view._show_review_page()
+        _pump()
+        assert btn.isVisible(), "closed toggle returns on Review"
+        assert btn.parentWidget() is meta_top, "closed toggle returns to the Dataset checks header"
     finally:
         view.close()
         view.deleteLater()

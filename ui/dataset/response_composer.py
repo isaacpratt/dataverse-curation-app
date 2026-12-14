@@ -326,6 +326,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             size="sm",
         )
         collapse.clicked.connect(lambda: self.set_collapsed(True))
+        # Kept reachable: the dataset sidebar's header is measured against
+        # this sidebar (same band, same 32px toggle) by the parity tests.
+        self._recommendations_collapse_btn = collapse
         header.addWidget(collapse)
 
         self._filter_combo = make_combo(

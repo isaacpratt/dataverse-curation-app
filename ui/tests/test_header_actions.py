@@ -187,16 +187,35 @@ def test_action_buttons_carry_lucide_icons(view):
     assert not v._sidebar_toggle_btn.icon().isNull()
 
 
-def test_sidebar_toggle_is_the_last_action(view):
+def test_sidebar_toggle_sits_rightmost_in_the_checks_header_when_closed(view, qapp):
+    """Closed sidebar: the toggle is the Dataset checks header's last control (dv-j4z1).
+
+    It is not part of the page header's action row any more (the rail
+    placement and the old last-action slot are gone): while closed it
+    sits right of the Dataset checks tools (Load/Reload metadata) at the
+    header's right edge; while open it sits in the sidebar header band.
+    """
+    from PySide6.QtWidgets import QFrame
+
     v, _ = view
-    # The toggle must sit to the right of every other action control.
-    toggle = v._sidebar_toggle_btn.mapToGlobal(v._sidebar_toggle_btn.rect().center())
-    for name in ("_record_btn", "_check_btn", "_checks_cancel_btn", "_dl_cancel_btn"):
-        other = getattr(v, name, None)
-        if other is None or not other.isVisible():
-            continue
-        centre = other.mapToGlobal(other.rect().center())
-        assert centre.x() < toggle.x(), name
+    meta_top = v._meta_card.findChild(QFrame, "CardTopBar")
+    assert meta_top is not None
+    v._sidebar_user_collapsed = True
+    v._sync_sidebar()
+    for _ in range(4):
+        qapp.processEvents()
+    toggle = v._sidebar_toggle_btn
+    assert toggle.parentWidget() is meta_top
+    assert toggle.isVisible()
+    assert toggle.x() > v._load_meta_btn.x(), "toggle ends the Dataset checks header row"
+    assert meta_top.width() - (toggle.x() + toggle.width()) == 16
+
+    v._sidebar_user_collapsed = False
+    v._sync_sidebar()
+    for _ in range(4):
+        qapp.processEvents()
+    assert toggle.parentWidget() is v._sidebar_header_band
+    assert toggle.isVisible()
 
 
 def test_primary_button_is_a_standard_button(view):
