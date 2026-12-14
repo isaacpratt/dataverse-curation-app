@@ -98,8 +98,8 @@ def main() -> int:
         "the unfolded toggle sits in the sidebar header band beside the tabs",
     )
     report.check(
-        (toggle.width(), toggle.height()) == (32, 32) and toggle.isVisible(),
-        "the toggle is a fixed 32px visible button",
+        (toggle.width(), toggle.height()) == (36, 36) and toggle.isVisible(),
+        "the toggle is a fixed standard-height (36px) visible button",
         f"size={toggle.width()}x{toggle.height()} visible={toggle.isVisible()}",
     )
 

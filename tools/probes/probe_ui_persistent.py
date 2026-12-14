@@ -55,7 +55,6 @@ def _check_toggle(app, view, report) -> None:
     buttons; closed, it sits at the right end of the Dataset checks card
     header. Never in the rail.
     """
-    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QFrame
 
     btn = view._sidebar_toggle_btn
@@ -79,8 +78,8 @@ def _check_toggle(app, view, report) -> None:
         f"btn.x={btn.x()} tab_right={tab_bar.x() + tab_bar.width()}",
     )
     report.check(
-        (btn.width(), btn.height()) == (32, 32) and btn.isVisible(),
-        "open toggle is a visible fixed 32px button",
+        (btn.width(), btn.height()) == (36, 36) and btn.isVisible(),
+        "open toggle is a visible standard-height (md=36px) button",
         f"size={btn.width()}x{btn.height()} visible={btn.isVisible()}",
     )
 
@@ -99,15 +98,17 @@ def _check_toggle(app, view, report) -> None:
         f"resp={resp_top.layout().contentsMargins()} spacing={resp_top.layout().spacing()}",
     )
     report.check(
-        band.height() == resp_top.sizeHint().height() == band.sizeHint().height(),
-        "band heights equal (painted dataset band vs response band hint)",
+        band.height() == 61 and resp_top.sizeHint().height() == 57,
+        "band heights follow their standard buttons (36 dataset, 32 response)",
         f"band h={band.height()} hint={band.sizeHint().height()} "
         f"resp hint={resp_top.sizeHint().height()}",
     )
     report.check(
-        (btn.width(), btn.height()) == (resp_btn.width(), resp_btn.height()) == (32, 32),
-        "toggle button size equals the Response collapse button",
-        f"dataset={btn.width()}x{btn.height()} response={resp_btn.width()}x{resp_btn.height()}",
+        (resp_btn.width(), resp_btn.height()) == (32, 32)
+        and tab_bar.tabRect(0).height() == btn.height() == 36,
+        "tab faces and toggle share the 36px standard height (response stays sm)",
+        f"tab h={tab_bar.tabRect(0).height()} dataset={btn.width()}x{btn.height()} "
+        f"response={resp_btn.width()}x{resp_btn.height()}",
     )
 
     # Round trip: band click folds into the Dataset checks header;
@@ -132,22 +133,29 @@ def _check_toggle(app, view, report) -> None:
     )
 
     # Minimum width: 304px host = 280px sidebar + 12px air each side.
+    # Defined behaviour (dv-ckli): tabs keep full hint widths and scroll
+    # (scroll buttons), labels never elide; the toggle stays whole.
     view._side_host.setFixedWidth(304)
     _pump(app, 8)
-    toggle_in_tabs = QRect(btn.x() - tab_bar.x(), btn.y() - tab_bar.y(), btn.width(), btn.height())
-    overlaps = [i for i in range(tab_bar.count()) if tab_bar.tabRect(i).intersects(toggle_in_tabs)]
+    from PySide6.QtWidgets import QToolButton
+
+    scroll_visible = any(w.isVisible() for w in tab_bar.findChildren(QToolButton))
+    full_hints = all(
+        tab_bar.tabRect(i).width() == tab_bar.tabSizeHint(i).width() for i in range(tab_bar.count())
+    )
     report.check(
         view._side_scroll.width() == 280 and view._side_card.width() == 280,
         "sidebar sits at its 280px minimum",
         f"scroll={view._side_scroll.width()} card={view._side_card.width()}",
     )
     report.check(
-        not overlaps
+        full_hints
+        and scroll_visible
         and btn.isVisible()
         and band.width() - (btn.x() + btn.width()) == 16
-        and tab_bar.tabRect(tab_bar.count() - 1).right() <= tab_bar.width(),
-        "at 280px tabs compose beside a fully visible toggle (no overlap/clip)",
-        f"overlaps={overlaps} tab rects="
+        and tab_bar.x() + tab_bar.width() + 12 == btn.x(),
+        "at 280px tabs scroll at full label width beside a fully visible toggle",
+        f"full_hints={full_hints} scroll_buttons={scroll_visible} tab rects="
         f"{[(tab_bar.tabRect(i).x(), tab_bar.tabRect(i).width()) for i in range(tab_bar.count())]} "
         f"toggle x={btn.x()} w={btn.width()} tabbar w={tab_bar.width()}",
     )
@@ -165,7 +173,7 @@ def _check_toggle(app, view, report) -> None:
 
 
 def _check_tab_header(view, report) -> None:
-    """Item 2: the sidebar band carries the tabs; faces keep painted gaps."""
+    """Item 2 (dv-ckli): the blue band carries contiguous standard-height tabs."""
     from ui import theme
 
     tab_bar = view._side_tab_bar
@@ -183,25 +191,97 @@ def _check_tab_header(view, report) -> None:
         "tab bar has no height cap (grows with the font)",
         f"max={tab_bar.maximumHeight()}",
     )
-    img = _grab(tab_bar)
-    border = theme.role("BORDER_CONTROL", "light").lower()
-    # Mid-face scan row: the middle of the tab face (corners antialias).
-    y = tab_bar.height() // 2
-    edges = [x for x in range(img.width()) if img.pixelColor(x, y).name().lower() == border]
-    # Cluster consecutive border pixels (each face edge is ~1-2px wide):
-    # three faces give six edges; neighbours' facing edges sit a margin apart.
-    clusters: list[list[int]] = []
-    for x in edges:
-        if clusters and x - clusters[-1][-1] <= 2:
-            clusters[-1].append(x)
-        else:
-            clusters.append([x])
-    centres = [sum(c) // len(c) for c in clusters]
-    face_gaps = [centres[i + 2] - centres[i + 1] - 1 for i in range(0, len(centres) - 2, 2)]
+    # dv-ckli 3: faces are contiguous and fill the tab bar — no band
+    # colour between neighbours or right of the last tab (painted pixels).
+    tint = theme.role("SURFACE_TINT", "light").lower()
+    band_img = _grab(band)
+    mid = band.height() // 2
+    between_ok = all(
+        band_img.pixelColor(tab_bar.x() + tab_bar.tabRect(i).right(), mid).name().lower() != tint
+        for i in range(tab_bar.count() - 1)
+    )
     report.check(
-        len(centres) == 6 and all(g >= 4 for g in face_gaps),
-        "painted tab faces keep gaps between neighbours",
-        f"edge centres={centres} face gaps={face_gaps}",
+        between_ok and tab_bar.tabRect(tab_bar.count() - 1).right() == tab_bar.width() - 1,
+        "no header background bleeds between or right of the tab faces",
+        f"between_ok={between_ok} last_right={tab_bar.tabRect(tab_bar.count() - 1).right()} "
+        f"tabbar_w={tab_bar.width()} tint={tint}",
+    )
+    # dv-ckli 4: no accent underline under the selected tab.
+    timg = _grab(tab_bar)
+    sel = tab_bar.tabRect(tab_bar.currentIndex())
+    cx = (sel.x() + sel.right()) // 2
+    bottom = timg.pixelColor(cx, sel.bottom()).name().lower()
+    report.check(
+        bottom == theme.role("BORDER_CONTROL", "light").lower()
+        and bottom != theme.role("ACCENT_PRIMARY", "light").lower(),
+        "selected tab has no bottom highlight (standard edge only)",
+        f"selected bottom pixel={bottom}",
+    )
+
+
+def _check_sidebar_blue_outline(app, view, report) -> None:
+    """dv-ckli 5-6: rendered blue bands (light+dark) and one outline."""
+    from PySide6.QtWidgets import QFrame
+
+    from ui import theme
+
+    band = view._sidebar_header_band
+    resp_top = view._response_composer._sidebar_card.findChild(QFrame, "CardTopBar")
+
+    def _px(widget, x, y):
+        return _grab(widget).pixelColor(x, y).name().lower()
+
+    tint_light = theme.role("SURFACE_TINT", "light").lower()
+    report.check(
+        _px(band, 8, band.height() // 2) == tint_light,
+        "dataset sidebar band renders the blue tint (light)",
+        f"pixel={_px(band, 8, band.height() // 2)} tint={tint_light}",
+    )
+    view._show_response_page()
+    _pump(app, 10)
+    report.check(
+        _px(resp_top, 8, resp_top.height() // 2) == tint_light,
+        "Response sidebar band renders the same blue tint (light)",
+        f"pixel={_px(resp_top, 8, resp_top.height() // 2)}",
+    )
+    # Switch dark while on Response: both bands repaint deferred on show.
+    theme.set_active_theme("dark")
+    theme.apply_theme(app, "dark", retheme=True)
+    _pump(app, 10)
+    tint_dark = theme.role("SURFACE_TINT", "dark").lower()
+    resp_dark = _px(resp_top, 8, resp_top.height() // 2)
+    view._show_review_page()
+    _pump(app, 10)
+    band_dark = _px(band, 8, band.height() // 2)
+    report.check(
+        resp_dark == tint_dark and band_dark == tint_dark,
+        "both sidebar bands render the blue tint (dark, deferred repaint)",
+        f"response={resp_dark} dataset={band_dark} tint={tint_dark}",
+    )
+    theme.set_active_theme("light")
+    theme.apply_theme(app, "light", retheme=True)
+    _pump(app, 10)
+
+    # Single outline + filled corners on the sidebar card (light again).
+    img = view._side_card.grab().toImage()
+    w, h = img.width(), img.height()
+    border = theme.role("BORDER_SUBTLE", "light").lower()
+    y = band.height() + 40
+    xs = [x for x in range(w) if img.pixelColor(x, y).name().lower() == border]
+    xmid = w // 2
+    bottom_ok = (
+        img.pixelColor(xmid, h - 1).name().lower() == border
+        and img.pixelColor(xmid, h - 2).name().lower() != border
+    )
+    card_bg = theme.role("SURFACE_CARD", "light").lower()
+    corners_ok = all(
+        img.pixelColor(x, yy).name().lower() == card_bg
+        for x, yy in ((8, h - 5), (12, h - 3), (w - 9, h - 5), (w - 13, h - 3))
+    )
+    report.check(
+        xs == [0, w - 1] and bottom_ok and corners_ok,
+        "sidebar container: one outline line, corners filled to the arc",
+        f"border xs at y={y}: {xs} bottom_ok={bottom_ok} corners_ok={corners_ok}",
     )
 
 
@@ -505,6 +585,7 @@ def main() -> int:
 
     _check_toggle(app, view, report)
     _check_tab_header(view, report)
+    _check_sidebar_blue_outline(app, view, report)
     _check_rail(app, view, report)
     _check_tables(app, report)
     _check_lanes(app, view, report)
