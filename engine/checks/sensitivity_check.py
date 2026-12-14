@@ -13,14 +13,22 @@ Bands are fixed (plan §4): ``likely-no`` 0-39, ``maybe`` 40-74,
 Q5's small-cell (k<5) signal is not checked (no per-cell frequencies reach
 the engine); the identifier-risk result carries that explicitly in its
 evidence, rationale and ``details["small_cell"]`` instead of a fabricated
-absent signal.
+absent signal. Every Q5 emission path — scored, not-scanned and hidden
+follow-up — carries the same ``details["small_cell"]`` record via the
+centralized ``_decorate_identifier_risk`` helper, so consumers never read
+its absence as "counted, none found".
 """
 
 from pathlib import Path
 from typing import Any, ClassVar
 
 from engine.assessment.evidence import scan
-from engine.assessment.questions import SMALL_CELL_NOT_CHECKED, evaluate_all
+from engine.assessment.questions import (
+    SMALL_CELL_EVIDENCE_INDICATOR,
+    SMALL_CELL_NOT_CHECKED,
+    evaluate_all,
+    small_cell_evidence,
+)
 from engine.assessment.scoring import BAND_INCOMPLETE
 from engine.checks.base import Check, CheckResult
 
@@ -54,14 +62,42 @@ BAND_LIKELY_YES = "likely-yes"
 BAND_NOT_SCANNED = "not-scanned"
 
 
+def _small_cell_record() -> dict[str, Any]:
+    """Return the single not-checked small-cell record shape for every Q5 path."""
+    return {"checked": False, "reason": SMALL_CELL_NOT_CHECKED}
+
+
+def _decorate_identifier_risk(details: dict[str, Any]) -> dict[str, Any]:
+    """Attach the Q5 small-cell record (and evidence entry) to ``details``.
+
+    Centralized so scored, not-scanned and hidden-follow-up branches cannot
+    drift: every identifier-risk result carries ``details["small_cell"]``
+    with the same shape, plus the zero-weight evidence entry when an
+    evidence list is present (or created here for the hidden skip).
+    Idempotent for the evidence entry — the scored assessment already
+    carries it.
+    """
+    details["small_cell"] = _small_cell_record()
+    evidence = details.setdefault("evidence", [])
+    if not any(
+        isinstance(entry, dict) and entry.get("indicator") == SMALL_CELL_EVIDENCE_INDICATOR
+        for entry in evidence
+    ):
+        evidence.append(small_cell_evidence())
+    return details
+
+
 def _skipped_follow_up(check_id: str) -> CheckResult:
     """Return an internal skip for a follow-up that is not raised (hidden in the UI)."""
+    details: dict[str, Any] = {"skipped": True, "reason": f"Q1 below {RAISE_THRESHOLD}"}
+    if check_id == IDENTIFIER_RISK:
+        _decorate_identifier_risk(details)
     return CheckResult(
         check_id=check_id,
         level="warning",
         passed=True,
         message="Not raised — Q1 did not appear to involve human participants",
-        details={"skipped": True, "reason": f"Q1 below {RAISE_THRESHOLD}"},
+        details=details,
     )
 
 
@@ -126,7 +162,11 @@ class SensitivityCheck(Check):
             if assessment.band == BAND_NOT_SCANNED:
                 details: dict[str, Any] = {"skipped": True, "reason": assessment.rationale}
                 if qid == IDENTIFIER_RISK:
-                    details["small_cell"] = {"checked": False, "reason": SMALL_CELL_NOT_CHECKED}
+                    # Carry the assessment evidence (incl. the zero-weight
+                    # small-cell entry) instead of dropping it, then attach
+                    # the shared not-checked record.
+                    details["evidence"] = list(assessment.evidence)
+                    _decorate_identifier_risk(details)
                 results.append(
                     CheckResult(
                         check_id=qid,
@@ -140,12 +180,6 @@ class SensitivityCheck(Check):
                 continue
             result = _result(qid, assessment, assessment.rationale)
             if qid == IDENTIFIER_RISK:
-                # Explicit not-checked record for the deprecated small-cell
-                # signal, so consumers never read its absence as "counted,
-                # none found".
-                result.details["small_cell"] = {
-                    "checked": False,
-                    "reason": SMALL_CELL_NOT_CHECKED,
-                }
+                _decorate_identifier_risk(result.details)
             results.append(result)
         return results

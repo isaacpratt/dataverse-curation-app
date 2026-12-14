@@ -47,6 +47,16 @@ SMALL_CELL_NOT_CHECKED = (
     "reach the engine (variable metadata carries labels and types only)"
 )
 
+# Indicator label for the zero-weight small-cell evidence entry (single
+# source so the scored and not-scanned branches cannot drift apart).
+SMALL_CELL_EVIDENCE_INDICATOR = "small-cell (k<5) not checked"
+
+
+def small_cell_evidence() -> dict[str, Any]:
+    """Return a fresh zero-weight not-checked evidence entry for Q5."""
+    return {"indicator": SMALL_CELL_EVIDENCE_INDICATOR, "source": "engine", "weight": 0}
+
+
 #: Source kind for a path, used for the authority weighting.
 _METADATA_SUFFIXES = (".json", ".xml", ".ddi")
 _TABULAR_SUFFIXES = (".csv", ".tsv")
@@ -62,13 +72,13 @@ def _source_kind(path: str) -> str:
     return "docs"
 
 
-def _not_scanned(reason: str) -> Assessment:
+def _not_scanned(reason: str, evidence: list[dict[str, Any]] | None = None) -> Assessment:
     return Assessment(
         score=0,
         band=BAND_NOT_SCANNED,
         basis=0,
         rationale=reason,
-        evidence=[],
+        evidence=list(evidence) if evidence is not None else [],
     )
 
 
@@ -340,7 +350,8 @@ def eval_identifier_risk(
         )
     if not evidence.tabular and not signals:
         return _not_scanned(
-            f"no tabular sources or identifier findings to scan; {SMALL_CELL_NOT_CHECKED}"
+            f"no tabular sources or identifier findings to scan; {SMALL_CELL_NOT_CHECKED}",
+            evidence=[small_cell_evidence()],
         )
     coverage = 1.0
     if evidence.tabular:
@@ -351,9 +362,7 @@ def eval_identifier_risk(
     # The not-checked signal rides the evidence and rationale so a curator
     # (and the exported record) sees that absence of a small-cell signal is
     # "not counted", never "no small cells".
-    assessment.evidence.append(
-        {"indicator": "small-cell (k<5) not checked", "source": "engine", "weight": 0}
-    )
+    assessment.evidence.append(small_cell_evidence())
     assessment.rationale = f"{assessment.rationale} {SMALL_CELL_NOT_CHECKED.capitalize()}."
     return assessment
 
