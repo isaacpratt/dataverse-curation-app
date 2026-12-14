@@ -172,6 +172,65 @@ def test_new_version_invalidates_the_pid() -> None:
     caches.invalidate_inventory_cache()
 
 
+def test_fallback_inventory_is_not_cached_under_requested_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A published fallback for a draft request must warn on every call.
+
+    Caching it under "draft" would serve the published inventory later
+    with no warning. The fallback may be cached under its actual version.
+    """
+    import curation.applog as applog
+
+    caches.invalidate_inventory_cache()
+    client = _client()
+    calls = {"n": 0}
+
+    def _fetch(identifier: str, version: str = "draft", **_kw: Any) -> Any:
+        calls["n"] += 1
+        return _version_doc([_file()]), ":latest", ["=403"]
+
+    monkeypatch.setattr(client, "_fetch_version_data", _fetch)
+    applog.clear()
+    try:
+        first = client.get_file_inventory("doi:10.5072/FK2/A")  # draft requested
+        second = client.get_file_inventory("doi:10.5072/FK2/A")  # draft again
+        warned = "\n".join(applog.lines()).count("requested :draft unavailable")
+        cached_draft = caches.get_cached_inventory(
+            "https://example.invalid", "token", "doi:10.5072/FK2/A", "draft"
+        )
+        cached_actual = caches.get_cached_inventory(
+            "https://example.invalid", "token", "doi:10.5072/FK2/A", "latest"
+        )
+    finally:
+        caches.invalidate_inventory_cache()
+        applog.clear()
+    assert first == second
+    assert calls["n"] == 2  # draft was not served from the fallback cache
+    assert warned == 2  # every draft request re-issues the warning
+    assert cached_draft is None
+    assert cached_actual is not None
+
+
+def test_inventory_cache_deep_copies_on_set_and_get() -> None:
+    """Nested mutation of the source or of a returned copy must not leak."""
+    caches.invalidate_inventory_cache()
+    base, token, pid = "https://demo.test", "token", "doi:10.5072/FK2/A"
+    source: list[dict[str, Any]] = [{"path": "a.csv", "meta": {"tags": ["x"]}}]
+    try:
+        caches.set_cached_inventory(base, token, pid, source)
+        source[0]["meta"]["tags"].append("polluted-after-set")
+        source[0]["path"] = "mutated.csv"
+        got = caches.get_cached_inventory(base, token, pid)
+        assert got == [{"path": "a.csv", "meta": {"tags": ["x"]}}]
+        assert got is not None
+        got[0]["meta"]["tags"].append("polluted-after-get")
+        again = caches.get_cached_inventory(base, token, pid)
+        assert again == [{"path": "a.csv", "meta": {"tags": ["x"]}}]
+    finally:
+        caches.invalidate_inventory_cache()
+
+
 def test_invalidate_one_pid_leaves_others() -> None:
     caches.invalidate_inventory_cache()
     base, token = "https://demo.test", "token"

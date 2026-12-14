@@ -152,6 +152,27 @@ def test_crawl_cap_only_truncates_when_another_page_is_needed(
     assert "TRUNCATED" in _log_text()
 
 
+def test_crawl_clamped_short_first_page_keeps_paging_to_total(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Server clamps per_page (3 requested, 2 returned) but total says 5.
+
+    The short first page must not end the crawl: paging advances by the
+    actual batch length until documents_received reaches total_count.
+    """
+    rows, _ = _crawl(
+        monkeypatch,
+        {
+            0: ([_row("a"), _row("b")], 5),
+            2: ([_row("c"), _row("d")], 5),
+            4: ([_row("e")], 5),
+        },
+        per_page=3,
+    )
+    assert [row["persistent_id"] for row in rows] == ["a", "b", "c", "d", "e"]
+    assert "TRUNCATED" not in _log_text()
+
+
 def test_crawl_draft_shadow_is_not_counted_as_new(monkeypatch: pytest.MonkeyPatch) -> None:
     rows, _ = _crawl(
         monkeypatch,

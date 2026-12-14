@@ -14,6 +14,8 @@ a half-written file or a malformed row.
 
 from __future__ import annotations
 
+import hashlib
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +30,40 @@ CACHE_SLOT_ALL_COLLECTIONS = "whole repository"
 # full row sets is the working assumption).
 _MAX_CACHE_SLOTS = 10
 
+# Serializes save_dashboard_cache's read-modify-write across threads (the
+# same pattern as the client disk caches' _DISK_CACHE_LOCK): two saves
+# racing could otherwise each read the file, merge their own slot, and
+# the second write would drop the first writer's slot (dv-tuz3).
+_SAVE_LOCK = threading.Lock()
 
-def dashboard_cache_key(base_url: str, collection: str) -> str:
-    """Cache slot per instance + collection (both normalized, never raises)."""
+
+def _warn_failure(operation: str, exc: BaseException) -> None:
+    """Record a dashboard-cache failure class without breaking the caller."""
+    try:
+        from curation.applog import get_app_log
+
+        get_app_log().warn(f"{operation} failed ({type(exc).__name__})")
+    except Exception:
+        pass
+
+
+def dashboard_cache_key(base_url: str, collection: str, api_token: str = "") -> str:
+    """Cache slot per instance + account + collection (never raises).
+
+    With a token, the slot carries sha256(token)[:16] — the construction
+    the client caches use — so account B is never served account A's
+    enriched rows from a shared workspace (dv-tuz3). Without a token
+    (guest/no-authenticated dashboard) the legacy ``base|collection``
+    slot is kept, mirroring the allowed-labels cache: pre-existing
+    slots stay readable for the anonymous case, and an authenticated
+    read never falls back to a token-blind slot.
+    """
     try:
         base = (base_url or "").rstrip("/").lower()
         coll = (collection or "").strip().lower() or CACHE_SLOT_ALL_COLLECTIONS
+        if api_token:
+            fp = hashlib.sha256(api_token.encode("utf-8")).hexdigest()[:16]
+            return f"{base}|{fp}|{coll}"
         return f"{base}|{coll}"
     except Exception:
         return "default"
@@ -184,10 +214,10 @@ def load_dashboard_cache(workspace: Path, key: str) -> dict[str, Any] | None:
         return None
 
 
-def save_dashboard_cache(
+def _save_dashboard_cache_unlocked(
     workspace: Path, key: str, datasets: list[dict[str, Any]], labels: list[Any]
 ) -> None:
-    """Persist one dashboard slot (best-effort, never raises).
+    """Persist one dashboard slot (best-effort, never raises). Caller holds _SAVE_LOCK.
 
     Strips per-row `_sort_*` caches and caps stored slots to avoid unbounded
     growth (up to 10 collections × their full row sets).
@@ -240,10 +270,25 @@ def save_dashboard_cache(
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(data)
             os.replace(tmp_name, path)
-        except Exception:
+        except Exception as exc:
             try:
                 os.unlink(tmp_name)
             except OSError:
                 pass
-    except Exception:
+            _warn_failure("dashboard cache write", exc)
+    except Exception as exc:
+        _warn_failure("dashboard cache save", exc)
         return
+
+
+def save_dashboard_cache(
+    workspace: Path, key: str, datasets: list[dict[str, Any]], labels: list[Any]
+) -> None:
+    """Persist one dashboard slot under the save lock (best-effort, never raises).
+
+    The lock serializes the read-modify-write so concurrent saves cannot
+    drop each other's slots; write failures are logged, not swallowed
+    (dv-tuz3).
+    """
+    with _SAVE_LOCK:
+        _save_dashboard_cache_unlocked(workspace, key, datasets, labels)

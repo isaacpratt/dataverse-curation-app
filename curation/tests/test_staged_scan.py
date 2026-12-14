@@ -9,6 +9,8 @@ that a refresh re-walks while a plain read does not.
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 import curation.staged_scan as ss
 
 
@@ -201,3 +203,83 @@ def test_content_rules_read_the_shared_scan(tmp_path, monkeypatch):
         "incomplete"
     )
     assert len(walks) == 1  # every rule read the one scan
+
+
+def test_symlinked_file_is_absent_from_scan_and_content_rules(tmp_path: Path) -> None:
+    """A staged symlink pointing outside must never be read (dv-75ux)."""
+    from curation import review_rules as rr
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("TOPSECRET-CONTENT", encoding="utf-8")
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "real.txt").write_text("public", encoding="utf-8")
+    try:
+        (staged / "link.txt").symlink_to(secret)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    scan = ss.scan_staged_tree(staged, refresh=True)
+    assert [p.name for p in scan.files] == ["real.txt"]
+    assert "link.txt" not in scan.rel_paths
+    assert not scan.is_staged("link.txt")
+
+    rr._CONTENT_MEMO.clear()
+    rule = {
+        "id": "secret-rule",
+        "label": "secret",
+        "level": "required",
+        "requirement": "R",
+        "scope": ["file-content"],
+        "match": "substring",
+        "pattern": "TOPSECRET",
+        "case_sensitive": False,
+        "response_template": "",
+    }
+    result = rr.evaluate_content_rule(rule, {}, [], staged_dir=staged)
+    assert result["status"] == "incomplete"  # never reads through the link
+
+
+def test_walk_oserror_is_an_error_scan_not_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing walk is explicit and carries no path (dv-75ux)."""
+    _tree(tmp_path)
+
+    def _boom(self: Path, *args: Any, **kwargs: Any) -> Any:
+        raise OSError("cannot read /secret/workspace/path")
+
+    monkeypatch.setattr(Path, "rglob", _boom)
+    scan = ss.scan_staged_tree(tmp_path, refresh=True)
+    assert scan.error
+    assert "OSError" in scan.error
+    assert "/secret" not in scan.error
+    assert scan.count == 0
+    assert scan.signature is None
+
+    # The content rules surface it as unknown, not "nothing staged".
+    from curation import review_rules as rr
+
+    rr._CONTENT_MEMO.clear()
+    rule = {
+        "id": "r",
+        "label": "r",
+        "level": "required",
+        "requirement": "R",
+        "scope": ["file-content"],
+        "match": "substring",
+        "pattern": "alpha",
+        "case_sensitive": False,
+        "response_template": "",
+    }
+    outcome = rr.evaluate_content_rule(rule, {}, [], staged_dir=tmp_path)
+    assert outcome["pending"] is True  # unknown, never a normal incomplete
+    assert "staged scan failed" in outcome["value"]
+
+
+def test_missing_root_is_a_normal_empty_scan_not_an_error(tmp_path: Path) -> None:
+    scan = ss.scan_staged_tree(tmp_path / "missing", refresh=True)
+    assert scan.error == ""
+    assert scan.count == 0

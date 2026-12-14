@@ -309,6 +309,9 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "local columns refresh failed (": "Log line prefix for a best-effort local-state read",
         "dashboard cache save failed (": "Log line prefix for a best-effort cache write",
     },
+    "ui/dataset/actions_section.py": {
+        "sensitivity gate check failed (": "Log line prefix for a failed sensitivity-gate check (fail-closed path)",
+    },
     "ui/dataset/header_section.py": {
         "<a href='": "rich-text link markup",
         "; text-decoration:none;'>": "rich-text link markup",

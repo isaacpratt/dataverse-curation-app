@@ -174,6 +174,27 @@ class TestLine:
         assert format_line(assess(_report())) == "ready"
 
 
+class _Malformed:
+    """No passed/level — classify() raises on it (dv-hxc6)."""
+
+
+def test_malformed_entry_does_not_hide_later_error():
+    report = DatasetReport(
+        persistent_id="doi:10.5072/FK2/EXAMPLE",
+        label="Example",
+        engine_version="test",
+        dataset_checks=[
+            _Malformed(),  # type: ignore[list-item]
+            CheckResult(check_id="format.csv.pii", level="error", passed=False, message="bad"),
+        ],
+    )
+    verdict = assess(report)
+    assert verdict.level == LEVEL_BLOCKED
+    reasons = {r.key: r.count for r in verdict.reasons}
+    # Malformed counts as an error; the valid error after it still counts.
+    assert reasons[REASON_ERRORS] == 2
+
+
 def test_finding_key_matches_storage():
     """The engine mirror must stay identical to storage.finding_key."""
     assert finding_key("format.csv.pii", "a.csv", "2  emails") == (

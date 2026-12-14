@@ -1018,7 +1018,11 @@ class DashboardView(QWidget):
                 or getattr(self._config.dataverse, "subtree", "")
                 or ""
             )
-            return dashboard_cache_key(self._config.dataverse.base_url, collection)
+            return dashboard_cache_key(
+                self._config.dataverse.base_url,
+                collection,
+                getattr(self._config.dataverse, "api_token", "") or "",
+            )
         except Exception:
             return "default"
 

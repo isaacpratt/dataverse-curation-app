@@ -85,15 +85,33 @@ def _is_resolved(dispositions: dict[str, Any] | None, key: str) -> bool:
 
 
 def _count_check_findings(report: Any, dispositions: dict[str, Any] | None) -> tuple[int, int]:
-    """Unresolved error/warning findings across dataset and per-file checks."""
+    """Unresolved error/warning findings across dataset and per-file checks.
+
+    Per-entry isolation (dv-hxc6): one malformed entry counts as an error
+    and the entries after it are still counted — the previous whole-loop
+    swallow returned partial counts, so a malformed first entry could
+    hide a later error finding behind a "ready" verdict.
+    """
     errors = warnings = 0
     try:
-        entries = [(c, "") for c in list(getattr(report, "dataset_checks", None) or [])] + [
-            (c, str(getattr(f, "path", "") or ""))
-            for f in list(getattr(report, "files", None) or [])
-            for c in list(getattr(f, "checks", None) or [])
-        ]
-        for c, path in entries:
+        dataset_checks = list(getattr(report, "dataset_checks", None) or [])
+    except Exception:
+        return (1, 0)
+    try:
+        files = list(getattr(report, "files", None) or [])
+    except Exception:
+        return (1, 0)
+    entries: list[tuple[Any, str]] = [(c, "") for c in dataset_checks]
+    for f in files:
+        try:
+            path = str(getattr(f, "path", "") or "")
+            checks = list(getattr(f, "checks", None) or [])
+        except Exception:
+            errors += 1
+            continue
+        entries.extend((c, path) for c in checks)
+    for c, path in entries:
+        try:
             kind = classify(c)
             if kind not in ("failed-error", "failed-warning"):
                 continue
@@ -108,8 +126,10 @@ def _count_check_findings(report: Any, dispositions: dict[str, Any] | None) -> t
                 errors += 1
             else:
                 warnings += 1
-    except Exception:
-        pass
+        except Exception:
+            # Unclassifiable entry: count it as an error, keep counting.
+            errors += 1
+            continue
     return errors, warnings
 
 

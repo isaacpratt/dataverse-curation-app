@@ -6,6 +6,7 @@ best-effort and atomic (metadatablocks_cache.json and curation_labels.json).
 Write failures are logged and swallowed.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -354,7 +355,7 @@ def get_cached_inventory(
             if hit is not None and time.monotonic() - hit[0] >= _INVENTORY_TTL_S:
                 _INVENTORY_CACHE.pop(key, None)
                 hit = None
-        return [dict(item) for item in hit[1]] if hit is not None else None
+        return copy.deepcopy(hit[1]) if hit is not None else None
     except Exception:
         return None
 
@@ -368,7 +369,7 @@ def set_cached_inventory(
 ) -> None:
     """Store a successful inventory fetch in the bounded memory cache."""
     try:
-        clean = [dict(item) for item in (inventory or []) if isinstance(item, dict)]
+        clean = [copy.deepcopy(item) for item in (inventory or []) if isinstance(item, dict)]
         key = inventory_cache_key(base_url, api_token, persistent_id, version)
         with _INVENTORY_LOCK:
             _INVENTORY_CACHE.pop(key, None)

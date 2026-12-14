@@ -105,6 +105,61 @@ def test_cache_key_separates_instances_and_collections() -> None:
     assert dashboard_cache_key("https://other.example.ca", "dv") != a
 
 
+def test_cache_key_isolates_accounts_by_token() -> None:
+    """Account B must never be served account A's slot (dv-tuz3)."""
+    a = dashboard_cache_key("https://demo.example.ca", "dv", "token-a")
+    b = dashboard_cache_key("https://demo.example.ca", "dv", "token-b")
+    assert a != b
+    assert "token-a" not in a  # fingerprint, not the token
+    assert "token-b" not in b
+    # Guest (no token) keeps the legacy slot so old caches stay readable.
+    assert dashboard_cache_key("https://demo.example.ca/", "dv") == ("https://demo.example.ca|dv")
+
+
+def test_token_slots_do_not_cross_serve(tmp_path: Path) -> None:
+    ka = dashboard_cache_key("https://demo.example.ca", "dv", "token-a")
+    kb = dashboard_cache_key("https://demo.example.ca", "dv", "token-b")
+    save_dashboard_cache(tmp_path, ka, [_row("doi:1")], [])
+    assert load_dashboard_cache(tmp_path, kb) is None
+    entry = load_dashboard_cache(tmp_path, ka)
+    assert entry is not None
+    assert [d["persistent_id"] for d in entry["datasets"]] == ["doi:1"]
+
+
+def test_concurrent_saves_do_not_drop_slots(tmp_path: Path) -> None:
+    import threading
+
+    keys = [dashboard_cache_key("https://demo.example.ca", f"coll{i}", "tok") for i in range(8)]
+
+    def _save(index: int) -> None:
+        for _ in range(5):
+            save_dashboard_cache(tmp_path, keys[index], [_row(f"doi:{index}")], [])
+
+    threads = [threading.Thread(target=_save, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for i, key in enumerate(keys):
+        entry = load_dashboard_cache(tmp_path, key)
+        assert entry is not None, key
+        assert [d["persistent_id"] for d in entry["datasets"]] == [f"doi:{i}"]
+
+
+def test_save_failure_is_logged(tmp_path: Path) -> None:
+    import curation.applog as applog
+
+    blocker = tmp_path / "blocked"
+    blocker.write_text("x", encoding="utf-8")
+    applog.clear()
+    try:
+        save_dashboard_cache(blocker, "k", [_row("doi:1")], [])
+        text = "\n".join(applog.lines())
+    finally:
+        applog.clear()
+    assert "dashboard cache" in text
+
+
 def test_cache_slots_do_not_clobber(tmp_path: Path) -> None:
     k1 = dashboard_cache_key("https://a.example.ca", "dv")
     k2 = dashboard_cache_key("https://a.example.ca", "other")

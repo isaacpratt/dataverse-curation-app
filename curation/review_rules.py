@@ -1525,6 +1525,9 @@ def _match_file_content(rule: dict[str, Any], staged_dir: Any) -> tuple[bool | N
         scan = scan_staged_tree(root)
     except Exception:
         return None, "— (download dataset to check file contents)"
+    if getattr(scan, "error", ""):
+        # The walk failed (dv-75ux): unknown, never "nothing staged".
+        return None, "— (staged scan failed; file contents unknown)"
     sig = scan.signature
     if sig is None:
         return None, "— (download dataset to check file contents)"
