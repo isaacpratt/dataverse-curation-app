@@ -41,6 +41,7 @@ def test_kit_public_api_exists(qapp):
         (kit.make_number_field(), AppNumberField),
         (kit.make_value_list(), AppValueList),
         ((kit.make_card("Card")[0]), QFrame),
+        ((kit.make_card_top_bar()[0]), QFrame),
     ]
     for widget, cls in cases:
         assert isinstance(widget, cls), f"expected {cls.__name__}"

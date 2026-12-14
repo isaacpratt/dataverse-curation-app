@@ -616,6 +616,7 @@ __all__ = [
     "make_caption_label",
     "make_card",
     "make_card_title",
+    "make_card_top_bar",
     "make_cell_control",
     "make_checkbox",
     "make_combo",
@@ -2617,6 +2618,43 @@ def make_reset_columns_button(
     )
 
 
+def make_card_top_bar(parent: QWidget | None = None) -> tuple[QFrame, QHBoxLayout]:
+    """Build the one card header band: pale (blue) page surface, 8px top radii.
+
+    Returns (band, header_layout). This is the band ``make_card`` puts over
+    every card body — and the band the dataset sidebar builds its tab row
+    into — so the two headers share one palette, one set of contents
+    margins (16/12/16/12) and one spacing (12) by construction and cannot
+    drift apart. The band keeps its content height: in a stretched card it
+    must not absorb half the extra height and float its controls mid-card.
+
+    The band repaints on a live theme switch through the card that hosts
+    it: ``_reapply_card`` finds the first ``CardTopBar`` inside the
+    registered card and re-dresses it, so a caller must place the band in
+    a card registered with the ``"card"`` sheet (as ``make_card`` and the
+    dataset sidebar's card both are).
+    """
+    top = QFrame(parent)
+    # Scoped (#id): a bare `QFrame {...}` rule would restyle every QFrame
+    # below this bar - inline scope beats app-level rules subtree-wide.
+    top.setObjectName("CardTopBar")
+    top.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+
+    def _apply() -> None:
+        theme = _active_theme()
+        top.setStyleSheet(
+            f"QFrame#CardTopBar {{ background: {role('SURFACE_PAGE', theme)}; "
+            f"border-bottom: 1px solid {role('SURFACE_SUBTLE', theme)}; "
+            "border-top-left-radius: 8px; border-top-right-radius: 8px; }"
+        )
+
+    _apply()
+    top_lay = QHBoxLayout(top)
+    top_lay.setContentsMargins(16, 12, 16, 12)
+    top_lay.setSpacing(12)
+    return top, top_lay
+
+
 def make_card(
     title: str, parent: QWidget | None = None
 ) -> tuple[QFrame, QVBoxLayout, QLabel, QHBoxLayout]:
@@ -2630,34 +2668,19 @@ def make_card(
     outer = QVBoxLayout(card)
     outer.setContentsMargins(0, 0, 0, 0)
     outer.setSpacing(0)
-    top = QFrame()
-    # Scoped (#id): a bare `QFrame {...}` rule would restyle every QFrame
-    # below this bar - inline scope beats app-level rules subtree-wide.
-    top.setObjectName("CardTopBar")
-    # The title bar keeps its content height: in a stretched card (the
-    # response composer's letter grows to match the taller sidebar) it must
-    # not absorb half the extra height and float the title mid-card.
-    top.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+    top, top_lay = make_card_top_bar()
 
-    def _apply() -> None:
+    def _apply_card() -> None:
         theme = _active_theme()
         card.setStyleSheet(
             f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
             f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
         )
-        top.setStyleSheet(
-            f"QFrame#CardTopBar {{ background: {role('SURFACE_PAGE', theme)}; "
-            f"border-bottom: 1px solid {role('SURFACE_SUBTLE', theme)}; "
-            "border-top-left-radius: 8px; border-top-right-radius: 8px; }"
-        )
 
-    _apply()
+    _apply_card()
     # One registration covers both faces: they are one card. The top bar is
     # found through the card, so the spec stays plain data.
     _register(card, "card")
-    top_lay = QHBoxLayout(top)
-    top_lay.setContentsMargins(16, 12, 16, 12)
-    top_lay.setSpacing(12)
     title_lbl = QLabel(title)
     title_lbl.setObjectName("CardTitle")
     top_lay.addWidget(title_lbl)
