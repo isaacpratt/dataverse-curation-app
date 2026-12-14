@@ -392,16 +392,16 @@ class DatasetDetailView(
         self._checks_cancel_btn.clicked.connect(self._on_cancel_checks_click)
         self._checks_cancel_btn.setVisible(False)
         actions_row.addWidget(self._checks_cancel_btn)
-        # Sidebar toggle: the same 32px secondary icon button as the Response
-        # sidebar's collapse control. `_sync_sidebar` reparents this one
-        # button between the sidebar header (open) and the Dataset checks
-        # header (closed), so there is always exactly one.
+        # Sidebar toggle at the standard button height (md, dv-ckli) — the
+        # same height as the tab buttons beside it. `_sync_sidebar` reparents
+        # this one button between the sidebar header (open) and the Dataset
+        # checks header (closed), so there is always exactly one.
         self._sidebar_toggle_btn = make_icon_button(
             "sidebar_hide",
             t("detail.sidebar.collapse_tip"),
             accessible_name=t("detail.sidebar.collapse_a11y"),
             kind="secondary",
-            size="sm",
+            size="md",
             fallback_text=t("detail.sidebar.collapse_a11y"),
         )
         self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
@@ -554,26 +554,25 @@ class DatasetDetailView(
         side_wrap.setContentsMargins(0, 0, 0, 0)
         self._side_wrap = side_wrap
 
-        # The sidebar header is the shared card top bar (`make_card_top_bar`,
-        # the builder `make_card` uses): a blue header section holding the tab
-        # buttons and, at its right end, the close toggle. A standalone QTabBar
-        # in a real layout row, so the toggle keeps its 16px inset at every
-        # width and the tabs elide around it at 280px (old tab corner: dv-0doy).
+        # The sidebar header is the shared card top bar, tinted blue below:
+        # tab buttons plus the close toggle at its right end (dv-ckli).
         side_band, side_band_lay = make_card_top_bar()
         self._sidebar_header_band = side_band
         self._sidebar_header_lay = side_band_lay
 
         self._side_tab_bar = QTabBar()
         self._side_tab_bar.setObjectName("DetailSideTabBar")
-        # Tabs elide at the sidebar minimum; the toggle is never squeezed.
-        self._side_tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
-        self._side_tab_bar.setUsesScrollButtons(False)
-        self._side_tab_bar.setExpanding(False)
-        # The band's 12px vertical margins replace the global tab margin
-        # (7px, dv-l0u7): faces sit flush, the band matches the Response
-        # sidebar's height, and the 3px horizontal margin keeps face gaps.
+        # Labels never elide ("Version ...", dv-ckli): tabs keep full hints
+        # and scroll below ~340px card width; the toggle stays visible at 280px.
+        self._side_tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
+        self._side_tab_bar.setUsesScrollButtons(True)
+        self._side_tab_bar.setExpanding(True)
+        # Contiguous faces at the standard height (md=36px; 9px vertical
+        # padding lands the face on 36), so no band shows between tabs (dv-ckli).
         self._side_tab_bar.setStyleSheet(
-            "QTabBar#DetailSideTabBar::tab { margin: 0px 3px; padding: 6px 12px; }"
+            "QTabBar#DetailSideTabBar::tab { margin: 0px; padding: 9px 10px; border-radius: 0px; }"
+            "QTabBar#DetailSideTabBar::tab:first { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }"
+            "QTabBar#DetailSideTabBar::tab:last { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }"
         )
         self._side_tab_bar.addTab(t("detail.sections.preview"))
         self._side_tab_bar.addTab(t("detail.sections.version_log"))
@@ -591,19 +590,26 @@ class DatasetDetailView(
         self._side_stack.addWidget(self._dataset_log_card)
         self._side_tab_bar.currentChanged.connect(self._side_stack.setCurrentIndex)
 
-        # One card surface around band + panels (nested top corners are
-        # squared by the nestedCard rule below).
+        # One card surface around band + panels (nested corners below).
         side_card = QFrame()
         side_card.setObjectName("Card")
         side_card_lay = QVBoxLayout(side_card)
-        # No inset: the band is clipped by the card radius, so a ring of
-        # card face around it read as a second outline (dv-qmpp).
+        # No inset: a ring of card face around the band read as a second outline (dv-qmpp).
         side_card_lay.setContentsMargins(0, 0, 0, 0)
         side_card_lay.setSpacing(0)
         side_card_lay.addWidget(side_band)
         side_card_lay.addWidget(self._side_stack)
         # Registered after the band is in, so theme switches re-dress it.
         set_sheet(side_card, "card")
+        # Blue band (SURFACE_TINT, as the Response sidebar's), registered on itself.
+        set_sheet(
+            side_band,
+            "band",
+            "SURFACE_TINT",
+            "BORDER_SUBTLE",
+            selector="QFrame#CardTopBar",
+            edge="bottom",
+        )
         try:
             from ui.theme import apply_elevation
 
@@ -613,13 +619,11 @@ class DatasetDetailView(
         self._side_card = side_card
 
         side_wrap.addWidget(side_card, 0, Qt.AlignmentFlag.AlignTop)
-        # The leftover page height stays empty below the card: the sidebar
-        # never claims the full column (2026-11-25).
+        # Leftover page height stays empty below the card (2026-11-25).
         side_wrap.addStretch(1)
 
         side_container = QWidget()
-        # A plain QWidget paints a stylesheet background only with the
-        # styled-background attribute (the WorkflowRail lesson, dv-k9tz).
+        # Styled-background attribute, or a plain QWidget paints no sheet (dv-k9tz).
         side_container.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         side_container.setLayout(side_wrap)
         side_container.setObjectName("DetailSideContainer")
@@ -733,12 +737,13 @@ class DatasetDetailView(
         except Exception:
             pass
 
-        # These cards sit flush under the tab bar: their header top corners
-        # must be square so no notch appears inside the sidebar (dv-0aoh).
-        # Applied after every builder has run, so a later repaint cannot
-        # restore the rounded standalone-card face.
-        for _card in (self._preview_card, self._version_card, self._dataset_log_card):
+        # Flush under the band (`flushCard`): square top corners (dv-0aoh) and
+        # no outline of their own — the sidebar card owns the one line (dv-ckli).
+        # Flush the actual QFrame#Card (the preview wraps its in a PreviewCard).
+        for _panel in (self._preview_card, self._version_card, self._dataset_log_card):
+            _card = _panel.findChild(QFrame, "Card") or _panel
             _card.setProperty("nestedCard", True)
+            _card.setProperty("flushCard", True)
             set_sheet(_card, "card")
 
         self._install_shortcuts()

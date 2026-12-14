@@ -28,6 +28,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QScrollArea,
     QScrollBar,
@@ -60,6 +61,7 @@ from ui.widgets import (
     make_empty_state,
     make_icon_button,
     make_small_body_label,
+    set_sheet,
 )
 
 #: Connector colour per severity (the arrow follows the finding).
@@ -70,14 +72,11 @@ _ARROW_ROLE: dict[str, str] = {
     "recommended": "ACCENT_TERTIARY",
 }
 
-#: Bound on the collapse re-anchor loop; the loop also stops on its own
-#: once the row positions stop changing (see ``_settle_anchor``).
+#: Collapse re-anchor bounds (see ``_settle_anchor``). The reflow is
+#: deferred, so unchanged positions early on mean "not started": minimum
+#: polls, then until layout signatures stay stable (dv-qcjj).
 _SETTLE_ATTEMPTS = 90
-#: The reflow is deferred (re-wraps arrive turns later), so unchanged
-#: positions early on mean "not started", not "settled": minimum polls.
 _SETTLE_MIN_POLLS = 12
-#: Consecutive identical layout signatures required to call the reflow
-#: settled; the exiting poll still restores first (dv-qcjj).
 _SETTLE_STABLE_POLLS = 3
 _SETTLE_INTERVAL_MS = 16
 
@@ -327,6 +326,17 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def _build_sidebar(self) -> QWidget:
         card, body, _title, header = make_card(t("detail.response.recommendations"))
         self._sidebar_card = card
+        # The blue header band (SURFACE_TINT), as on the dataset sidebar (dv-ckli).
+        _top = card.findChild(QFrame, "CardTopBar")
+        if _top is not None:
+            set_sheet(
+                _top,
+                "band",
+                "SURFACE_TINT",
+                "BORDER_SUBTLE",
+                selector="QFrame#CardTopBar",
+                edge="bottom",
+            )
         card.setMinimumWidth(360)
         card.setMaximumWidth(420)
         card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
@@ -709,13 +719,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def set_collapsed(self, collapsed: bool) -> None:
         """Hide or show the recommendations column without moving the letter.
 
-        Hiding the right column reflows the letter and shortens the page, so
-        the scroll area keeps its pixel value and the viewport lands lower in
-        the new document. The row that was at the top of the viewport is
-        restored to the same place (dv-m2t8). When no row straddles the
-        viewport top, there is nothing to re-anchor and the scroll position
-        is left alone (dv-eyav). Scrolling during the settle window cancels
-        the anchor immediately and keeps the curator's position (dv-y1kg).
+        Hiding the column reflows the letter; the row at the viewport top
+        is re-anchored (dv-m2t8), or nothing moves when no row straddles
+        the top (dv-eyav). A user scroll cancels the anchor (dv-y1kg).
         """
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
@@ -727,11 +733,8 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._set_active(None)
         self.schedule_arrows()
         if anchor is not None:
-            # Hiding the column widens the letter, which rewraps every
-            # AutoText and changes row heights over several event-loop turns.
-            # A single singleShot(0) lands before that settles, so re-anchor
-            # for as long as the row positions keep moving (dv-8l9j). A user
-            # scroll during the window cancels the anchor at once (dv-y1kg).
+            # Re-wrapping takes several turns: re-anchor until positions
+            # settle (dv-8l9j); a user scroll cancels at once (dv-y1kg).
             self._scroll_generation += 1
             generation = self._scroll_generation
             self._arm_scroll_cancel(anchor[0])
@@ -881,14 +884,10 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def _restore_scroll(self, anchor: tuple[Any, QWidget, int]) -> None:
         """Put the anchored row back at its captured viewport offset.
 
-        The anchor was captured only when the row straddled the viewport
-        top (``_scroll_anchor``), so restoring it to that same offset is
-        correct in both directions: after the reflow the row may sit
-        above the top (the column above it shrank) or below it (the
-        letter header grew or the column above it taller). Refusing the
-        below-top case left the view displaced by exactly that growth
-        (expand: +16px, dv-r3x1); restoring to y=0 rather than the
-        captured offset displaced it by the offset itself (dv-qcjj).
+        The anchor straddled the viewport top when captured, so restoring
+        the same offset is correct above or below the top after reflow;
+        refusing below-top displaced by the growth (dv-r3x1), and y=0
+        displaced by the offset itself (dv-qcjj).
         """
         bar, row, offset = anchor
         try:

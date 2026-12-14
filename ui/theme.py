@@ -2252,9 +2252,11 @@ QTabWidget::pane {{
 }}
 /* The tab buttons carry the standard button face (dv-w89n). */
 {button_qss("secondary", selector="QTabBar::tab", theme=theme)}
+/* Selected reads by ink and face only (dv-ckli): no bottom highlight
+   rules under the tab — that underline was non-standard next to the
+   standard button face every tab already wears. */
 QTabBar::tab:selected {{
     color: {role("ACCENT_PRIMARY", theme)};
-    border-bottom: 2px solid {role("ACCENT_PRIMARY", theme)};
     background: {role("SURFACE_CARD", theme)};
 }}
 QTabBar::tab:hover {{ color: {role("TEXT_PRIMARY", theme)}; }}

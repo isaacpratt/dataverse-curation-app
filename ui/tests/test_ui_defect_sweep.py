@@ -464,12 +464,13 @@ def test_scrollbar_lane_follows_the_surface_behind_it():
 
 
 def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path):
-    """The dataset sidebar header is the Response sidebar header band (dv-j4z1).
+    """Both sidebar headers wear the blue tint band (dv-j4z1, dv-ckli).
 
-    Same builder (`make_card_top_bar`), so the computed values must match
-    exactly: stylesheet (resolved palette), band height, contents
-    margins, spacing, and the 32px toggle button size. The tab buttons
-    still wear the standard secondary button face (dv-w89n).
+    Same builder (`make_card_top_bar`) and the same SURFACE_TINT band
+    registration, so the computed values match: stylesheet (resolved
+    palette), contents margins and spacing. Heights follow each header's
+    standard button: the dataset toggle/tabs are md (36px, dv-ckli), the
+    Response collapse stays sm (32px).
     """
     from PySide6.QtWidgets import QFrame
 
@@ -488,21 +489,14 @@ def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path)
         resp_margins = resp_top.layout().contentsMargins()
         assert margins == resp_margins, (margins, resp_margins)
         assert band.layout().spacing() == resp_top.layout().spacing() == 12
-        assert band.height() == resp_top.sizeHint().height(), (
-            band.height(),
-            resp_top.sizeHint().height(),
-        )
-        assert band.sizeHint().height() == resp_top.sizeHint().height()
+        # Band heights are margins + their standard button + the edge:
+        # dataset 12+36+12+1=61, response 12+32+12+1=57.
+        assert band.height() == 61, band.height()
+        assert resp_top.sizeHint().height() == 57, resp_top.sizeHint().height()
         dataset_toggle = view._sidebar_toggle_btn
         response_toggle = view._response_composer._recommendations_collapse_btn
-        assert (
-            (dataset_toggle.width(), dataset_toggle.height())
-            == (
-                response_toggle.width(),
-                response_toggle.height(),
-            )
-            == (32, 32)
-        )
+        assert (dataset_toggle.width(), dataset_toggle.height()) == (36, 36)
+        assert (response_toggle.width(), response_toggle.height()) == (32, 32)
         # The tab buttons live in the band and wear the standard face.
         assert band.isAncestorOf(view._side_tab_bar)
         sheet = global_qss("light")
@@ -590,7 +584,7 @@ def test_sidebar_toggle_moves_between_sidebar_and_checks_headers(qapp, tmp_path)
         assert btn.parentWidget() is band
         assert band.isAncestorOf(view._side_tab_bar)
         assert btn.isVisible()
-        assert (btn.width(), btn.height()) == (32, 32)
+        assert (btn.width(), btn.height()) == (36, 36)
         assert btn.x() >= view._side_tab_bar.x() + view._side_tab_bar.width()
         assert band.width() - (btn.x() + btn.width()) == 16, "band right inset"
         assert not meta_top.isAncestorOf(btn)
@@ -603,7 +597,7 @@ def test_sidebar_toggle_moves_between_sidebar_and_checks_headers(qapp, tmp_path)
         assert btn.parentWidget() is meta_top
         assert meta_top.isAncestorOf(view._load_meta_btn)
         assert btn.isVisible()
-        assert (btn.width(), btn.height()) == (32, 32)
+        assert (btn.width(), btn.height()) == (36, 36)
         assert btn.x() > view._load_meta_btn.x(), "toggle sits after the header tools"
         assert meta_top.width() - (btn.x() + btn.width()) == 16, "checks-header right inset"
         assert not band.isAncestorOf(btn)
@@ -621,14 +615,14 @@ def test_sidebar_toggle_moves_between_sidebar_and_checks_headers(qapp, tmp_path)
 
 
 def test_sidebar_header_composes_at_the_280px_minimum(qapp, tmp_path):
-    """At the 280px sidebar minimum the close button stays whole and clickable (dv-j4z1).
+    """At 280px the tabs scroll at full hint width; the toggle stays whole (dv-ckli).
 
-    The tab buttons elide to fit beside the toggle: no tab rect may
-    intersect the toggle rect, the toggle must sit fully inside the
-    header band with its 16px right inset, and clicking it folds (then
-    the checks-header placement reopens).
+    Defined minimum behaviour: labels never elide — each tab keeps its
+    full size-hint width and the tab bar's scroll buttons appear; the
+    toggle sits outside the tab bar, fully visible with its 16px inset,
+    and clicking it folds (then the checks-header placement reopens).
     """
-    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QToolButton
 
     def _pump() -> None:
         for _ in range(8):
@@ -649,19 +643,17 @@ def test_sidebar_header_composes_at_the_280px_minimum(qapp, tmp_path):
         tab_bar = view._side_tab_bar
         assert btn.parentWidget() is band
         assert btn.isVisible()
-        assert (btn.width(), btn.height()) == (32, 32)
+        assert (btn.width(), btn.height()) == (36, 36)
         assert btn.x() >= 0
         assert btn.x() + btn.width() <= band.width()
         assert band.width() - (btn.x() + btn.width()) == 16
-        # Toggle rect in tab-bar coordinates (both live in the band).
-        toggle_in_tabs = QRect(
-            btn.x() - tab_bar.x(), btn.y() - tab_bar.y(), btn.width(), btn.height()
-        )
+        # The tab bar (its painted, clipped rect) never reaches the toggle.
+        assert tab_bar.x() + tab_bar.width() <= btn.x()
+        assert tab_bar.x() + tab_bar.width() + 12 == btn.x(), "band spacing"
+        # Full hints, no elision; scroll buttons carry the overflow.
         for i in range(tab_bar.count()):
-            rect = tab_bar.tabRect(i)
-            assert rect.width() > 0, (i, rect)
-            assert not rect.intersects(toggle_in_tabs), (i, rect, toggle_in_tabs)
-            assert rect.right() <= tab_bar.width(), (i, rect, tab_bar.width())
+            assert tab_bar.tabRect(i).width() == tab_bar.tabSizeHint(i).width(), i
+        assert any(w.isVisible() for w in tab_bar.findChildren(QToolButton)), "scroll buttons"
         # Fully visible means clickable at the minimum width.
         btn.click()
         _pump()
@@ -670,6 +662,161 @@ def test_sidebar_header_composes_at_the_280px_minimum(qapp, tmp_path):
         _pump()
         assert view._sidebar_collapsed is False
         assert btn.parentWidget() is band
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_buttons_share_standard_height_and_full_labels(qapp, tmp_path):
+    """Toggle and tab faces are both the md standard height; labels fit (dv-ckli 1-2)."""
+    from ui.theme import role
+    from ui.widgets import BUTTON_HEIGHTS
+
+    def _pump() -> None:
+        for _ in range(8):
+            qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        tab_bar = view._side_tab_bar
+        btn = view._sidebar_toggle_btn
+        standard = BUTTON_HEIGHTS["md"]
+        assert btn.height() == standard == 36
+        for i in range(tab_bar.count()):
+            assert tab_bar.tabRect(i).height() == standard, i
+            # The painted face is exactly the standard height (border rows).
+            assert tab_bar.tabRect(i).width() >= tab_bar.tabSizeHint(i).width(), i
+        img = tab_bar.grab().toImage()
+        border = role("BORDER_CONTROL", "light").lower()
+        rect = tab_bar.tabRect(1)
+        cx = (rect.x() + rect.right()) // 2
+        rows = [y for y in range(img.height()) if img.pixelColor(cx, y).name().lower() == border]
+        assert rows[-1] - rows[0] + 1 == standard, rows  # top..bottom border rows span the face
+        # Full labels, not "Version ...": every tab text fits its rect with
+        # the face padding (10px a side) and border (1px a side) to spare.
+        for i in range(tab_bar.count()):
+            text_w = tab_bar.fontMetrics().horizontalAdvance(tab_bar.tabText(i))
+            assert text_w <= tab_bar.tabRect(i).width() - 22, i
+        # At a narrower real width (1200px window) the tabs scroll at full
+        # hint width instead of eliding (defined behaviour, dv-ckli 2).
+        view.resize(1200, 800)
+        _pump()
+        for i in range(tab_bar.count()):
+            assert tab_bar.tabRect(i).width() == tab_bar.tabSizeHint(i).width(), i
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_header_no_bleed_no_underline_and_blue(qapp, tmp_path):
+    """Rendered pixels: tint band, no bleed between/right of tabs, no underline (dv-ckli 3-5).
+
+    Dark is asserted on the registered band spec's computed sheet (the
+    live dark-switch pixel proof runs in probe_ui_persistent's own
+    process; switching the app theme here pollutes xdist workers).
+    """
+    from ui.theme import band_qss, role
+
+    def _pump() -> None:
+        for _ in range(10):
+            qapp.processEvents()
+
+    def _px(widget: Any, x: int, y: int) -> str:
+        return str(widget.grab().toImage().pixelColor(x, y).name()).lower()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        band = view._sidebar_header_band
+        tab_bar = view._side_tab_bar
+        mid = band.height() // 2
+        tint_light = role("SURFACE_TINT", "light").lower()
+        # The band itself is the blue tint (left inset area), light…
+        assert _px(band, 8, mid) == tint_light
+        # …and no band colour between the faces or right of the last tab:
+        # faces are contiguous and fill the tab bar at this width.
+        img = band.grab().toImage()
+        for i in range(tab_bar.count() - 1):
+            x_between = tab_bar.x() + tab_bar.tabRect(i).right()
+            assert img.pixelColor(x_between, mid).name().lower() != tint_light, i
+        assert tab_bar.tabRect(tab_bar.count() - 1).right() == tab_bar.width() - 1
+        # No bottom highlight on the selected tab: its bottom border row is
+        # the standard control edge, not the accent.
+        timg = tab_bar.grab().toImage()
+        sel = tab_bar.tabRect(tab_bar.currentIndex())
+        cx = (sel.x() + sel.right()) // 2
+        bottom = timg.pixelColor(cx, sel.bottom()).name().lower()
+        assert bottom == role("BORDER_CONTROL", "light").lower(), bottom
+        assert bottom != role("ACCENT_PRIMARY", "light").lower()
+        # The Response sidebar header renders the same blue (light pixels)…
+        resp_top = view._response_composer._sidebar_card.findChild(type(band), "CardTopBar")
+        assert resp_top is not None
+        view._show_response_page()
+        _pump()
+        assert _px(resp_top, 8, resp_top.height() // 2) == tint_light
+        # …and both bands carry the SURFACE_TINT spec whose dark repaint is
+        # the dark tint (computed; rendered pixels in the probe).
+        from ui import theme as _theme
+
+        for top in (band, resp_top):
+            specs = getattr(top, _theme.RETHEME_ATTR, None) or []
+            assert (
+                "band",
+                ("SURFACE_TINT", "BORDER_SUBTLE"),
+                {"selector": "QFrame#CardTopBar", "edge": "bottom"},
+            ) in specs, specs
+        dark_sheet = band_qss(
+            "SURFACE_TINT",
+            "BORDER_SUBTLE",
+            selector="QFrame#CardTopBar",
+            edge="bottom",
+            theme="dark",
+        )
+        assert role("SURFACE_TINT", "dark").lower() in dark_sheet.lower()
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_container_single_outline_filled_corners(qapp, tmp_path):
+    """One outline line on sides/bottom; corners filled to the arc (dv-ckli 6)."""
+    from ui.theme import role
+
+    def _pump() -> None:
+        for _ in range(8):
+            qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        img = view._side_card.grab().toImage()
+        w, h = img.width(), img.height()
+        border = role("BORDER_SUBTLE", "light").lower()
+
+        def _border_xs(y: int) -> list[int]:
+            return [x for x in range(w) if img.pixelColor(x, y).name().lower() == border]
+
+        # Panel row: exactly the host card's two side lines, nothing doubled.
+        y = view._sidebar_header_band.height() + 40
+        assert _border_xs(y) == [0, w - 1], _border_xs(y)[:6]
+        # Bottom edge: one line at the last row, fill above it.
+        xmid = w // 2
+        assert img.pixelColor(xmid, h - 1).name().lower() == border
+        assert img.pixelColor(xmid, h - 2).name().lower() != border
+        # Corners filled inside the arc (card face), no second curve/notch:
+        # samples inside each corner (clear of the shadow fringe) are card.
+        card_bg = role("SURFACE_CARD", "light").lower()
+        for x, y in ((8, h - 5), (12, h - 3), (w - 9, h - 5), (w - 13, h - 3)):
+            assert img.pixelColor(x, y).name().lower() == card_bg, (x, y)
+        # Band/panel junction: one border row (the band's bottom edge).
+        col = [img.pixelColor(xmid, yy).name().lower() for yy in range(h)]
+        band_bottom = view._sidebar_header_band.y() + view._sidebar_header_band.height() - 1
+        junction = list(range(band_bottom - 3, band_bottom + 4))
+        assert [yy for yy in junction if col[yy] == border] == [band_bottom]
     finally:
         view.close()
         view.deleteLater()
