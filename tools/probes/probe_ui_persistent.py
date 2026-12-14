@@ -567,6 +567,89 @@ def _check_response_anchor(app, view, report) -> None:
     )
 
 
+def _check_rerun_refresh(app, view, report) -> None:
+    """dv-ypxw: a checks re-run rebuilds recommendations from the new results.
+
+    Dirty draft preserved, on the real page completion path.
+    """
+    from engine.checks.base import CheckResult
+    from engine.report import DatasetReport, FileEntry
+
+    def _report(check_id: str) -> DatasetReport:
+        return DatasetReport(
+            view._pid,
+            "Persistent probe",
+            "0",
+            dataset_checks=[CheckResult(check_id, "warning", False, "changed")],
+            files=[
+                FileEntry(
+                    "a.csv", 12, "text/csv", [CheckResult("format.csv", "error", False, "bad")]
+                )
+            ],
+        )
+
+    view._show_review_page()
+    _pump(app, 8)
+    view._all_file_rows = [("a.csv", 12, "CSV", "")]
+    view._is_staged = lambda _p: True
+    view._completeness_full = [
+        {
+            "status": "incomplete",
+            "level": "required",
+            "rule_id": "title-presence",
+            "field": "title",
+            "requirement": "A title is required",
+        }
+    ]
+    view._refresh_response(force=True)
+    _pump(app, 8)
+    composer = view._response_composer
+    ids_a = list(composer.section_order())
+    composer._header_edit.setPlainText("Curator opening, do not lose me.")
+    view._on_response_edited()
+    view._completeness_full = [
+        {"status": "complete", "rule_id": "title-presence", "field": "title"},
+        {
+            "status": "incomplete",
+            "level": "required",
+            "rule_id": "contact-presence",
+            "field": "datasetContact",
+            "requirement": "A contact is required",
+        },
+    ]
+    report_b = _report("inventory.access")
+    view._on_checks_finished(report_b)
+    _pump(app, 8)
+    ids_b = list(composer.section_order())
+    report.check(
+        ids_b != ids_a and any("contact" in sid for sid in ids_b),
+        "checks re-run refreshes recommendations to fixture B (no reload)",
+        f"A={ids_a} B={ids_b}",
+    )
+    report.check(
+        "Curator opening, do not lose me." in composer.text() and view._response_dirty is True,
+        "curator-edited draft text is preserved across the re-run refresh",
+        f"dirty={view._response_dirty}",
+    )
+    # Failure path: an errored re-run keeps the last-good set and report.
+    # (Patch via sys.modules: probes may not import ui.dialogs — contracts.)
+    _dialogs = sys.modules["ui.dialogs"]
+    _orig = _dialogs.show_critical
+    _dialogs.show_critical = lambda *_a, **_k: True
+    try:
+        view._on_checks_error("checks failed")
+    finally:
+        _dialogs.show_critical = _orig
+    _pump(app, 8)
+    report.check(
+        view._report is report_b and list(composer.section_order()) == ids_b,
+        "failed re-run keeps last-good recommendations (no stale swap)",
+        f"ids={list(composer.section_order())}",
+    )
+    view._show_response_page()
+    _pump(app, 8)
+
+
 def main() -> int:
     app, cfg = boot()
     from ui.dataset import DatasetDetailView
@@ -590,6 +673,7 @@ def main() -> int:
     _check_tables(app, report)
     _check_lanes(app, view, report)
     _check_response_anchor(app, view, report)
+    _check_rerun_refresh(app, view, report)
 
     view.close()
     app.processEvents()
