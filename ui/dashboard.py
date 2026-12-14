@@ -1945,9 +1945,8 @@ class DashboardView(QWidget):
     ) -> None:
         try:
             self._worker = None
-            # A completed crawl is a success: clear any inline failure banner
-            # and remember when the queue was last good (dv-8din).
-            self._last_success_at = datetime.now(UTC)
+            # A completed crawl is a success: clear any inline failure
+            # banner (which also stamps the last-good time, dv-8din).
             self._clear_crawl_banner()
             # Crawl done: show the completed state briefly, then clear the
             # ring — a permanent check mark would read as "still working".
@@ -2395,7 +2394,12 @@ class DashboardView(QWidget):
         self._crawl_banner.set_chips([retry])
 
     def _clear_crawl_banner(self) -> None:
-        """Clear the inline banner after a successful crawl (dv-8din)."""
+        """Clear the inline banner after a successful crawl (dv-8din).
+
+        Clearing only happens on success, so this is also where the
+        last-good time is stamped.
+        """
+        self._last_success_at = datetime.now(UTC)
         banner = getattr(self, "_crawl_banner", None)
         if banner is not None:
             banner.clear()
