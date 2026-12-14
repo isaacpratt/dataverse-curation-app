@@ -320,6 +320,131 @@ def _check_lanes(app, view, report) -> None:
     theme.apply_theme(app, "light", retheme=True)
 
 
+def _response_section(sid: str) -> dict:
+    return {
+        "id": sid,
+        "kind": "metadata",
+        "label": f"Field {sid}",
+        "field": f"Field {sid}",
+        "level": "required",
+        "requirement": "x",
+        "message": (
+            "A paragraph long enough to wrap over several lines when the "
+            "letter is narrow, so the column has real height. " * 4
+        ),
+        "template": "x",
+        "default_message": "x",
+        "finding_key": sid,
+        "disposition": "",
+        "included": True,
+    }
+
+
+def _wait_for_offset(app, row, viewport, expected: int) -> int:
+    """Pump to quiescence until ``row`` sits at ``expected`` in the viewport."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    stable = 0
+    y = row.mapTo(viewport, QPoint(0, 0)).y()
+    for _ in range(600):
+        QTest.qWait(10)
+        app.processEvents()
+        y = row.mapTo(viewport, QPoint(0, 0)).y()
+        if abs(y - expected) <= 2:
+            stable += 1
+            if stable >= 5:
+                break
+        else:
+            stable = 0
+    return y
+
+
+def _check_response_anchor(app, view, report) -> None:
+    """Item 3 redux (dv-qcjj): collapse/expand keep the anchored row's offset.
+
+    Measured on this real page composition (``DetailResponseScroll`` in
+    the stacked pages, assessment card below the composer) with the real
+    collapse/expand buttons. Base code (pre-fix) measured: mid-row
+    collapse y=-37 -> 0, expand y -> +112; fixed code restores y=-37 in
+    both directions and leaves natural top (bar 0) untouched.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    view.resize(1400, 900)
+    view._show_response_page()
+    composer = view._response_composer
+    composer.set_data(
+        [_response_section(f"s{i}") for i in range(14)],
+        ruleset={"response_header": "Hello,", "response_footer": "Thank you."},
+        title="A dataset",
+        persistent_id="doi:10.5072/FK2/PERSISTENT",
+    )
+    _pump(app, 10)
+    QTest.qWait(200)
+    app.processEvents()
+    scroll = composer._scroll_area()
+    report.check(
+        scroll is not None and scroll.objectName() == "DetailResponseScroll",
+        "response composer scrolls in DetailResponseScroll (real page)",
+        f"scroll={scroll.objectName() if scroll else None}",
+    )
+    if scroll is None:
+        return
+    bar = scroll.verticalScrollBar()
+    viewport = scroll.viewport()
+    target = composer._rows["s7"]
+
+    # Natural top first: no straddling row, toggling must not scroll.
+    assert bar.value() == 0
+    report.check(
+        composer._scroll_anchor() is None,
+        "natural top has no anchor row",
+        f"bar={bar.value()}",
+    )
+    composer._recommendations_collapse_btn.click()
+    QTest.qWait(600)
+    app.processEvents()
+    report.check(bar.value() == 0, "collapse at natural top keeps bar=0", f"bar={bar.value()}")
+    composer._collapse_show.click()
+    QTest.qWait(600)
+    app.processEvents()
+    report.check(
+        bar.value() == 0 and not composer.is_collapsed(),
+        "expand at natural top keeps bar=0",
+        f"bar={bar.value()} collapsed={composer.is_collapsed()}",
+    )
+
+    # Mid-row: row s7 straddles the viewport top at y=-37.
+    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    QTest.qWait(100)
+    app.processEvents()
+    y0 = target.mapTo(viewport, QPoint(0, 0)).y()
+    before = bar.value()
+    anchor = composer._scroll_anchor()
+    report.check(
+        y0 == -37 and anchor is not None and anchor[1] is target,
+        "mid-row anchor captured at y=-37",
+        f"y={y0} bar={before}",
+    )
+    composer._recommendations_collapse_btn.click()
+    y = _wait_for_offset(app, target, viewport, -37)
+    report.check(
+        abs(y + 37) <= 2,
+        "collapse preserves the mid-row offset",
+        f"bar {before}->{bar.value()} y {y0}->{y}",
+    )
+    collapsed_bar = bar.value()
+    composer._collapse_show.click()
+    y = _wait_for_offset(app, target, viewport, -37)
+    report.check(
+        abs(y + 37) <= 2,
+        "expand preserves the mid-row offset",
+        f"bar {collapsed_bar}->{bar.value()} y -37->{y}",
+    )
+
+
 def main() -> int:
     app, cfg = boot()
     from ui.dataset import DatasetDetailView
@@ -341,6 +466,7 @@ def main() -> int:
     _check_rail(app, view, report)
     _check_tables(app, report)
     _check_lanes(app, view, report)
+    _check_response_anchor(app, view, report)
 
     view.close()
     app.processEvents()
