@@ -698,6 +698,167 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
         qapp.processEvents()
 
 
+def _mid_row_harness(qapp: Any, row_id: str = "s7") -> tuple[Any, Any, Any, Any, Any]:
+    """Bare composer scrolled so ``row_id`` straddles the viewport top at y=-37."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    composer.set_data(
+        _long_sections(),
+        ruleset=_RULESET,
+        title="A dataset",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    scroll.setWidget(composer)
+    scroll.resize(900, 520)
+    scroll.show()
+    for _ in range(5):
+        qapp.processEvents()
+    QTest.qWait(50)
+    bar = scroll.verticalScrollBar()
+    target = composer._rows[row_id]
+    viewport = scroll.viewport()
+    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    QTest.qWait(50)
+    qapp.processEvents()
+    return scroll, composer, bar, target, viewport
+
+
+def _wait_ms(qapp: Any, ms: int) -> None:
+    from PySide6.QtTest import QTest
+
+    for _ in range(ms // 10):
+        QTest.qWait(10)
+        qapp.processEvents()
+
+
+def _row_y(row: Any, viewport: Any) -> int:
+    from PySide6.QtCore import QPoint
+
+    return int(row.mapTo(viewport, QPoint(0, 0)).y())
+
+
+def test_wheel_scroll_during_settle_cancels_the_anchor(qapp: Any) -> None:
+    """A wheel scroll in the settle window wins over the anchor (dv-y1kg).
+
+    Row s4 (not s7) keeps the bar well inside both the expanded and the
+    collapsed ranges, so Qt's own maximum clamp after the shrink cannot
+    masquerade as a restore. The assertion is on the scrollbar value —
+    the row's y still moves with the collapse rewrap itself.
+    """
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    scroll, composer, bar, target, viewport = _mid_row_harness(qapp, "s4")
+    try:
+        before = bar.value()
+        composer._recommendations_collapse_btn.click()
+        event = QWheelEvent(
+            QPointF(20, 20),
+            QPointF(20, 20),
+            QPoint(0, 0),
+            QPoint(0, 360),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(viewport, event)
+        qapp.processEvents()
+        user_bar = bar.value()
+        assert user_bar != before, "the wheel event must actually scroll"
+        _wait_ms(qapp, 800)
+        assert bar.value() == user_bar, (
+            f"settle pulled the wheel scroll back: bar {user_bar} -> {bar.value()}"
+        )
+        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_slider_press_during_settle_cancels_the_anchor(qapp: Any) -> None:
+    """Grabbing the scrollbar thumb in the settle window cancels (dv-y1kg)."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    scroll, composer, bar, target, viewport = _mid_row_harness(qapp, "s4")
+    try:
+        composer._recommendations_collapse_btn.click()
+        span = bar.maximum() - bar.minimum()
+        handle_h = max(1, round(bar.pageStep() * bar.height() / (span + bar.pageStep())))
+        travel = max(1, bar.height() - handle_h)
+        thumb_top = round((bar.value() - bar.minimum()) * travel / max(1, span))
+        press_at = QPoint(bar.width() // 2, thumb_top + handle_h // 2)
+        QTest.mousePress(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, press_at)
+        QTest.mouseMove(bar, press_at + QPoint(0, 40))
+        QTest.mouseRelease(
+            bar,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            press_at + QPoint(0, 40),
+        )
+        qapp.processEvents()
+        user_bar = bar.value()
+        _wait_ms(qapp, 800)
+        assert bar.value() == user_bar, (
+            f"settle pulled the scrollbar drag back: bar {user_bar} -> {bar.value()}"
+        )
+        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_keyboard_scroll_during_settle_cancels_the_anchor(qapp: Any) -> None:
+    """PageUp on the scrollbar in the settle window cancels (dv-y1kg)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    scroll, composer, bar, target, viewport = _mid_row_harness(qapp, "s4")
+    try:
+        composer._recommendations_collapse_btn.click()
+        bar.setFocus()
+        QTest.keyClick(bar, Qt.Key.Key_PageUp)
+        qapp.processEvents()
+        user_bar = bar.value()
+        _wait_ms(qapp, 800)
+        assert bar.value() == user_bar, (
+            f"settle pulled the keyboard scroll back: bar {user_bar} -> {bar.value()}"
+        )
+        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_non_scroll_click_does_not_cancel_the_anchor(qapp: Any) -> None:
+    """Clicking the letter (not scrolling) must not cancel the anchor (dv-y1kg)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    scroll, composer, bar, target, viewport = _mid_row_harness(qapp)
+    try:
+        composer._recommendations_collapse_btn.click()
+        QTest.mouseClick(target.editor.viewport(), Qt.MouseButton.LeftButton)
+        y = _wait_for_offset(qapp, target, viewport, -37)
+        assert abs(y + 37) <= 2, f"a plain click cancelled the anchor (y={y}, bar={bar.value()})"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
 def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
     """With the viewport top above the first row, toggling must not scroll.
 

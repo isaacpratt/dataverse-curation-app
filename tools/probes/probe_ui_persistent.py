@@ -369,7 +369,7 @@ def _check_response_anchor(app, view, report) -> None:
     collapse y=-37 -> 0, expand y -> +112; fixed code restores y=-37 in
     both directions and leaves natural top (bar 0) untouched.
     """
-    from PySide6.QtCore import QPoint
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
     view.resize(1400, 900)
@@ -442,6 +442,48 @@ def _check_response_anchor(app, view, report) -> None:
         abs(y + 37) <= 2,
         "expand preserves the mid-row offset",
         f"bar {collapsed_bar}->{bar.value()} y -37->{y}",
+    )
+
+    # User wheel scroll during the settle window cancels the anchor
+    # immediately (dv-y1kg): the bar must stay where the wheel put it.
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    QTest.qWait(600)  # let the expand settle loop finish first
+    app.processEvents()
+    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    QTest.qWait(100)
+    app.processEvents()
+    wheel_before = bar.value()
+    composer._recommendations_collapse_btn.click()
+    QApplication.sendEvent(
+        viewport,
+        QWheelEvent(
+            QPointF(20, 20),
+            QPointF(20, 20),
+            QPoint(0, 0),
+            QPoint(0, 360),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        ),
+    )
+    app.processEvents()
+    wheel_bar = bar.value()
+    QTest.qWait(800)
+    app.processEvents()
+    wheel_y = target.mapTo(viewport, QPoint(0, 0)).y()
+    report.check(
+        wheel_bar != wheel_before and bar.value() == wheel_bar,
+        "wheel scroll during settle cancels the anchor (bar kept)",
+        f"bar {wheel_before}->{wheel_bar} settled->{bar.value()}",
+    )
+    report.check(
+        abs(wheel_y + 37) > 2,
+        "wheel-cancelled anchor is not restored (row offset)",
+        f"y={wheel_y} bar={bar.value()}",
     )
 
 
