@@ -66,11 +66,16 @@ def test_sidebar_order_is_preview_versions_log(qapp, tmp_path):
     view = _view(qapp, tmp_path)
     try:
         # The sidebar is one tabbed panel: Preview, Version log, Dataset log.
-        labels = [view._side_tabs.tabText(i) for i in range(view._side_tabs.count())]
+        labels = [view._side_tab_bar.tabText(i) for i in range(view._side_tab_bar.count())]
         assert labels == ["Preview", "Version log", "Dataset log"], labels
-        assert view._side_tabs.indexOf(view._preview_card) == 0
-        assert view._side_tabs.indexOf(view._version_card) == 1
-        assert view._side_tabs.indexOf(view._dataset_log_card) == 2
+        assert view._side_stack.indexOf(view._preview_card) == 0
+        assert view._side_stack.indexOf(view._version_card) == 1
+        assert view._side_stack.indexOf(view._dataset_log_card) == 2
+        # Selecting a tab shows its panel.
+        view._side_tab_bar.setCurrentIndex(2)
+        for _ in range(4):
+            qapp.processEvents()
+        assert view._side_stack.currentWidget() is view._dataset_log_card
     finally:
         view.deleteLater()
 
