@@ -1,9 +1,11 @@
 """Probe: the seven persistent UI reports (2026-12-12), measured.
 
 Items 1/2/4/5/7 asserted with numbers (a text-only reader cannot use a
-screenshot): toggle parent/size/click, tab-bar floor + painted gaps,
-rail == top-bar width, table first-column ink inset, and scrollbar
-lane colours rendered in both themes.
+screenshot): sidebar toggle placement (sidebar header band when open,
+Dataset checks header when closed) at normal and 280px-minimum widths
+plus Response-header parity numbers, tab-bar painted gaps, rail ==
+top-bar width, table first-column ink inset, and scrollbar lane
+colours rendered in both themes.
 
 Run: python tools/probes/probe_ui_persistent.py
 """
@@ -47,56 +49,144 @@ def _pump(app, rounds: int = 5) -> None:
 
 
 def _check_toggle(app, view, report) -> None:
-    """Item 1: sidebar toggle pinned in the rail band, both states."""
-    from PySide6.QtCore import Qt
+    """Item 1 (dv-j4z1): toggle placement, parity and the 280px minimum.
+
+    Open, the one toggle sits in the sidebar header band beside the tab
+    buttons; closed, it sits at the right end of the Dataset checks card
+    header. Never in the rail.
+    """
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QFrame
 
     btn = view._sidebar_toggle_btn
-    for collapsed in (False, True):
-        view._sidebar_user_collapsed = collapsed
-        view._sync_sidebar()
-        _pump(app)
-        report.check(
-            btn.parentWidget() is view._rail_toggle_host
-            and view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None,
-            f"toggle parent is the rail host (collapsed={collapsed})",
-            f"parent={btn.parentWidget().objectName() if btn.parentWidget() else None}",
-        )
-        report.check(
-            (btn.width(), btn.height()) == (32, 32) and btn.isVisible(),
-            f"toggle is a visible fixed 32px button (collapsed={collapsed})",
-            f"size={btn.width()}x{btn.height()} visible={btn.isVisible()}",
-        )
+    band = view._sidebar_header_band
+    tab_bar = view._side_tab_bar
+    meta_top = view._meta_card.findChild(QFrame, "CardTopBar")
+    resp_top = view._response_composer._sidebar_card.findChild(QFrame, "CardTopBar")
+    report.check(
+        not hasattr(view, "_rail_toggle_host") and not hasattr(view, "_side_tabs"),
+        "the rail toggle host and the old tab widget are gone",
+    )
+
+    # Open: inside the sidebar header band, right of the tab buttons.
     view._sidebar_user_collapsed = False
     view._sync_sidebar()
+    _pump(app)
+    report.check(
+        btn.parentWidget() is band and band.isAncestorOf(tab_bar) and band.isAncestorOf(btn),
+        "open toggle sits in the sidebar header band beside the tabs",
+        f"parent={btn.parentWidget().objectName() if btn.parentWidget() else None} "
+        f"btn.x={btn.x()} tab_right={tab_bar.x() + tab_bar.width()}",
+    )
+    report.check(
+        (btn.width(), btn.height()) == (32, 32) and btn.isVisible(),
+        "open toggle is a visible fixed 32px button",
+        f"size={btn.width()}x{btn.height()} visible={btn.isVisible()}",
+    )
+
+    # Parity with the Response sidebar header, as numbers.
+    resp_btn = view._response_composer._recommendations_collapse_btn
+    report.check(
+        band.styleSheet() == resp_top.styleSheet(),
+        "sidebar band sheet equals the Response sidebar band sheet",
+        f"background in band sheet: {band.styleSheet()[:80]}",
+    )
+    report.check(
+        band.layout().contentsMargins() == resp_top.layout().contentsMargins()
+        and band.layout().spacing() == resp_top.layout().spacing(),
+        "band margins/spacing equal the Response band",
+        f"band={band.layout().contentsMargins()} spacing={band.layout().spacing()} "
+        f"resp={resp_top.layout().contentsMargins()} spacing={resp_top.layout().spacing()}",
+    )
+    report.check(
+        band.height() == resp_top.sizeHint().height() == band.sizeHint().height(),
+        "band heights equal (painted dataset band vs response band hint)",
+        f"band h={band.height()} hint={band.sizeHint().height()} "
+        f"resp hint={resp_top.sizeHint().height()}",
+    )
+    report.check(
+        (btn.width(), btn.height()) == (resp_btn.width(), resp_btn.height()) == (32, 32),
+        "toggle button size equals the Response collapse button",
+        f"dataset={btn.width()}x{btn.height()} response={resp_btn.width()}x{resp_btn.height()}",
+    )
+
+    # Round trip: band click folds into the Dataset checks header;
+    # that placement's click reopens into the band.
     btn.click()
     _pump(app)
-    report.check(view._sidebar_collapsed is True, "toggle click collapses the sidebar")
+    report.check(
+        view._sidebar_collapsed is True
+        and btn.parentWidget() is meta_top
+        and btn.isVisible()
+        and meta_top.width() - (btn.x() + btn.width()) == 16,
+        "closed toggle sits at the Dataset checks header's right end (16px inset)",
+        f"collapsed={view._sidebar_collapsed} parent="
+        f"{btn.parentWidget().objectName() if btn.parentWidget() else None} "
+        f"inset={meta_top.width() - (btn.x() + btn.width())}",
+    )
     btn.click()
     _pump(app)
-    report.check(view._sidebar_collapsed is False, "toggle click expands the sidebar")
+    report.check(
+        view._sidebar_collapsed is False and btn.parentWidget() is band and btn.isVisible(),
+        "toggle click expands the sidebar back into its header band",
+    )
+
+    # Minimum width: 304px host = 280px sidebar + 12px air each side.
+    view._side_host.setFixedWidth(304)
+    _pump(app, 8)
+    toggle_in_tabs = QRect(btn.x() - tab_bar.x(), btn.y() - tab_bar.y(), btn.width(), btn.height())
+    overlaps = [i for i in range(tab_bar.count()) if tab_bar.tabRect(i).intersects(toggle_in_tabs)]
+    report.check(
+        view._side_scroll.width() == 280 and view._side_card.width() == 280,
+        "sidebar sits at its 280px minimum",
+        f"scroll={view._side_scroll.width()} card={view._side_card.width()}",
+    )
+    report.check(
+        not overlaps
+        and btn.isVisible()
+        and band.width() - (btn.x() + btn.width()) == 16
+        and tab_bar.tabRect(tab_bar.count() - 1).right() <= tab_bar.width(),
+        "at 280px tabs compose beside a fully visible toggle (no overlap/clip)",
+        f"overlaps={overlaps} tab rects="
+        f"{[(tab_bar.tabRect(i).x(), tab_bar.tabRect(i).width()) for i in range(tab_bar.count())]} "
+        f"toggle x={btn.x()} w={btn.width()} tabbar w={tab_bar.width()}",
+    )
+    btn.click()
+    _pump(app)
+    folded = view._sidebar_collapsed is True and btn.parentWidget() is meta_top
+    btn.click()
+    _pump(app)
+    report.check(
+        folded and view._sidebar_collapsed is False and btn.parentWidget() is band,
+        "toggle stays clickable at the 280px minimum (fold and reopen)",
+    )
+    view._side_host.setFixedWidth(16777215)
+    _pump(app, 8)
 
 
 def _check_tab_header(view, report) -> None:
-    """Item 2: tab-bar floor (48px, uncapped) + painted gaps between faces."""
+    """Item 2: the sidebar band carries the tabs; faces keep painted gaps."""
     from ui import theme
 
-    tab_bar = view._side_tabs.tabBar()
+    tab_bar = view._side_tab_bar
+    band = view._sidebar_header_band
     report.check(
-        tab_bar.height() >= 48 and tab_bar.height() >= tab_bar.sizeHint().height(),
-        "tab bar height is at least the 48px floor and its size hint",
-        f"h={tab_bar.height()} hint={tab_bar.sizeHint().height()}",
+        band.height() >= tab_bar.height() and band.height() >= band.sizeHint().height(),
+        "header band fits the tab bar (no clipping at the band height)",
+        f"band h={band.height()} hint={band.sizeHint().height()} "
+        f"tab h={tab_bar.height()} hint={tab_bar.sizeHint().height()}",
     )
-    # Uncapped means Qt's default maximum (QWIDGETSIZE_MAX): the old
-    # `> sizeHint` check passed even under a fixed height above the hint.
+    # Uncapped means Qt's default maximum (QWIDGETSIZE_MAX): a fixed
+    # height would clip the faces at larger app fonts (dv-l0u7).
     report.check(
         tab_bar.maximumHeight() == 16777215,
-        "tab bar has no height cap (floor, not fixed)",
+        "tab bar has no height cap (grows with the font)",
         f"max={tab_bar.maximumHeight()}",
     )
     img = _grab(tab_bar)
     border = theme.role("BORDER_CONTROL", "light").lower()
-    # Mid-face scan row (y=24: faces span ~7..39; corners antialias).
-    y = 24
+    # Mid-face scan row: the middle of the tab face (corners antialias).
+    y = tab_bar.height() // 2
     edges = [x for x in range(img.width()) if img.pixelColor(x, y).name().lower() == border]
     # Cluster consecutive border pixels (each face edge is ~1-2px wide):
     # three faces give six edges; neighbours' facing edges sit a margin apart.
