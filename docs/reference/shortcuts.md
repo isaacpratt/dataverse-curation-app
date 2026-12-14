@@ -48,9 +48,10 @@ they have no fixed chord, so they never collide with the ones above.
 
 ## Settings page
 
-| Shortcut | Action |
-|---|---|
-| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save the Settings pane |
+Settings save automatically as you edit — there is no Save button and no
+Save shortcut. The status line under the settings card reports the last
+save; leaving the pane with an invalid Base URL is blocked until it is
+fixed.
 
 ## Notes
 

@@ -764,11 +764,14 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         return best
 
     def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
-        """Put the anchored row back at the top of the viewport.
+        """Put the anchored row back where it was at the viewport top.
 
-        A row that starts below the viewport top is not at the top, and
-        scrolling the view down to force it there would move the view down
-        (dv-eyav), so the view is left alone for such a row.
+        The anchor was captured only when the row straddled the viewport
+        top (``_scroll_anchor``), so restoring it to the top is correct in
+        both directions: after the reflow the row may sit above the top
+        (the column above it shrank) or below it (the letter header grew
+        or the column above it taller). Refusing the below-top case left
+        the view displaced by exactly that growth (expand: +16px).
         """
         bar, row = anchor
         try:
@@ -777,8 +780,6 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             if viewport is None or not viewport.isAncestorOf(row):
                 return
             y = row.mapTo(viewport, QPoint(0, 0)).y()
-            if y > 0:
-                return
             if y:
                 bar.setValue(max(0, bar.value() + y))
         except Exception:

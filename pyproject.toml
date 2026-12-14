@@ -529,4 +529,8 @@ ignore_imports = [
     "tools.probes.probe_theme_switch -> ui.main_window",
     "tools.probes.probe_theme_switch -> ui.theme",
     "tools.probes.probe_theme_switch -> ui.widgets",
+    "tools.probes.probe_ui_persistent -> ui.dataset",
+    "tools.probes.probe_ui_persistent -> ui.queue_table",
+    "tools.probes.probe_ui_persistent -> ui.theme",
+    "tools.probes.probe_ui_persistent -> ui.widgets",
 ]

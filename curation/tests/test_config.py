@@ -361,8 +361,10 @@ def test_chmod_failure_logs_warning_without_token(
 
 @pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
 def test_icacls_failure_logs_warning_without_token(
-    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Broken keyring: the token falls back to plaintext in config.json,
+    # which is exactly the case the owner-only ACL protects (dv-l8wf).
     import subprocess
 
     import curation.applog as applog
@@ -395,8 +397,10 @@ def test_icacls_failure_logs_warning_without_token(
 
 @pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
 def test_config_save_aborts_when_owner_cannot_be_resolved(
-    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Broken keyring again: a plaintext token is about to be written, so
+    # an unresolvable owner must abort instead of replacing the config.
     import subprocess
 
     monkeypatch.delenv("USERNAME", raising=False)
@@ -415,6 +419,85 @@ def test_config_save_aborts_when_owner_cannot_be_resolved(
     with pytest.raises(RuntimeError, match="could not resolve the current Windows account"):
         cfg.save(target)
     assert not target.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="icacls is Windows-only")
+def test_keyring_backed_save_skips_the_acl_subprocess(
+    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No plaintext token in the file → no icacls run (dv-l8wf fast path)."""
+    import subprocess
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: calls.append(args))
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "tok-secret-marker-999"
+    cfg.save(tmp_path / "config.json")
+    assert calls == []
+    assert _read(tmp_path)["dataverse"]["api_token"] == ""
+
+
+def test_env_token_fast_path_save_writes_no_token_and_keeps_env_source(
+    store: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """store_token=False must never persist an env-sourced token (dv-mjh9)."""
+    _cfg_env(monkeypatch, DATAVERSE_API_TOKEN="env-secret-123")
+    _write(
+        tmp_path,
+        {
+            "dataverse": {"base_url": "https://example.test", "api_token": "", "collection": ""},
+            "app": {},
+        },
+    )
+    cfg = Config.load(tmp_path / "config.json")
+    assert cfg.dataverse.api_token == "env-secret-123"
+    assert cfg.dataverse.api_token_source == "env"
+
+    cfg.save(tmp_path / "config.json", store_token=False)
+
+    raw = _read(tmp_path)
+    assert raw["dataverse"]["api_token"] == ""
+    assert raw["dataverse"]["api_token_source"] == "env"
+    assert "env-secret-123" not in (tmp_path / "config.json").read_text(encoding="utf-8")
+
+
+def test_legacy_config_fast_path_save_migrates_to_keyring(
+    store: FakeKeyring, tmp_path: Path
+) -> None:
+    """store_token=False on a legacy plaintext token migrates it (dv-mjh9)."""
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "legacy-token"
+    cfg.dataverse.api_token_source = "config"
+    cfg.save(tmp_path / "config.json", store_token=False)
+    raw = _read(tmp_path)
+    assert raw["dataverse"]["api_token"] == ""
+    assert raw["dataverse"]["api_token_source"] == "keyring"
+    assert cfg.dataverse.api_token_source == "keyring"
+    assert store.store[(cfg_module.KEYRING_SERVICE, "https://example.test")] == "legacy-token"
+
+
+def test_fallback_save_then_fast_path_save_keeps_new_token(
+    broken: FakeKeyring, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fallback plaintext save must update the in-memory source (dv-l3q9)."""
+    _cfg_env(monkeypatch)
+    cfg = Config()
+    cfg.dataverse.base_url = "https://example.test"
+    cfg.dataverse.api_token = "new-token-456"
+    cfg.dataverse.api_token_source = "keyring"
+
+    cfg.save(tmp_path / "config.json")  # broken store: plaintext fallback
+    assert cfg.dataverse.api_token_source == "config"
+    assert _read(tmp_path)["dataverse"]["api_token"] == "new-token-456"
+
+    cfg.save(tmp_path / "config.json", store_token=False)
+
+    assert _read(tmp_path)["dataverse"]["api_token"] == "new-token-456"
+    loaded = Config.load(tmp_path / "config.json")
+    assert loaded.dataverse.api_token == "new-token-456"
+    assert loaded.dataverse.api_token_source == "config"
 
 
 # -- base URL validation (dv-v2e) -------------------------------------------
