@@ -533,7 +533,8 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
                 continue
             widget = item.widget()
             if widget is not None:
-                widget.setParent(None)
+                # Hide in place; unparenting a visible widget spawns a top-level window (dv-8ov8).
+                widget.hide()
                 widget.deleteLater()
 
     def _rebuild_rows(self) -> None:
