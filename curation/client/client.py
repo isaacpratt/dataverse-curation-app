@@ -357,6 +357,7 @@ class DataverseClient(_DownloadsMixin):
         max_pages: int = 100,
         progress: Callable[[int, int, int], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        page_rows: Callable[[list[dict[str, Any]]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """All datasets in the subtree (superset of in-review).
 
@@ -376,6 +377,12 @@ class DataverseClient(_DownloadsMixin):
         `max_pages` is a runaway guard (100 × 1000 = 100k datasets), not a
         data cap. `progress(page, pages_total, collected)` is called after
         each page; `is_cancelled` stops the crawl cooperatively.
+        `page_rows(rows)` (dv-wqyc) is called after each page with shallow
+        copies of the rows that page contributed (new datasets plus any
+        draft-shadow replacements, in page order; exact duplicates are
+        omitted), so a caller can paint progressively instead of waiting
+        for the whole crawl. Copies are safe to retain: later pages and
+        enrichment never mutate them.
         """
         all_datasets: list[dict[str, Any]] = []
         seen: dict[str, int] = {}
@@ -414,11 +421,13 @@ class DataverseClient(_DownloadsMixin):
             start += len(batch)
             new = 0
             page_shadows = 0
+            page_contributed: list[dict[str, Any]] = []
             for d in batch:
                 pid = d["persistent_id"]
                 if pid not in seen:
                     seen[pid] = len(all_datasets)
                     all_datasets.append(d)
+                    page_contributed.append(d)
                     new += 1
                 else:
                     # Search totals count documents, not datasets. Accumulate
@@ -428,6 +437,7 @@ class DataverseClient(_DownloadsMixin):
                         # A draft replaces its published row in place: it is a
                         # shadow, not a newly collected dataset.
                         all_datasets[seen[pid]] = d
+                        page_contributed.append(d)
                         page_shadows += 1
                         total_shadows += 1
             shadow_note = f", {page_shadows} draft shadow(s)" if page_shadows else ""
@@ -435,6 +445,11 @@ class DataverseClient(_DownloadsMixin):
                 f"Search page {page} (start={start}): {len(batch)} item(s), "
                 f"{new} new{shadow_note}, cumulative {len(all_datasets)}"
             )
+            if page_rows is not None and page_contributed:
+                try:
+                    page_rows([dict(d) for d in page_contributed])
+                except Exception:
+                    pass
             if progress is not None:
                 try:
                     progress(page, pages_total or 0, len(all_datasets))

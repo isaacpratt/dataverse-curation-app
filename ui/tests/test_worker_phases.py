@@ -55,11 +55,13 @@ def _crawl(cancelled: bool = False) -> tuple[Any, dict[str, list[Any]]]:
     captured: dict[str, list[Any]] = {
         "progress": [],
         "enriched": [],
+        "discovered": [],
         "allowed": [],
         "labels": [],
         "fractions": [],
     }
     worker.progress.connect(lambda msg: captured["progress"].append(msg))
+    worker.datasetsDiscovered.connect(lambda rows: captured["discovered"].append(rows))
     worker.enriched.connect(lambda rows: captured["enriched"].append(rows))
     worker.allowedProbed.connect(lambda payload: captured["allowed"].append(payload))
     worker.labelsDiscovered.connect(lambda labels: captured["labels"].append(labels))
@@ -96,10 +98,15 @@ def test_discovery_progress_and_fraction(qapp: Any) -> None:
 def test_discover_forwards_callbacks_and_returns_rows(qapp: Any) -> None:
     worker, seen = _crawl()
 
-    def _list(subtree: str, progress: Any, is_cancelled: Any) -> list[dict[str, Any]]:
+    def _list(
+        subtree: str, progress: Any, is_cancelled: Any, page_rows: Any = None
+    ) -> list[dict[str, Any]]:
         assert subtree == ""
         progress(1, 2, 5)
         assert callable(is_cancelled)
+        # The page callback is forwarded as datasetsDiscovered copies.
+        assert callable(page_rows)
+        page_rows([{"persistent_id": "p1", "title": "Page row"}])
         return [{"persistent_id": "p1"}]
 
     client = _Client(list_draft_datasets=_list)
@@ -107,6 +114,25 @@ def test_discover_forwards_callbacks_and_returns_rows(qapp: Any) -> None:
     assert rows == [{"persistent_id": "p1"}]
     assert t("workers.fetching_all", collection=t("workers.whole_repository")) in seen["progress"]
     assert seen["fractions"]
+    assert seen["discovered"] == [[{"persistent_id": "p1", "title": "Page row"}]]
+
+
+def test_discover_page_copies_are_detached_from_live_rows(qapp: Any) -> None:
+    """Streamed copies must not alias the dicts enrichment later mutates."""
+    worker, seen = _crawl()
+    live = {"persistent_id": "p1", "title": "Before"}
+
+    def _list(
+        subtree: str, progress: Any, is_cancelled: Any, page_rows: Any = None
+    ) -> list[dict[str, Any]]:
+        page_rows([live])
+        live["title"] = "After"  # enrichment mutates the live row
+        return [live]
+
+    client = _Client(list_draft_datasets=_list)
+    worker._discover(client)
+    assert seen["discovered"][0][0] == {"persistent_id": "p1", "title": "Before"}
+    assert seen["discovered"][0][0] is not live
 
 
 def test_enrich_progress_flushes_at_cap_and_tail(qapp: Any) -> None:

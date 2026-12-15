@@ -128,6 +128,14 @@ def _require_valid_api_token(client: Any) -> None:
 class CrawlWorker(QThread):
     finished = Signal(list)
     error = Signal(str)
+    # Emitted when the crawl is interrupted (app shutdown / stop): the UI
+    # keeps the rows streamed so far and resets its loading state through
+    # this signal instead of waiting for a finished/error that never come
+    # (dv-wqyc).
+    cancelled = Signal()
+    # One Search page of durable rows (shallow copies), emitted as each
+    # page lands so the dashboard paints progressively (dv-wqyc).
+    datasetsDiscovered = Signal(list)
     progress = Signal(str)
     # Emitted alongside finished: the instance's curation-label set so the
     # dashboard can offer per-instance label filtering. Carried separately
@@ -234,6 +242,14 @@ class CrawlWorker(QThread):
         except Exception:
             pass
 
+    def _forward_discovered_page(self, rows: list[dict[str, Any]]) -> None:
+        """Forward one Search page to the dashboard as signal copies (dv-wqyc)."""
+        try:
+            if rows:
+                self.datasetsDiscovered.emit([dict(d) for d in rows])
+        except Exception:
+            pass
+
     def _discover(self, client: Any) -> list[dict[str, Any]]:
         """Total-driven Search crawl. Cancellation is polled by the client."""
         coll = self._subtree.strip() or t("workers.whole_repository")
@@ -244,6 +260,7 @@ class CrawlWorker(QThread):
                 self._subtree,
                 progress=self._discovery_progress,
                 is_cancelled=self.isInterruptionRequested,
+                page_rows=self._forward_discovered_page,
             )
         )
 
@@ -664,23 +681,31 @@ class CrawlWorker(QThread):
             _require_valid_api_token(client)
             datasets = self._discover(client)
             if self.isInterruptionRequested():
+                self.cancelled.emit()
                 return
             # Dashboard enrichment never clobbers the locks stage's
             # "In Review" state; it only patches sums and depositor.
             if not self._enrich(client, datasets):
+                self.cancelled.emit()
                 return
             if self.isInterruptionRequested():
+                self.cancelled.emit()
                 return
             in_review_n = self._probe_locks(client, datasets)
             if in_review_n is None:
+                self.cancelled.emit()
                 return
             labels_result = self._collect_labels(client, datasets, len(datasets))
             if labels_result is None:
+                self.cancelled.emit()
                 return
             labels, total = labels_result
             self._announce_labels(labels, total, in_review_n)
             self.finished.emit(datasets)
         except Exception as exc:
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
 
 

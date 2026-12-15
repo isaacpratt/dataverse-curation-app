@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -434,6 +434,52 @@ def attach_follow_ups(
             continue
 
 
+# Keys a thin Search-page row must never clobber on a painted row
+# (dv-wqyc): local columns, cached labels/access, and enrichment
+# already applied by an earlier batch.
+_PRESERVED_ROW_KEYS = (
+    "downloaded_at",
+    "follow_up",
+    "curation_label",
+    "curation_time",
+    "curation_assigner",
+    "curation_access",
+    "access",
+    "draft_updated_at",
+    "size_from_cache",
+    "size_enriched",
+    "size_pending",
+)
+
+
+def _preserved_discovered_row(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Merge a streamed thin row over the row already on screen.
+
+    The incoming Search payload wins for server fields it actually
+    carries; anything it leaves empty keeps the painted value (local
+    Downloaded/follow-up state, cached curation labels, size-cache and
+    enrichment fills), and a lock-confirmed "In Review" state is never
+    downgraded by a thin search state — the same rule
+    ``merge_enriched_rows`` applies to enrichment batches.
+    """
+    out = dict(incoming)
+    for key in _PRESERVED_ROW_KEYS:
+        current = out.get(key)
+        if current is not None and current != "":
+            continue
+        previous = existing.get(key)
+        if previous is not None and previous != "":
+            out[key] = dict(previous) if isinstance(previous, dict) else previous
+    if out.get("total_size_bytes") is None and existing.get("total_size_bytes") is not None:
+        out["total_size_bytes"] = existing["total_size_bytes"]
+    if not out.get("files") and existing.get("files"):
+        out["files"] = existing["files"]
+    previous_state = str(existing.get("state") or "")
+    if "REVIEW" in previous_state.upper() and "REVIEW" not in str(out.get("state") or "").upper():
+        out["state"] = existing.get("state")
+    return out
+
+
 class _SortItem(QTableWidgetItem):
     def __lt__(self, other: QTableWidgetItem) -> bool:
         a = self.data(Qt.ItemDataRole.UserRole)
@@ -481,6 +527,11 @@ class DashboardView(QWidget):
     # longer used by the default path; the constant is kept for the
     # non-virtual fallback and the historical paint-window benchmark.
     _MAX_PAINTED_ROWS = 2000
+
+    # Progressive-paint coalescing window (dv-wqyc): discovery pages and
+    # enrichment batches buffer here and paint at most this often, so a
+    # burst of pages costs one repaint per window, not one per signal.
+    _STREAM_FLUSH_MS = 75
 
     # Virtual queue (dv-udoj): a QAbstractTableModel + QTableView that paints
     # only the visible rows. It won the 25k-row benchmark (see
@@ -550,6 +601,18 @@ class DashboardView(QWidget):
         self._filter_timer.setSingleShot(True)
         self._filter_timer.setInterval(200)
         self._filter_timer.timeout.connect(self._apply_filter)
+        # Streaming paint coalescing (dv-wqyc): page/enrichment signals
+        # buffer into _pending_discovered / _stream_paint_pending and
+        # repaint on this timer, never synchronously per signal. The
+        # pre-crawl snapshot feeds the finished-handler diff, so rows
+        # streamed mid-crawl do not rewrite what "changed" means.
+        self._stream_timer = QTimer(self)
+        self._stream_timer.setSingleShot(True)
+        self._stream_timer.setInterval(self._STREAM_FLUSH_MS)
+        self._stream_timer.timeout.connect(self._on_stream_timer)
+        self._pending_discovered: list[dict[str, Any]] = []
+        self._stream_paint_pending = False
+        self._pre_crawl_datasets: list[dict[str, Any]] | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 24, 24, 24)
@@ -1827,6 +1890,13 @@ class DashboardView(QWidget):
             or getattr(self._config.dataverse, "subtree", "")
             or ""
         ).strip()
+        # Snapshot the rows on screen for the finished-handler diff and
+        # drop any stale streaming buffer from a previous crawl (dv-wqyc).
+        self._discard_streamed_pending()
+        try:
+            self._pre_crawl_datasets = list(self._all_datasets)
+        except Exception:
+            self._pre_crawl_datasets = None
         self._worker = CrawlWorker(
             self._config.dataverse.base_url,
             self._config.dataverse.api_token,
@@ -1837,13 +1907,17 @@ class DashboardView(QWidget):
         self._worker.progressFraction.connect(self._on_progress_fraction)
         self._worker.labelsDiscovered.connect(self._on_labels_discovered)
         self._worker.allowedProbed.connect(self._on_allowed_probed)
+        self._worker.datasetsDiscovered.connect(self._on_discovered_page)
         self._worker.enriched.connect(self._on_enrichment_batch)
         self._worker.finished.connect(self._on_crawl_finished)
         self._worker.error.connect(self._on_crawl_error)
+        self._worker.cancelled.connect(self._on_crawl_cancelled)
         self._worker.finished.connect(lambda: setattr(self, "_worker", None))
         self._worker.error.connect(lambda: setattr(self, "_worker", None))
+        self._worker.cancelled.connect(lambda: setattr(self, "_worker", None))
         self._worker.finished.connect(self._worker.deleteLater)
         self._worker.error.connect(self._worker.deleteLater)
+        self._worker.cancelled.connect(self._worker.deleteLater)
         self._worker.start()
         # Pre-crawl cards now read "Checking…" instead of staying idle.
         self._update_metrics()
@@ -1925,18 +1999,175 @@ class DashboardView(QWidget):
         except Exception:
             pass
 
+    # -- progressive (streamed) paint (dv-wqyc) ---------------------------
+    #
+    # Policy: discovery pages and enrichment batches are buffered and
+    # painted on the coalescing timer, upserted by persistent ID into
+    # _all_datasets (never wholesale-replaced mid-crawl, so rows cannot
+    # disappear between batches). A cancelled crawl keeps the rows
+    # streamed so far and saves nothing; an error keeps every visible
+    # row and shows the banner; only `finished` reconciles wholesale,
+    # stamps _crawled and persists the cache — after the first paint.
+
+    def _discard_streamed_pending(self) -> None:
+        """Stop the coalescing timer and drop buffered stream state."""
+        try:
+            self._stream_timer.stop()
+        except Exception:
+            pass
+        self._pending_discovered = []
+        self._stream_paint_pending = False
+
+    def _schedule_stream_paint(self) -> None:
+        """Ask for one coalesced repaint on the stream timer."""
+        self._stream_paint_pending = True
+        try:
+            if not self._stream_timer.isActive():
+                self._stream_timer.start()
+        except Exception:
+            pass
+
+    def _on_discovered_page(self, rows: list[dict[str, Any]]) -> None:
+        """Buffer one Search page; the timer paints it within one window."""
+        try:
+            if not rows:
+                return
+            for row in rows:
+                if isinstance(row, dict):
+                    self._pending_discovered.append(dict(row))
+            if self._pending_discovered and not self._stream_timer.isActive():
+                self._stream_timer.start()
+        except Exception:
+            pass
+
+    def _on_stream_timer(self) -> None:
+        try:
+            changed = self._flush_pending_discovered(paint=False)
+            if changed or self._stream_paint_pending:
+                self._stream_paint_pending = False
+                self._apply_filter()
+        except Exception:
+            pass
+
+    def _flush_pending_discovered(self, *, paint: bool) -> bool:
+        """Upsert buffered discovery rows; paint now only when asked."""
+        try:
+            self._stream_timer.stop()
+        except Exception:
+            pass
+        pending = getattr(self, "_pending_discovered", [])
+        if not pending:
+            return False
+        self._pending_discovered = []
+        changed = self._upsert_discovered_rows(pending)
+        if changed and paint:
+            self._apply_filter()
+        return changed
+
+    def _upsert_discovered_rows(self, rows: list[dict[str, Any]]) -> bool:
+        """Upsert streamed rows into _all_datasets by persistent ID.
+
+        Existing rows keep their local columns, cached labels, size
+        cache and already-applied enrichment (see
+        ``_preserved_discovered_row``); brand-new rows get the local
+        Downloaded/follow-up/size-cache stamps in one batch. Returns
+        True when anything visible changed.
+        """
+        try:
+            by_pid: dict[str, int] = {}
+            for pos, ds in enumerate(getattr(self, "_all_datasets", []) or []):
+                if isinstance(ds, dict):
+                    pid = str(ds.get("persistent_id") or "")
+                    if pid and pid not in by_pid:
+                        by_pid[pid] = pos
+            new_rows: list[dict[str, Any]] = []
+            changed = False
+            for src in rows:
+                if not isinstance(src, dict):
+                    continue
+                pid = str(src.get("persistent_id") or "")
+                if not pid:
+                    continue
+                idx: int | None = by_pid.get(pid)
+                if idx is None:
+                    fresh = dict(src)
+                    by_pid[pid] = len(self._all_datasets)
+                    self._all_datasets.append(fresh)
+                    new_rows.append(fresh)
+                    changed = True
+                else:
+                    merged = _preserved_discovered_row(self._all_datasets[idx], src)
+                    if merged != self._all_datasets[idx]:
+                        self._all_datasets[idx] = merged
+                        changed = True
+            if new_rows:
+                self._stamp_new_streamed_rows(new_rows)
+            return changed
+        except Exception:
+            return False
+
+    def _stamp_new_streamed_rows(self, new_rows: list[dict[str, Any]]) -> None:
+        """Stamp brand-new streamed rows with Downloaded/follow-up/size."""
+        try:
+            ws = Path(getattr(getattr(self._config, "app", None), "workspace", Path.home()))
+            stamps = _local_downloaded_batch(
+                ws, [str(d.get("persistent_id") or "") for d in new_rows]
+            )
+            for ds in new_rows:
+                try:
+                    ds["downloaded_at"] = stamps.get(str(ds.get("persistent_id") or ""), "")
+                except Exception:
+                    pass
+            attach_follow_ups(new_rows, local_follow_ups(ws))
+        except Exception:
+            pass
+        self._apply_size_cache(new_rows)
+
+    def _on_crawl_cancelled(self) -> None:
+        """Interrupted crawl: keep streamed rows, save nothing, reset UI.
+
+        The worker emits ``cancelled`` at every interruption return, so
+        the dashboard never waits on a finished/error that will not
+        come: the worker slot clears, Refresh re-enables, the ring
+        hides, and no banner is raised for a user-initiated stop.
+        """
+        try:
+            self._worker = None
+            self._pre_crawl_datasets = None
+            self._flush_pending_discovered(paint=True)
+            self._discard_streamed_pending()
+            self._refresh_btn.setEnabled(True)
+            try:
+                self._ring.reset()
+                self._ring.hide()
+            except Exception:
+                pass
+            self._progress.setText(
+                t("dashboard.progress.crawl_cancelled", count=len(self._all_datasets))
+            )
+            self._update_metrics()
+        except Exception:
+            try:
+                self._refresh_btn.setEnabled(True)
+            except Exception:
+                pass
+
     def _on_enrichment_batch(self, batch: list[dict[str, Any]]) -> None:
         """Merge one worker enrichment batch into the painted table.
 
         Batches arrive while the crawl runs (progressive paint); the final
         finished() payload replaces the rows wholesale, so a missed batch
-        only costs liveness, never correctness.
+        only costs liveness, never correctness. Buffered discovery pages
+        land first (a cold-cache batch would otherwise patch zero rows),
+        and the repaint itself is coalesced on the stream timer.
         """
         try:
             if not batch:
                 return
-            if _merge_enriched_rows(getattr(self, "_all_datasets", []), batch):
-                self._apply_filter()
+            flushed = self._flush_pending_discovered(paint=False)
+            merged = _merge_enriched_rows(getattr(self, "_all_datasets", []), batch)
+            if flushed or merged:
+                self._schedule_stream_paint()
         except Exception:
             pass
 
@@ -1945,6 +2176,8 @@ class DashboardView(QWidget):
     ) -> None:
         try:
             self._worker = None
+            # The final payload supersedes buffered thin page copies.
+            self._discard_streamed_pending()
             # A completed crawl is a success: clear any inline failure
             # banner (which also stamps the last-good time, dv-8din).
             self._clear_crawl_banner()
@@ -1955,12 +2188,20 @@ class DashboardView(QWidget):
                 QTimer.singleShot(1200, self._hide_ring)
             except Exception:
                 pass
-            # Diff against what is on screen (the cache) BEFORE replacing it,
-            # so reopening the app reports only changes/new datasets.
+            # Diff against what was on screen when the crawl started (the
+            # cache snapshot from reload), so rows streamed mid-crawl do
+            # not rewrite the change summary and reopening the app
+            # reports only changes/new datasets.
             try:
-                previous = list(getattr(self, "_all_datasets", []) or [])
+                snapshot = getattr(self, "_pre_crawl_datasets", None)
+                previous = (
+                    list(snapshot)
+                    if snapshot is not None
+                    else list(getattr(self, "_all_datasets", []) or [])
+                )
             except Exception:
                 previous = []
+            self._pre_crawl_datasets = None
             had_previous = bool(previous)
             try:
                 summary = diff_dashboard_datasets(previous, datasets or [])
@@ -1983,17 +2224,9 @@ class DashboardView(QWidget):
             self._crawled = True
             self._merge_row_labels()
             self._rebuild_collection_filter()
-            # Persist this crawl so the next app open paints instantly.
-            try:
-                save_dashboard_cache(
-                    ws, self._dashboard_cache_key(), datasets, self._curation_labels
-                )
-                self._shown_cache_key = self._dashboard_cache_key()
-            except Exception as exc:
-                from curation.applog import get_app_log
-
-                get_app_log().warn(f"dashboard cache save failed ({type(exc).__name__})")
             self._refresh_btn.setEnabled(True)
+            # First paint BEFORE the cache write (dv-wqyc): the rows are
+            # on screen, then the crawl persists for the next open.
             self._apply_filter()
             # Change-only summary (replaces the old "Received N" line).
             try:
@@ -2022,6 +2255,17 @@ class DashboardView(QWidget):
                     )
             except Exception:
                 pass
+            # Persist this crawl so the next app open paints instantly —
+            # after the paint above, never before it (dv-wqyc).
+            try:
+                save_dashboard_cache(
+                    ws, self._dashboard_cache_key(), datasets, self._curation_labels
+                )
+                self._shown_cache_key = self._dashboard_cache_key()
+            except Exception as exc:
+                from curation.applog import get_app_log
+
+                get_app_log().warn(f"dashboard cache save failed ({type(exc).__name__})")
         except Exception as exc:
             import traceback
 
@@ -2270,11 +2514,95 @@ class DashboardView(QWidget):
             return QBrush(QColor(TEXT_MUTED))
         return None
 
+    def _capture_queue_view_state(self) -> tuple[list[str], str, int]:
+        """Capture selection pids, current pid and scroll for later restore."""
+        selected: list[str] = []
+        current_pid = ""
+        scroll = 0
+        try:
+            model = self._table.model()
+            selection = self._table.selectionModel()
+            if selection is not None:
+                for idx in selection.selectedIndexes():
+                    row = model.row_at(idx.row())
+                    if row:
+                        pid = str(row.get("persistent_id") or "")
+                        if pid and pid not in selected:
+                            selected.append(pid)
+            current = self._table.currentIndex()
+            if current.isValid():
+                row = model.row_at(current.row())
+                if row:
+                    current_pid = str(row.get("persistent_id") or "")
+            scroll = int(self._table.verticalScrollBar().value())
+        except Exception:
+            return [], "", 0
+        return selected, current_pid, scroll
+
+    def _restore_queue_view_state(self, state: tuple[list[str], str, int]) -> None:
+        """Put selection/current/scroll back by pid after a paint (dv-wqyc)."""
+        selected, current_pid, scroll = state
+        if not selected and not current_pid and not scroll:
+            return
+        try:
+            model = self._table.model()
+            by_pid: dict[str, int] = {}
+            for i in range(model.rowCount()):
+                row = model.row_at(i)
+                if row:
+                    pid = str(row.get("persistent_id") or "")
+                    if pid and pid not in by_pid:
+                        by_pid[pid] = i
+            selection = self._table.selectionModel()
+            if selection is not None and selected:
+                selection.clearSelection()
+                for pid in selected:
+                    row = by_pid.get(pid)
+                    if row is not None:
+                        selection.select(
+                            model.index(row, 0),
+                            QItemSelectionModel.SelectionFlag.SelectCurrent
+                            | QItemSelectionModel.SelectionFlag.Rows,
+                        )
+            if current_pid and current_pid in by_pid:
+                self._table.setCurrentIndex(model.index(by_pid[current_pid], 0))
+            bar = self._table.verticalScrollBar()
+            bar.setValue(max(bar.minimum(), min(scroll, bar.maximum())))
+        except Exception:
+            pass
+
+    def _paint_rows_virtual(self, paint_rows: list[dict[str, Any]]) -> None:
+        """Paint through the virtual model without losing view state.
+
+        Progressive paints sync incrementally (append = insert
+        notifications, not a reset) and restore sort/selection/scroll
+        by persistent ID (dv-wqyc).
+        """
+        view_state = self._capture_queue_view_state()
+        sort_state: tuple[int, Qt.SortOrder] | None = None
+        try:
+            hdr = self._table.horizontalHeader()
+            if hdr.isSortIndicatorShown() and hdr.sortIndicatorSection() >= 0:
+                sort_state = (hdr.sortIndicatorSection(), hdr.sortIndicatorOrder())
+        except Exception:
+            sort_state = None
+        sync = getattr(self._table, "set_rows_incremental", None)
+        if callable(sync):
+            sync(paint_rows)
+        else:
+            self._table.set_rows(paint_rows)
+        if sort_state is not None and getattr(self._table, "_user_sorted", False):
+            try:
+                self._table.sortItems(sort_state[0], sort_state[1])
+            except Exception:
+                pass
+        self._restore_queue_view_state(view_state)
+
     def _paint_rows(self, paint_rows: list[dict[str, Any]]) -> None:
         """Rebuild the capped visible slice (filtering itself is uncapped)."""
         if self._use_virtual_queue():
             # The model paints only the visible rows; no per-cell items.
-            self._table.set_rows(paint_rows)
+            self._paint_rows_virtual(paint_rows)
             return
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(paint_rows))
@@ -2408,6 +2736,14 @@ class DashboardView(QWidget):
         from ui.dialogs import describe_error, show_warning
 
         self._worker = None
+        self._pre_crawl_datasets = None
+        # Keep every row already streamed (dv-wqyc policy): flush the
+        # buffer and paint once; the banner below explains the failure.
+        try:
+            self._flush_pending_discovered(paint=True)
+        except Exception:
+            pass
+        self._discard_streamed_pending()
         self._refresh_btn.setEnabled(True)
         self._progress.setText(t("dashboard.progress.load_error"))
         # Red ring: the failure is visible without opening the dialog.
