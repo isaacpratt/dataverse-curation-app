@@ -702,12 +702,12 @@ class MainWindow(QMainWindow):
         scroll.setObjectName("PanePageScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        set_sheet(scroll, "page_background")
-        # The pane draws the page surface, so its lane takes the page colour
-        # (dv-nvt4).
+        # One sheet: the page background for the viewport plus the page
+        # lane for its scrollbar (dv-nvt4). Two set_sheet calls would
+        # leave only the lane sheet in place (dv-f5yx follow-up).
         set_sheet(
             scroll,
-            "scrollbar_surface",
+            "page_background_with_lane",
             "QScrollArea#PanePageScroll",
             "SURFACE_PAGE",
         )

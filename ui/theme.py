@@ -2451,6 +2451,19 @@ def apply_theme(app: "QApplication", theme: str | None = None, *, retheme: bool 
     # in scoped sheets, re-tinted below.
     global _APP_QSS_INSTALLED, _APPLIED_PALETTE_THEME
     if not _APP_QSS_INSTALLED:
+        # Force Fusion once (dv-f5yx): under the Windows platform style
+        # (windows11/windowsvista) every vertical scrollbar groove is
+        # painted as a checkerboard of the QSS lane colour and palette
+        # Light (= SURFACE_RAISED), whatever the QSS says, so the lane
+        # beside the content never matches the page it sits on. Fusion
+        # paints the groove from the QSS background — the surface colour
+        # each scroll area already declares. Guarded by the install-once
+        # flag: a live retheme must not restyle every widget.
+        from PySide6.QtWidgets import QStyleFactory
+
+        fusion = QStyleFactory.create("fusion")
+        if fusion is not None:
+            app.setStyle(fusion)
         app.setStyleSheet(palette_qss())
         _APP_QSS_INSTALLED = True
     name = theme or ACTIVE_THEME

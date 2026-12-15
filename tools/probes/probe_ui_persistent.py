@@ -345,59 +345,145 @@ def _check_tables(app, report) -> None:
 
 
 def _check_lanes(app, view, report) -> None:
-    """Item 7: lane colours follow their surfaces, both themes."""
-    from PySide6.QtCore import Qt
+    """Item 7 (dv-f5yx): the MAIN lane renders as the page colour.
 
+    Pixel-sampled at the natural 1440x900 with the bar naturally visible
+    (never forced), under the default style and under a windows11-styled
+    run — the real Windows style checkerboards the groove with palette
+    Light (= SURFACE_RAISED) unless ``apply_theme`` forces Fusion, which
+    is why the old offscreen/Fusion-only and forced-sidebar scenarios
+    passed while the real window showed a strip. The sidebar bar is
+    asserted unreachable (maximum == 0) instead of forcing it visible:
+    its lane surface choice is latent only.
+    """
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QStyleFactory
+
+    # Tall fabricated report (the dv-f5yx trace recipe) so the main
+    # column naturally overflows at 1440x900.
+    from engine.checks.base import CheckResult
+    from engine.report import DatasetReport, FileEntry
     from ui import theme
 
-    side = view._side_scroll
-    side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-    for name in ("light", "dark"):
-        theme.set_active_theme(name)
-        theme.apply_theme(app, name, retheme=True)
-        _pump(app, 6)
-        page_hex = theme.role("SURFACE_PAGE", name).lower()
-        card_hex = theme.role("SURFACE_CARD", name).lower()
-        report.check(
-            page_hex in view._scroll.styleSheet().lower(),
-            f"main lane sheet is the page colour ({name})",
-            view._scroll.styleSheet()[:90],
+    files = [
+        FileEntry(
+            path=f"data/f{i:02d}.csv",
+            size_bytes=10,
+            mime_type="text/csv",
+            checks=[
+                CheckResult(
+                    check_id="format.csv.openable",
+                    level="error",
+                    passed=False,
+                    message="ragged rows",
+                    details={"path": f"data/f{i:02d}.csv"},
+                )
+            ],
         )
-        report.check(
-            card_hex in side.styleSheet().lower() and page_hex not in side.styleSheet().lower(),
-            f"sidebar lane sheet is the card colour ({name})",
-            side.styleSheet()[:90],
-        )
-        # Rendered: force the sidebar bar visible and compare lane vs card.
-        side.setMinimumHeight(10)
-        view.resize(1400, 300)
+        for i in range(40)
+    ]
+    view._report = DatasetReport(
+        persistent_id="doi:10.5072/FK2/PERSISTENT",
+        label="probe",
+        engine_version="t",
+        dataset_checks=[
+            CheckResult(
+                check_id="metadata.license",
+                level="warning",
+                passed=True,
+                message="license present",
+                details={},
+            )
+        ],
+        files=files,
+    )
+    view._refresh_curation_preview()
+    view._refresh_files_placeholder()
+    _pump(app, 8)
+
+    main_bar = view._scroll.verticalScrollBar()
+    side_bar = view._side_scroll.verticalScrollBar()
+
+    for w, h in ((1440, 900), (960, 640)):
+        view._sidebar_user_collapsed = False
+        view._sync_sidebar()
+        view.resize(w, h)
         _pump(app, 8)
-        simg = _grab(side)
-        if simg.width() > 30 and side.verticalScrollBar().isVisible():
-            # The handle travels the lane column; the lane colour is the
-            # column's non-handle colour, sampled beside the card surface.
-            lane_col = Counter(
-                simg.pixelColor(simg.width() - 4, yy).name().lower()
-                for yy in range(0, simg.height(), 3)
-            )
-            surf_col = Counter(
-                simg.pixelColor(simg.width() - 16, yy).name().lower()
-                for yy in range(0, simg.height(), 3)
-            )
-            surf_bg = surf_col.most_common(1)[0][0]
+        report.check(
+            side_bar.maximum() == 0,
+            f"sidebar bar unreachable at {w}x{h} (maximum==0, lane latent)",
+            f"max={side_bar.maximum()} visible={side_bar.isVisible()}",
+        )
+    view.resize(1440, 900)
+    _pump(app, 8)
+
+    def lane_counts(bar):
+        img = _grab(view)
+        tl = bar.mapTo(view, QPoint(0, 0))
+        return Counter(
+            img.pixelColor(xx, yy).name().lower()
+            for yy in range(tl.y(), tl.y() + bar.height())
+            for xx in range(tl.x(), tl.x() + bar.width())
+        )
+
+    phases = [("default style", None)]
+    win_style = QStyleFactory.create("windows11")
+    if win_style is not None:
+        phases.append(("windows11-styled", win_style))
+    else:
+        report.check(
+            True,
+            "windows11-styled run skipped (style unavailable in this Qt build)",
+        )
+    for style_label, style_obj in phases:
+        if style_obj is not None:
+            app.setStyle(style_obj)
+            # Re-arm the install-once block so the production theme path
+            # runs again exactly as at a real Windows startup.
+            theme._APP_QSS_INSTALLED = False
+        for name in ("light", "dark"):
+            theme.set_active_theme(name)
+            theme.apply_theme(app, name, retheme=True)
+            _pump(app, 6)
+            page_hex = theme.role("SURFACE_PAGE", name).lower()
+            card_hex = theme.role("SURFACE_CARD", name).lower()
+            if style_obj is None:
+                report.check(
+                    page_hex in view._scroll.styleSheet().lower(),
+                    f"main lane sheet is the page colour ({name})",
+                    view._scroll.styleSheet()[:90],
+                )
+                report.check(
+                    card_hex in view._side_scroll.styleSheet().lower()
+                    and page_hex not in view._side_scroll.styleSheet().lower(),
+                    f"sidebar lane sheet is the card colour ({name})",
+                    view._side_scroll.styleSheet()[:90],
+                )
+            view._sidebar_user_collapsed = False
+            view._sync_sidebar()
+            view.resize(1440, 900)
+            _pump(app, 8)
             report.check(
-                card_hex in lane_col and surf_bg == card_hex,
-                f"sidebar lane renders as the card surface ({name})",
-                f"lane colours={lane_col.most_common(3)} surf={surf_bg} card={card_hex}",
+                main_bar.isVisible() and main_bar.maximum() > 0,
+                f"main bar naturally visible at 1440x900 ({style_label}, {name})",
+                f"visible={main_bar.isVisible()} max={main_bar.maximum()}",
             )
-        else:
-            report.check(False, f"sidebar bar visible to sample ({name})", "bar hidden")
-        view.resize(1400, 800)
-        _pump(app)
-    side.setMinimumHeight(0)
-    side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            counts = lane_counts(main_bar)
+            total = sum(counts.values())
+            raised = theme.role("SURFACE_RAISED", name).lower()
+            handle = theme.role("BORDER_SUBTLE", name).lower()
+            raised_share = counts.get(raised, 0) / total if total else 0.0
+            non_handle = {c: n for c, n in counts.items() if c != handle}
+            dominant = max(non_handle, key=non_handle.get) if non_handle else None
+            report.check(
+                raised_share <= 0.005 and dominant == page_hex,
+                f"main lane renders the page colour ({style_label}, {name})",
+                f"raised={counts.get(raised, 0)}/{total} dominant={dominant} "
+                f"page={page_hex} colours={counts.most_common(3)}",
+            )
     theme.set_active_theme("light")
     theme.apply_theme(app, "light", retheme=True)
+    _pump(app, 6)
 
 
 def _response_section(sid: str) -> dict:
