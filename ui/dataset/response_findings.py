@@ -1,12 +1,11 @@
-"""The Response composer's building blocks: letter rows and finding cards.
+"""The Response composer's building blocks: finding cards and shared helpers.
 
-Why row widgets instead of one rich-text field with inline chip objects: a
-``QTextDocument`` can hold custom inline objects, but every chip then needs
-its own layout, hit-testing and re-registration after a reset, the document
-has to be rebuilt whenever a finding is switched on or off, and the
-accessibility tree collapses to one text box. Real rows keep each finding's
-switch, order and edit state in its own widget, so a reset or a reorder is a
-layout change rather than a document rewrite.
+The letter itself is ONE text surface (``ui/dataset/response_letter.py``):
+one document holding the header, every included section's lead line and
+paragraph, and the footer, with section ranges keyed by id - so a
+drag-selection runs continuously across section boundaries (dv-jc5i). The
+per-section row widgets this module used to build made each paragraph its
+own editor, which is exactly what stopped selection at every boundary.
 
 The composer itself (the two columns and the connector lines) lives in
 ``ui/dataset/response_composer.py``.
@@ -17,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QCursor, QFocusEvent, QMouseEvent, QResizeEvent
+from PySide6.QtGui import QFocusEvent, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -98,6 +97,38 @@ def section_default(section: dict[str, Any]) -> str:
     return str(section.get("template") or "")
 
 
+def section_lead(section: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Chip runs opening one section in the letter: (label, bg role, fg role).
+
+    The chips are the first line of the section's own text in the unified
+    letter document, not widgets beside it: that is what makes them
+    selectable with the paragraph and copied with it (dv-u24z).
+    """
+    category = section_category(section)
+    category_bg, category_fg, _border = BADGE_ROLES[category]
+    lead: list[tuple[str, str, str]] = [
+        (t(_CATEGORY_LABEL_KEY[category]), category_bg, category_fg),
+        (
+            t("detail.response.kind_metadata")
+            if section.get("kind") == "metadata"
+            else t("detail.response.kind_file_check"),
+            "BADGE_NEUTRAL_BG",
+            "BADGE_NEUTRAL_TEXT",
+        ),
+        (
+            str(section.get("field") or section.get("label") or ""),
+            "SURFACE_SUBTLE",
+            "TEXT_MUTED",
+        ),
+    ]
+    return [item for item in lead if item[0].strip()]
+
+
+def section_lead_plain(section: dict[str, Any]) -> str:
+    """Return the lead line as plain text (what extraction strips from a range)."""
+    return " · ".join(label for label, _bg, _fg in section_lead(section))
+
+
 def section_is_customized(section: dict[str, Any]) -> bool:
     """Return True when the curator changed this paragraph away from its template."""
     default = section_default(section).strip()
@@ -137,11 +168,11 @@ def origin_badge(section: dict[str, Any]) -> Any:
 class AutoText(TimerOwnerMixin, QTextEdit):
     """A frameless editor that grows to fit its text.
 
-    The letter is prose, not a form field: each paragraph keeps the line
+    The letter is prose, not a form field: the text keeps the line
     height of body text and takes exactly the height its words need, so
-    the rows below never leave a scrollbar inside a scrollbar.
+    the page never leaves a scrollbar inside a scrollbar.
 
-    A row can carry a *lead*: the kind and section chips as formatted runs
+    An editor can carry a *lead*: the kind and section chips as formatted runs
     on the first line of the same document. They are part of the text, so a
     selection that starts on a chip and runs into the paragraph takes both,
     and Copy carries them (dv-u24z).
@@ -286,125 +317,6 @@ class AutoText(TimerOwnerMixin, QTextEdit):
             pass
         finally:
             self._fitting = False
-
-
-class ResponseRow(TimerOwnerMixin, QFrame):
-    """One paragraph of the letter, anchored to its finding."""
-
-    focused = Signal(str)
-    heightChanged = Signal()
-
-    def __init__(self, section: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("ResponseLetterRow")
-        self.section = section
-        self._sid = str(section.get("id") or "")
-        self._category = section_category(section)
-        self._linked = False
-        self._hovered = False
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 10, 6)
-        lay.setSpacing(2)
-
-        # The chips and the section header are the first line of the row's
-        # own text, not widgets beside it: that is what makes them selectable
-        # with the paragraph and copied with it (dv-u24z).
-        category_bg, category_fg, _border = BADGE_ROLES[self._category]
-        lead: list[tuple[str, str, str]] = [
-            (t(_CATEGORY_LABEL_KEY[self._category]), category_bg, category_fg),
-            (
-                t("detail.response.kind_metadata")
-                if section.get("kind") == "metadata"
-                else t("detail.response.kind_file_check"),
-                "BADGE_NEUTRAL_BG",
-                "BADGE_NEUTRAL_TEXT",
-            ),
-            (
-                str(section.get("field") or section.get("label") or ""),
-                "SURFACE_SUBTLE",
-                "TEXT_MUTED",
-            ),
-        ]
-
-        self.editor = AutoText(
-            section_text(section),
-            lead=[item for item in lead if item[0].strip()],
-        )
-        self.editor.focused.connect(lambda: self.focused.emit(self._sid))
-        self.editor.heightChanged.connect(self.heightChanged)
-        # The editor covers most of the row, so the row's own enter/leave
-        # events alone would flicker the hover every time the pointer crossed
-        # into the text (dv-sddk).
-        self.editor.installEventFilter(self)
-        lay.addWidget(self.editor)
-        # A row is as tall as its paragraph: the letter card's extra height
-        # is blank space, never split between the rows.
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self._apply_tint()
-
-    def section_id(self) -> str:
-        return self._sid
-
-    def set_linked(self, linked: bool) -> None:
-        if linked == self._linked:
-            return
-        self._linked = linked
-        self._apply_tint()
-
-    def _apply_tint(self) -> None:
-        # The tint is a wash, not a fill: a letter of solid severity colour
-        # competed with the prose (dv-sddk). Hovering raises the same tint the
-        # linked recommendation card produces, so the two columns answer the
-        # pointer the same way.
-        raised = self._linked or self._hovered
-        background = _ROW_ACTIVE[self._category] if raised else _ROW_IDLE[self._category]
-        set_sheet(
-            self,
-            "response_tint",
-            background,
-            "QFrame#ResponseLetterRow",
-            0.72 if raised else 0.32,
-        )
-
-    def _set_hovered(self, hovered: bool) -> None:
-        if hovered == self._hovered:
-            return
-        self._hovered = hovered
-        self._apply_tint()
-
-    def _update_hover(self) -> None:
-        """Keep the hover face while the pointer is anywhere in the row."""
-        try:
-            inside = self.rect().contains(self.mapFromGlobal(QCursor.pos()))
-        except Exception:
-            inside = False
-        self._set_hovered(inside)
-
-    def enterEvent(self, event: Any) -> None:
-        super().enterEvent(event)
-        self._set_hovered(True)
-
-    def leaveEvent(self, event: Any) -> None:
-        super().leaveEvent(event)
-        self._owned_timer(0, self._update_hover)
-
-    def eventFilter(self, watched: Any, event: Any) -> bool:
-        if watched is self.editor and event.type() in (
-            QEvent.Type.Enter,
-            QEvent.Type.Leave,
-        ):
-            self._owned_timer(0, self._update_hover)
-        return super().eventFilter(watched, event)
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        super().mousePressEvent(event)
-        # A click on the row's padding (not on the editor itself) puts the
-        # caret in the paragraph: the row reads as one editable field.
-        try:
-            self.editor.setFocus(Qt.FocusReason.MouseFocusReason)
-        except Exception:
-            pass
-        self.focused.emit(self._sid)
 
 
 class FindingCard(QFrame):

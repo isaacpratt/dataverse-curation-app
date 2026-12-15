@@ -418,13 +418,13 @@ _REBUILDERS: dict[str, Any] = {
     "workflow_rail": lambda w: w._retheme(),
     "toggle_switch": lambda w: w._retheme(),
     # --- Response composer (findings beside one editable letter) ---
-    # The letter's text rows are frameless editors: the row carries the
-    # surface, the editor only carries type and selection - plus the
-    # grey outline that says they are editable.
+    # The letter is one frameless editor surface (dv-jc5i): it carries type
+    # and selection for the whole response, plus the single grey outline
+    # that says it is editable.
     "response_text": lambda w, font_size, mono: w.setStyleSheet(
         _response_text_qss(font_size, mono)
     ),
-    # Rebuilds the inline chip formats inside a letter row's document; it
+    # Rebuilds the inline chip formats inside the letter document; it
     # paints no sheet of its own, so the widget keeps its response_text face.
     "response_lead": lambda w: w._apply_lead_formats(),
     "response_card": lambda w, background, border, border_style: w.setStyleSheet(
@@ -436,26 +436,17 @@ _REBUILDERS: dict[str, Any] = {
             theme=_active_theme(),
         )
     ),
-    "response_tint": lambda w, background, selector, alpha: w.setStyleSheet(
-        surface_frame_qss(
-            background,
-            background,
-            selector=selector,
-            alpha=alpha,
-            theme=_active_theme(),
-        )
-    ),
 }
 
 
 def _response_text_qss(font_size: int, mono: bool) -> str:
-    """Frameless editor face for one letter row (or its intro/closing).
+    """Frameless editor face for the letter surface.
 
-    The editors keep their transparent face, but they carry a grey
+    The editor keeps its transparent face, but it carries a grey
     outline (the control-edge token), so the curator can tell the
-    letter's text entries are editable. The small padding keeps the
-    text off that outline; ``AutoText`` fits its height around the
-    border-plus-padding chrome the viewport reports.
+    letter is editable. The small padding keeps the text off that
+    outline; ``AutoText`` fits its height around the border-plus-padding
+    chrome the viewport reports.
     """
     theme = _active_theme()
     family = f"font-family: {MONO_FAMILY}; " if mono else ""

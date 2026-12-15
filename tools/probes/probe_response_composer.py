@@ -23,10 +23,20 @@ FAILURES = 0
 
 def _connector_gaps(composer: Any) -> list[int]:
     """Horizontal room for each connector, in composer coordinates."""
+    from PySide6.QtGui import QTextCursor
+
     gaps = []
-    for card, row, _category in composer._arrows._links:
+    editor = composer._letter_edit
+    for card, sid, _category in composer._arrows._links:
         x1 = card.mapTo(composer, QPoint(0, card.height() // 2)).x()
-        x2 = row.mapTo(composer, QPoint(row.width(), row.height() // 2)).x()
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(editor.section_start(sid))
+        rect = editor.cursorRect(cursor)
+        x2 = (
+            editor.viewport()
+            .mapTo(composer, QPoint(editor.viewport().width(), rect.y() + rect.height() // 2))
+            .x()
+        )
         gaps.append(x1 - x2)
     return gaps
 
@@ -110,9 +120,14 @@ def main() -> int:
     cards = list(composer._cards.values())
     report.check(len(cards) == len(sections), "one card per finding")
     report.check(
-        sum(1 for r in composer._rows.values() if r.isVisible())
+        sum(
+            1
+            for s in sections
+            if s.get("included")
+            and str(s.get("id") or "") in composer._letter_edit.section_ranges()
+        )
         == sum(1 for s in sections if s.get("included")),
-        "one visible letter row per included finding",
+        "one letter section per included finding in the single document",
     )
 
     letter = composer._letter_card
@@ -147,10 +162,14 @@ def main() -> int:
     for _ in range(2):
         app.processEvents()
     report.check(not sections[0].get("included"), "switch off excludes the finding")
-    report.check(not composer._rows[first].isVisible(), "its letter row is hidden")
     report.check(
-        (not included) or composer._rows[first].isVisible() is False,
-        "row visibility follows the switch",
+        first not in composer._letter_edit.section_ranges(),
+        "its section leaves the letter document",
+    )
+    report.check(
+        str(sections[0].get("message") or "") not in composer._letter_edit.toPlainText()
+        or not sections[0].get("message"),
+        "its paragraph is gone from the surface",
         "",
     )
 
@@ -164,7 +183,7 @@ def main() -> int:
         "the switch is part of the working copy",
     )
 
-    # Toggling back on restores the row, then reload the copy from disk.
+    # Toggling back on restores the section, then reload the copy from disk.
     composer._on_card_toggled(first, True)
     view._refresh_response(force=True)
     for _ in range(2):
@@ -208,9 +227,8 @@ def main() -> int:
     target = next((s for s in sections if s.get("default_message")), None)
     if target is not None:
         sid = str(target.get("id") or "")
-        row = composer._rows.get(sid)
-        if row is not None:
-            row.editor.setPlainText("A paragraph the curator rewrote.")
+        if sid in composer._letter_edit.section_ranges():
+            composer._letter_edit.replace_range(sid, "A paragraph the curator rewrote.")
             for _ in range(2):
                 app.processEvents()
         composer.reset_section(sid)
@@ -219,7 +237,7 @@ def main() -> int:
             "reset restores the template paragraph",
             str(target.get("message"))[:40],
         )
-        # The reset refits the row; let the layout settle before the
+        # The reset refits the document; let the layout settle before the
         # screenshot, so the artifact shows the state a curator sees.
         for _ in range(3):
             app.processEvents()

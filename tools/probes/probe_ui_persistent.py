@@ -506,17 +506,16 @@ def _response_section(sid: str) -> dict:
     }
 
 
-def _wait_for_offset(app, row, viewport, expected: int) -> int:
-    """Pump to quiescence until ``row`` sits at ``expected`` in the viewport."""
-    from PySide6.QtCore import QPoint
+def _wait_for_offset(app, get_y, expected: int) -> int:
+    """Pump to quiescence until the measured y sits at ``expected``."""
     from PySide6.QtTest import QTest
 
     stable = 0
-    y = row.mapTo(viewport, QPoint(0, 0)).y()
+    y = get_y()
     for _ in range(600):
         QTest.qWait(10)
         app.processEvents()
-        y = row.mapTo(viewport, QPoint(0, 0)).y()
+        y = get_y()
         if abs(y - expected) <= 2:
             stable += 1
             if stable >= 5:
@@ -560,7 +559,10 @@ def _check_response_anchor(app, view, report) -> None:
         return
     bar = scroll.verticalScrollBar()
     viewport = scroll.viewport()
-    target = composer._rows["s7"]
+    target = "s7"
+
+    def _target_y() -> int:
+        return composer._section_top_in_viewport(target, viewport)
 
     # Natural top first: no straddling row, toggling must not scroll.
     assert bar.value() == 0
@@ -582,20 +584,20 @@ def _check_response_anchor(app, view, report) -> None:
         f"bar={bar.value()} collapsed={composer.is_collapsed()}",
     )
 
-    # Mid-row: row s7 straddles the viewport top at y=-37.
-    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    # Mid-section: section s7 straddles the viewport top at y=-37.
+    bar.setValue(bar.value() + _target_y() + 37)
     QTest.qWait(100)
     app.processEvents()
-    y0 = target.mapTo(viewport, QPoint(0, 0)).y()
+    y0 = _target_y()
     before = bar.value()
     anchor = composer._scroll_anchor()
     report.check(
-        y0 == -37 and anchor is not None and anchor[1] is target,
-        "mid-row anchor captured at y=-37",
+        y0 == -37 and anchor is not None and anchor[1] == target,
+        "mid-section anchor captured at y=-37",
         f"y={y0} bar={before}",
     )
     composer._recommendations_collapse_btn.click()
-    y = _wait_for_offset(app, target, viewport, -37)
+    y = _wait_for_offset(app, _target_y, -37)
     report.check(
         abs(y + 37) <= 2,
         "collapse preserves the mid-row offset",
@@ -603,7 +605,7 @@ def _check_response_anchor(app, view, report) -> None:
     )
     collapsed_bar = bar.value()
     composer._collapse_show.click()
-    y = _wait_for_offset(app, target, viewport, -37)
+    y = _wait_for_offset(app, _target_y, -37)
     report.check(
         abs(y + 37) <= 2,
         "expand preserves the mid-row offset",
@@ -618,7 +620,7 @@ def _check_response_anchor(app, view, report) -> None:
 
     QTest.qWait(600)  # let the expand settle loop finish first
     app.processEvents()
-    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    bar.setValue(bar.value() + _target_y() + 37)
     QTest.qWait(100)
     app.processEvents()
     wheel_before = bar.value()
@@ -640,7 +642,7 @@ def _check_response_anchor(app, view, report) -> None:
     wheel_bar = bar.value()
     QTest.qWait(800)
     app.processEvents()
-    wheel_y = target.mapTo(viewport, QPoint(0, 0)).y()
+    wheel_y = _target_y()
     report.check(
         wheel_bar != wheel_before and bar.value() == wheel_bar,
         "wheel scroll during settle cancels the anchor (bar kept)",
@@ -691,7 +693,9 @@ def _check_rerun_refresh(app, view, report) -> None:
     _pump(app, 8)
     composer = view._response_composer
     ids_a = list(composer.section_order())
-    composer._header_edit.setPlainText("Curator opening, do not lose me.")
+    from ui.dataset.response_letter import HEADER_KEY
+
+    composer._letter_edit.replace_range(HEADER_KEY, "Curator opening, do not lose me.")
     view._on_response_edited()
     view._completeness_full = [
         {"status": "complete", "rule_id": "title-presence", "field": "title"},

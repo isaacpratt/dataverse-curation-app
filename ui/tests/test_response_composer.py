@@ -81,11 +81,17 @@ def composer(qapp: Any) -> Any:
     qapp.processEvents()
 
 
-def test_one_card_and_one_row_per_section(composer: Any) -> None:
+def test_one_card_per_section_and_one_letter_surface(composer: Any) -> None:
+    """One card per section; the letter is a single editor (dv-jc5i)."""
+    from PySide6.QtWidgets import QTextEdit
+
     sections = composer.sections()
     assert len(composer._cards) == len(sections) == 4
-    assert len(composer._rows) == len(sections)
     assert all(card is not None for card in composer._cards.values())
+    editors = composer._letter_card.findChildren(QTextEdit)
+    assert editors == [composer._letter_edit]
+    ranges = composer._letter_edit.section_ranges()
+    assert {str(s.get("id") or "") for s in sections} <= set(ranges)
 
 
 def test_count_badge_reads_the_included_total(composer: Any) -> None:
@@ -104,7 +110,8 @@ def test_card_carries_both_pills_and_the_field(composer: Any) -> None:
 def test_switch_off_drops_the_paragraph_from_the_letter(composer: Any) -> None:
     composer._on_card_toggled("title", False)
     assert composer.sections()[0]["included"] is False
-    assert not composer._rows["title"].isVisible()
+    assert "title" not in composer._letter_edit.section_ranges()
+    assert "A title is required." not in composer._letter_edit.toPlainText()
     assert "A title is required." not in composer.text()
     composer._on_card_toggled("title", True)
     assert "A title is required." in composer.text()
@@ -146,16 +153,22 @@ def test_severity_filter_is_one_dropdown(composer: Any) -> None:
 
 
 def test_letter_chips_are_part_of_the_text(composer: Any) -> None:
-    """Chips and the section header ride in the row's own document (dv-u24z)."""
-    row = composer._rows["format"]
-    text = row.editor.toPlainText()
+    """Chips and the section header ride in the letter document (dv-u24z)."""
+    from PySide6.QtGui import QTextCursor
+
+    editor = composer._letter_edit
+    start, end = editor.section_ranges()["format"]
+    text = editor.toPlainText()[start:end]
     assert text.splitlines()[0] == "Error · file check · a.csv"
     assert "a.csv is not a CSV table." in text
     # The paragraph alone is what the section stores.
-    assert row.editor.message() == "a.csv is not a CSV table."
-    # A selection covering the whole row includes the chips.
-    row.editor.selectAll()
-    assert "Error · file check · a.csv" in row.editor.textCursor().selectedText().replace(
+    assert editor.section_message("format") == "a.csv is not a CSV table."
+    # A selection covering the section includes the chips.
+    cursor = QTextCursor(editor.document())
+    cursor.setPosition(start)
+    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    assert "Error · file check · a.csv" in editor.textCursor().selectedText().replace(
         "\u2029", "\n"
     )
 
@@ -168,15 +181,28 @@ def test_copy_carries_the_chips_and_headers(composer: Any) -> None:
 
 def test_editing_the_lead_line_leaves_the_curator_text_alone(composer: Any) -> None:
     """A rebuild must not re-add chips over a first line the curator wrote (dv-u24z)."""
-    row = composer._rows["title"]
-    row.editor.setPlainText("Note to the depositor\nA rewritten paragraph.")
+    from PySide6.QtGui import QTextCursor
+
+    editor = composer._letter_edit
+    start, end = editor.section_ranges()["title"]
+    cursor = QTextCursor(editor.document())
+    cursor.setPosition(start)
+    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+    cursor.insertText("Note to the depositor\nA rewritten paragraph.")
     # The theme switch rebuilds the inline chip formats through this hook.
-    row.editor._apply_lead_formats()
-    assert row.editor.toPlainText() == "Note to the depositor\nA rewritten paragraph."
+    editor._apply_lead_formats()
+    new_start, new_end = editor.section_ranges()["title"]
+    assert editor.toPlainText()[new_start:new_end] == (
+        "Note to the depositor\nA rewritten paragraph."
+    )
     assert composer.sections()[0]["message"] == "Note to the depositor\nA rewritten paragraph."
     # Reset is the explicit way back to the chip line and the default text.
     composer.reset_section("title")
-    assert row.editor.toPlainText().splitlines()[0] == "Required · metadata · Title"
+    assert (
+        editor.toPlainText()[editor.section_start("title") :]
+        .splitlines()[0]
+        .startswith("Required · metadata · Title")
+    )
     assert composer.sections()[0]["message"] == "A title is required."
 
 
@@ -184,23 +210,25 @@ def test_letter_selection_uses_themed_ink(composer: Any) -> None:
     """Both halves of the selection come from the role table (dv-y72w)."""
     from ui.theme import role
 
-    sheet = composer._rows["title"].editor.styleSheet()
+    sheet = composer._letter_edit.styleSheet()
     assert f"selection-background-color: {role('ACCENT_TINT')}" in sheet
     assert f"selection-color: {role('TEXT_PRIMARY')}" in sheet
 
 
-def test_letter_rows_are_a_light_wash_that_hover_raises(composer: Any) -> None:
-    """The tint is a wash, and hovering raises it like a recommendation card (dv-sddk)."""
-    row = composer._rows["format"]
-    idle = row.styleSheet()
-    assert "rgba(" in idle, idle
-    assert "0.32" in idle, idle
-    row._set_hovered(True)
-    hovered = row.styleSheet()
-    assert "0.72" in hovered, hovered
-    assert hovered != idle
-    row._set_hovered(False)
-    assert row.styleSheet() == idle
+def test_letter_sections_are_a_light_wash_that_linking_raises(composer: Any) -> None:
+    """The tint is a wash, and linking raises it like a recommendation card (dv-sddk)."""
+    editor = composer._letter_edit
+
+    def _alpha(section_id: str) -> float:
+        block = editor.document().findBlock(editor.section_start(section_id))
+        return float(block.blockFormat().background().color().alphaF())
+
+    assert _alpha("format") == pytest.approx(0.32, abs=0.02)
+    composer._set_active("format")
+    assert _alpha("format") == pytest.approx(0.72, abs=0.02)
+    assert _alpha("title") == pytest.approx(0.32, abs=0.02)
+    composer._set_active(None)
+    assert _alpha("format") == pytest.approx(0.32, abs=0.02)
 
 
 def test_up_and_down_move_a_section(composer: Any) -> None:
@@ -218,8 +246,7 @@ def test_up_and_down_move_a_section(composer: Any) -> None:
 
 
 def test_reset_restores_one_paragraph_and_reports_edits(composer: Any) -> None:
-    row = composer._rows["description"]
-    row.editor.setPlainText("A paragraph the curator rewrote.")
+    composer._letter_edit.replace_range("description", "A paragraph the curator rewrote.")
     assert composer.sections()[1]["message"].startswith("A paragraph")
     assert composer._cards["description"]._reset.isVisible()
     composer.reset_section("description")
@@ -242,7 +269,7 @@ def test_letter_is_header_paragraphs_footer(composer: Any) -> None:
 
 def test_saved_state_round_trips_through_a_rebuild(composer: Any) -> None:
     composer._on_card_toggled("naming", False)
-    composer._rows["title"].editor.setPlainText("An edited opening paragraph.")
+    composer._letter_edit.replace_range("title", "An edited opening paragraph.")
     state = composer.saved_state()
     assert state["sections"]["title"]["message"] == "An edited opening paragraph."
     assert state["sections"]["naming"]["included"] is False
@@ -302,14 +329,20 @@ def test_link_highlights_switches_the_arrows_off(composer: Any, qapp: Any) -> No
     assert len(composer._arrows._links) == 4
 
 
-def test_activating_a_card_links_card_and_row(composer: Any) -> None:
+def test_activating_a_card_links_card_and_letter_section(composer: Any) -> None:
+    from PySide6.QtGui import QTextCursor
+
     composer._on_card_activated("title")
     assert composer._cards["title"]._linked is True
-    assert composer._rows["title"]._linked is True
+    assert composer._letter_edit.active_section() == "title"
     assert composer._arrows._active == "title"
-    composer._on_row_focused("description")
+    cursor = QTextCursor(composer._letter_edit.document())
+    cursor.setPosition(composer._letter_edit.section_start("description") + 2)
+    composer._letter_edit.setTextCursor(cursor)
+    composer._on_letter_cursor_moved()
     assert composer._cards["description"]._linked is True
     assert composer._cards["title"]._linked is False
+    assert composer._letter_edit.active_section() == "description"
 
 
 def test_empty_letter_explains_itself(qapp: Any) -> None:
@@ -369,11 +402,13 @@ def test_auto_text_grows_with_its_paragraph(qapp: Any) -> None:
 
 
 def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
-    """A row must be parented before it is shown (dv-9kbg).
+    """The letter editor must never be shown parentless (dv-9kbg).
 
-    A parentless row that is shown first paints for one frame as a top-level
+    A parentless editor shown first paints for one frame as a top-level
     window at the default geometry - the flicker seen when the Response page
-    opens. Rebuilding the rows must never produce a top-level ResponseRow.
+    opens. Rebuilding the letter must never produce a top-level editor: the
+    widget is created once, parented in the letter card, and only its
+    document is rebuilt.
     """
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import QWidget
@@ -387,7 +422,7 @@ def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
             if (
                 event.type() == QEvent.Type.Show
                 and isinstance(obj, QWidget)
-                and type(obj).__name__ == "ResponseRow"
+                and type(obj).__name__ == "LetterEditor"
                 and obj.parentWidget() is None
             ):
                 tops.append(id(obj))
@@ -413,10 +448,10 @@ def test_rows_are_never_shown_as_top_level_windows(qapp: Any) -> None:
             qapp.processEvents()
         # Rebuild as a re-run does.
         for _ in range(3):
-            widget._rebuild_rows()
+            widget._rebuild_letter()
             for _ in range(3):
                 qapp.processEvents()
-        assert tops == [], f"{len(tops)} row(s) were shown as top-level windows"
+        assert tops == [], f"{len(tops)} editor(s) were shown as top-level windows"
     finally:
         qapp.removeEventFilter(watch)
         widget.close()
@@ -431,7 +466,6 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
     changes row heights for several event-loop turns. The row that was at the
     top of the viewport must still be there once the reflow settles.
     """
-    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
 
@@ -464,14 +498,15 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         for _ in range(5):
             qapp.processEvents()
         bar = scroll.verticalScrollBar()
-        target = composer._rows["s7"]
-        # Put the target row's top at the viewport's top.
-        bar.setValue(bar.value() + target.mapTo(scroll.viewport(), QPoint(0, 0)).y())
+        target = "s7"
+        viewport = scroll.viewport()
+        # Put the target section's lead line at the viewport's top.
+        bar.setValue(bar.value() + _section_y(composer, target, viewport))
         QTest.qWait(50)
         anchor = composer._scroll_anchor()
         assert anchor is not None
         anchored = anchor[1]
-        assert anchored is target
+        assert anchored == target
         composer.set_collapsed(True)
         # Wait for the reflow and the re-anchor to settle: the row must be
         # back at the viewport top and stay there. A fixed wait cannot do
@@ -479,7 +514,7 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         # settle loop re-anchors on its own timer.
         at_top = False
         for _ in range(500):
-            y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+            y = _section_y(composer, anchored, scroll.viewport())
             if abs(y) > 2:
                 at_top = False
             elif at_top:
@@ -488,14 +523,14 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
                 at_top = True
             QTest.qWait(10)
             qapp.processEvents()
-        y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
-        assert abs(y) <= 2, f"anchored row moved {y}px after collapsing"
+        y = _section_y(composer, anchored, scroll.viewport())
+        assert abs(y) <= 2, f"anchored section moved {y}px after collapsing"
         # Expanding again (the letter narrows, rows above the anchor grow)
         # must restore the same row to the top just as exactly.
         composer.set_collapsed(False)
         at_top = False
         for _ in range(500):
-            y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
+            y = _section_y(composer, anchored, scroll.viewport())
             if abs(y) > 2:
                 at_top = False
             elif at_top:
@@ -504,31 +539,37 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
                 at_top = True
             QTest.qWait(10)
             qapp.processEvents()
-        y = anchored.mapTo(scroll.viewport(), QPoint(0, 0)).y()
-        assert abs(y) <= 2, f"anchored row moved {y}px after expanding"
+        y = _section_y(composer, anchored, scroll.viewport())
+        assert abs(y) <= 2, f"anchored section moved {y}px after expanding"
     finally:
         scroll.close()
         scroll.deleteLater()
         qapp.processEvents()
 
 
-def _wait_for_offset(qapp: Any, row: Any, viewport: Any, expected: int) -> int:
-    """Pump to quiescence until ``row`` sits at ``expected`` in the viewport.
+def _section_y(composer: Any, section_id: str, viewport: Any) -> int:
+    """Viewport y of a section's lead line (asserts the section is laid out)."""
+    y = composer._section_top_in_viewport(section_id, viewport)
+    assert y is not None
+    return int(y)
+
+
+def _wait_for_offset(qapp: Any, get_y: Any, expected: int) -> int:
+    """Pump to quiescence until the measured section y sits at ``expected``.
 
     Waits on the measured position itself (stable for five consecutive
     10ms polls) rather than a fixed ``qWait``: the reflow and the settle
     loop span several turns, and a fixed wait is what made the anchored
     test load-sensitive.
     """
-    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
 
     stable = 0
-    y = row.mapTo(viewport, QPoint(0, 0)).y()
+    y = get_y()
     for _ in range(600):
         QTest.qWait(10)
         qapp.processEvents()
-        y = row.mapTo(viewport, QPoint(0, 0)).y()
+        y = get_y()
         if abs(y - expected) <= 2:
             stable += 1
             if stable >= 5:
@@ -565,7 +606,6 @@ def test_collapse_and_expand_preserve_a_mid_row_scroll_offset(qapp: Any) -> None
     settle loop also exited after one unchanged poll, before the
     deferred rewrap landed. Both directions must restore y=-37.
     """
-    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
 
@@ -588,23 +628,27 @@ def test_collapse_and_expand_preserve_a_mid_row_scroll_offset(qapp: Any) -> None
             qapp.processEvents()
         QTest.qWait(50)
         bar = scroll.verticalScrollBar()
-        target = composer._rows["s7"]
+        target = "s7"
         viewport = scroll.viewport()
-        # Natural mid-row position: the row straddles the viewport top.
-        bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+
+        def get_y() -> int:
+            return _section_y(composer, target, viewport)
+
+        # Natural mid-section position: the section straddles the viewport top.
+        bar.setValue(bar.value() + get_y() + 37)
         QTest.qWait(50)
         qapp.processEvents()
-        assert target.mapTo(viewport, QPoint(0, 0)).y() == -37
+        assert get_y() == -37
         anchor = composer._scroll_anchor()
         assert anchor is not None
-        assert anchor[1] is target
+        assert anchor[1] == target
 
         composer._recommendations_collapse_btn.click()
-        y = _wait_for_offset(qapp, target, viewport, -37)
+        y = _wait_for_offset(qapp, get_y, -37)
         assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
 
         composer._collapse_show.click()
-        y = _wait_for_offset(qapp, target, viewport, -37)
+        y = _wait_for_offset(qapp, get_y, -37)
         assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
     finally:
         scroll.close()
@@ -623,7 +667,6 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
     still jumped in the app (dv-qcjj). Measured on the base code this
     landed at y=0 after collapse and y=+112 after expand.
     """
-    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
 
     from curation.config import Config
@@ -659,7 +702,10 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
         assert scroll.objectName() == "DetailResponseScroll"
         bar = scroll.verticalScrollBar()
         viewport = scroll.viewport()
-        target = composer._rows["s7"]
+        target = "s7"
+
+        def get_y() -> int:
+            return _section_y(composer, target, viewport)
 
         # Natural top first (bar 0, no straddling row): toggling must not
         # scroll. Done before the anchored checks because those run a
@@ -677,20 +723,20 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
         assert bar.value() == 0, f"expand at natural top scrolled to {bar.value()}"
         assert not composer.is_collapsed()
 
-        bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+        bar.setValue(bar.value() + get_y() + 37)
         QTest.qWait(100)
         qapp.processEvents()
-        assert target.mapTo(viewport, QPoint(0, 0)).y() == -37
+        assert get_y() == -37
         anchor = composer._scroll_anchor()
         assert anchor is not None
-        assert anchor[1] is target
+        assert anchor[1] == target
 
         composer._recommendations_collapse_btn.click()
-        y = _wait_for_offset(qapp, target, viewport, -37)
+        y = _wait_for_offset(qapp, get_y, -37)
         assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
 
         composer._collapse_show.click()
-        y = _wait_for_offset(qapp, target, viewport, -37)
+        y = _wait_for_offset(qapp, get_y, -37)
         assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
     finally:
         view.close()
@@ -700,7 +746,6 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
 
 def _mid_row_harness(qapp: Any, row_id: str = "s7") -> tuple[Any, Any, Any, Any, Any]:
     """Bare composer scrolled so ``row_id`` straddles the viewport top at y=-37."""
-    from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
 
@@ -722,9 +767,9 @@ def _mid_row_harness(qapp: Any, row_id: str = "s7") -> tuple[Any, Any, Any, Any,
         qapp.processEvents()
     QTest.qWait(50)
     bar = scroll.verticalScrollBar()
-    target = composer._rows[row_id]
+    target = row_id
     viewport = scroll.viewport()
-    bar.setValue(bar.value() + target.mapTo(viewport, QPoint(0, 0)).y() + 37)
+    bar.setValue(bar.value() + _section_y(composer, target, viewport) + 37)
     QTest.qWait(50)
     qapp.processEvents()
     return scroll, composer, bar, target, viewport
@@ -738,10 +783,9 @@ def _wait_ms(qapp: Any, ms: int) -> None:
         qapp.processEvents()
 
 
-def _row_y(row: Any, viewport: Any) -> int:
-    from PySide6.QtCore import QPoint
-
-    return int(row.mapTo(viewport, QPoint(0, 0)).y())
+def _row_y(composer: Any, section_id: str, viewport: Any) -> int:
+    """Viewport y of a section's lead line in the one letter document."""
+    return _section_y(composer, section_id, viewport)
 
 
 def test_wheel_scroll_during_settle_cancels_the_anchor(qapp: Any) -> None:
@@ -778,7 +822,9 @@ def test_wheel_scroll_during_settle_cancels_the_anchor(qapp: Any) -> None:
         assert bar.value() == user_bar, (
             f"settle pulled the wheel scroll back: bar {user_bar} -> {bar.value()}"
         )
-        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+        assert abs(_row_y(composer, target, viewport) + 37) > 2, (
+            "anchor offset must not be restored"
+        )
     finally:
         scroll.close()
         scroll.deleteLater()
@@ -812,7 +858,9 @@ def test_slider_press_during_settle_cancels_the_anchor(qapp: Any) -> None:
         assert bar.value() == user_bar, (
             f"settle pulled the scrollbar drag back: bar {user_bar} -> {bar.value()}"
         )
-        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+        assert abs(_row_y(composer, target, viewport) + 37) > 2, (
+            "anchor offset must not be restored"
+        )
     finally:
         scroll.close()
         scroll.deleteLater()
@@ -835,7 +883,9 @@ def test_keyboard_scroll_during_settle_cancels_the_anchor(qapp: Any) -> None:
         assert bar.value() == user_bar, (
             f"settle pulled the keyboard scroll back: bar {user_bar} -> {bar.value()}"
         )
-        assert abs(_row_y(target, viewport) + 37) > 2, "anchor offset must not be restored"
+        assert abs(_row_y(composer, target, viewport) + 37) > 2, (
+            "anchor offset must not be restored"
+        )
     finally:
         scroll.close()
         scroll.deleteLater()
@@ -850,8 +900,8 @@ def test_non_scroll_click_does_not_cancel_the_anchor(qapp: Any) -> None:
     scroll, composer, bar, target, viewport = _mid_row_harness(qapp)
     try:
         composer._recommendations_collapse_btn.click()
-        QTest.mouseClick(target.editor.viewport(), Qt.MouseButton.LeftButton)
-        y = _wait_for_offset(qapp, target, viewport, -37)
+        QTest.mouseClick(composer._letter_edit.viewport(), Qt.MouseButton.LeftButton)
+        y = _wait_for_offset(qapp, lambda: _section_y(composer, target, viewport), -37)
         assert abs(y + 37) <= 2, f"a plain click cancelled the anchor (y={y}, bar={bar.value()})"
     finally:
         scroll.close()
@@ -1022,27 +1072,25 @@ def test_header_hint_sits_right_of_the_info_button(composer: Any) -> None:
     assert not hint.wordWrap()
 
 
-def test_letter_editors_carry_the_grey_outline(composer: Any) -> None:
-    """Every letter editor wears the control-edge outline (dv-mxx5)."""
+def test_the_letter_surface_carries_the_single_grey_outline(composer: Any) -> None:
+    """One outline around the whole letter, none per section (dv-mxx5/dv-jc5i)."""
     from ui.theme import role
 
     border = f"border: 1px solid {role('BORDER_CONTROL')}"
-    editors = [composer._header_edit, composer._footer_edit]
-    editors += [row.editor for row in composer._rows.values()]
-    assert editors
-    for editor in editors:
-        assert border in editor.styleSheet(), editor.styleSheet()
-        # The text fits the inset viewport: the fitted height covers
-        # the document plus the border/padding chrome.
-        blocks = 0.0
-        layout = editor.document().documentLayout()
-        block = editor.document().begin()
-        while block.isValid():
-            blocks += layout.blockBoundingRect(block).height()
-            block = block.next()
-        assert editor.viewport().height() >= int(blocks), (
-            f"editor clips its text: viewport {editor.viewport().height()} < blocks {blocks}"
-        )
+    editor = composer._letter_edit
+    assert border in editor.styleSheet(), editor.styleSheet()
+    carriers = [
+        w
+        for w in composer._letter_card.findChildren(type(composer._letter_card))
+        if border in w.styleSheet()
+    ]
+    assert carriers == [editor]
+    # The text fits the inset viewport: the fitted height covers the
+    # whole document plus the border/padding chrome.
+    height = editor.document().documentLayout().documentSize().height()
+    assert editor.viewport().height() >= int(height), (
+        f"editor clips its text: viewport {editor.viewport().height()} < document {height}"
+    )
 
 
 def test_card_footers_and_outline_repaint_in_dark(composer: Any, qapp: Any) -> None:
@@ -1060,8 +1108,7 @@ def test_card_footers_and_outline_repaint_in_dark(composer: Any, qapp: Any) -> N
         for footer in (composer._letter_footer, composer._recommendations_footer):
             assert footer.styleSheet() == expected, footer.styleSheet()
         edge = f"border: 1px solid {role('BORDER_CONTROL', 'dark')}"
-        assert edge in composer._header_edit.styleSheet()
-        assert edge in composer._rows["title"].editor.styleSheet()
+        assert edge in composer._letter_edit.styleSheet()
     finally:
         theme.set_active_theme(original)
         theme.apply_theme(qapp, original, retheme=True)
@@ -1093,7 +1140,7 @@ def test_clear_layout_deletes_a_visible_child_without_unparenting_it(
     host.setObjectName("ClearLayoutHost")
     lay = QVBoxLayout(host)
     child = QWidget()
-    child.setObjectName("ResponseLetterRow")
+    child.setObjectName("ResponseLetterEditor")
     lay.addWidget(child)
     host.resize(400, 300)
     host.show()
@@ -1181,7 +1228,7 @@ def test_response_page_load_leaves_no_rebuilt_rows_or_cards_top_level(
         for _ in range(5):
             qapp.processEvents()
         composer = view._response_composer
-        assert len(composer._rows) == 8
+        assert len(composer._letter_edit.section_ranges()) == 10  # 8 sections + header/footer
         assert len(composer._cards) == 8
         assert sum(1 for s in composer.sections() if s.get("included")) == 8
 
@@ -1194,7 +1241,7 @@ def test_response_page_load_leaves_no_rebuilt_rows_or_cards_top_level(
         bad_now = [
             w
             for w in QApplication.topLevelWidgets()
-            if w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}
+            if w.objectName() in {"ResponseLetterEditor", "ResponseFindingCard"}
         ]
         assert bad_now == [], (
             f"{len(bad_now)} rebuilt row(s)/card(s) became top-level windows on load"
@@ -1204,13 +1251,13 @@ def test_response_page_load_leaves_no_rebuilt_rows_or_cards_top_level(
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         qapp.processEvents()
 
-        assert len(composer._rows) == 8
+        assert len(composer._letter_edit.section_ranges()) == 10
         assert len(composer._cards) == 8
         assert sum(1 for s in composer.sections() if s.get("included")) == 8
         bad = [
             w
             for w in QApplication.topLevelWidgets()
-            if w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}
+            if w.objectName() in {"ResponseLetterEditor", "ResponseFindingCard"}
         ]
         assert bad == [], f"{len(bad)} rebuilt row(s)/card(s) became top-level windows"
     finally:
@@ -1218,7 +1265,7 @@ def test_response_page_load_leaves_no_rebuilt_rows_or_cards_top_level(
         # they cannot pollute later tests in this worker. The live rows
         # and cards are parented, so they are not top-level widgets.
         for w in list(QApplication.topLevelWidgets()):
-            if isValid(w) and w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}:
+            if isValid(w) and w.objectName() in {"ResponseLetterEditor", "ResponseFindingCard"}:
                 w.deleteLater()
         view.close()
         view.deleteLater()

@@ -3,7 +3,7 @@
 The Draft response letter and Recommendations cards wear the File
 checks card footer (same construction, sheet, margins and painted
 background in light and dark); Regenerate is a standard button; the
-letter editors carry the grey control-edge outline; the header hint
+single letter surface carries one grey control-edge outline; the header hint
 sits one line to the right of the info button; and Link highlights /
 Reset templates live in the Recommendations footer and still work.
 
@@ -61,7 +61,7 @@ def _top_edge_pixel(editor) -> str:
 
 def main() -> int:
     app, cfg = boot()
-    from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QToolButton
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QTextEdit, QToolButton
 
     from ui import theme
     from ui.dataset import DatasetDetailView
@@ -128,15 +128,14 @@ def main() -> int:
         f"rec={_footer_pixel(rec_footer)} page={page_light}",
     )
 
-    # 3. Grey outline on the letter editors (light pixels).
+    # 3. One grey outline on the single letter surface (light pixels).
     edge_light = role("BORDER_CONTROL", "light").lower()
-    editor = composer._rows["title"].editor
+    editor = composer._letter_edit
+    editors = composer._letter_card.findChildren(QTextEdit)
     report.check(
-        _top_edge_pixel(editor) == edge_light
-        and _top_edge_pixel(composer._header_edit) == edge_light,
-        "letter editors paint the control-edge outline (light)",
-        f"row={_top_edge_pixel(editor)} header={_top_edge_pixel(composer._header_edit)} "
-        f"edge={edge_light}",
+        _top_edge_pixel(editor) == edge_light and editors == [editor],
+        "the one letter surface paints the control-edge outline (light)",
+        f"editors={len(editors)} px={_top_edge_pixel(editor)} edge={edge_light}",
     )
 
     # 4. The header hint: literal, right of the (i), one line.
@@ -188,8 +187,7 @@ def main() -> int:
     save_artifact(composer, "response_cards.png")
 
     # 6. Dark: footers and outline repaint; backgrounds still match.
-    # (Re-fetch the row editor: the Reset click above rebuilt the rows.)
-    editor = composer._rows["title"].editor
+    editor = composer._letter_edit
     theme.set_active_theme("dark")
     theme.apply_theme(app, "dark", retheme=True)
     _pump(app, 10)
@@ -203,10 +201,9 @@ def main() -> int:
         f"letter={_footer_pixel(letter_footer)} rec={_footer_pixel(rec_footer)} page={page_dark}",
     )
     report.check(
-        _top_edge_pixel(editor) == edge_dark
-        and _top_edge_pixel(composer._header_edit) == edge_dark,
-        "letter editors paint the control-edge outline (dark)",
-        f"row={_top_edge_pixel(editor)} edge={edge_dark}",
+        _top_edge_pixel(editor) == edge_dark,
+        "the one letter surface paints the control-edge outline (dark)",
+        f"px={_top_edge_pixel(editor)} edge={edge_dark}",
     )
     # The File checks page was hidden for the switch: showing it repaints
     # its deferred footer, which must land on the same dark pixels.
