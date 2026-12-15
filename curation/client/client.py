@@ -530,6 +530,55 @@ class DataverseClient(_DownloadsMixin):
     # vs curator code path (bulk CSV report vs per-draft label reads) once
     # per session instead of burning a doomed 403 first.
 
+    def check_api_token(self) -> tuple[str, int, str]:
+        """Judge this client's token against ``/api/users/:me`` (dv-oq4q).
+
+        Returns ``(code, http_status, detail)`` where code is ``"valid"``
+        (the server accepted the key), ``"invalid"`` (401/403: the server
+        refused it), ``"missing"`` (no key configured; no request is
+        sent), ``"unreachable"`` (a transport failure) or ``"unverified"``
+        (any other answer). Unlike ``get_me`` this never reports success
+        for anything but an accepted key, and the detail never carries
+        the token itself. A success is cached exactly like ``get_me``,
+        so validating costs one call per (instance, token) per process.
+        """
+
+        def _clean(text: str) -> str:
+            return text.replace(self._api_token, "***") if self._api_token else text
+
+        if not self._api_token:
+            get_app_log().error("API token check needs a Dataverse API token — no request was sent")
+            return ("missing", 0, "")
+        key = _me_cache_key(self._base_url, self._api_token)
+        try:
+            with _caches._ME_LOCK:
+                hit = _caches._ME_CACHE.get(key)
+            if isinstance(hit, dict):
+                return ("valid", 200, "")
+        except Exception:
+            pass
+        try:
+            payload = self._get_json("/api/users/:me")
+        except requests.HTTPError as exc:
+            resp = getattr(exc, "response", None)
+            status = int(getattr(resp, "status_code", 0) or 0)
+            if status in (401, 403):
+                return ("invalid", status, "")
+            return ("unverified", status, _clean(str(exc)))
+        except _RETRYABLE_NETWORK as exc:
+            return ("unreachable", 0, _clean(str(exc)))
+        except Exception as exc:
+            return ("unverified", 0, _clean(str(exc)))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            return ("unverified", 200, "response carried no user data")
+        try:
+            with _caches._ME_LOCK:
+                _caches._ME_CACHE[key] = dict(data)
+        except Exception:
+            pass
+        return ("valid", 200, "")
+
     def get_me(self) -> dict[str, Any] | None:
         """Fetch the authenticated user's profile (identity + superuser flag), or None.
 

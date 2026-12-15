@@ -185,6 +185,10 @@ class SettingsPane(QWidget):
         self._loading = False
         self._dirty = False
         self._baseline: dict[str, str] = {}
+        # The (base_url, token) pair Test connection last saw rejected
+        # (401/403). persist() refuses to save that exact pair again;
+        # editing either field leaves the pair, so saving flows (dv-oq4q).
+        self._rejected_token_pair: tuple[str, str] | None = None
         # Theme a running fade will repaint to, if any. _apply_theme
         # dedupes only against this target, and its generation guard
         # supersedes a fade a rapid toggle-back has overtaken (dv-8rux).
@@ -1624,36 +1628,69 @@ class SettingsPane(QWidget):
         except Exception:
             pass
 
+    def _probe_connection(
+        self, base: str, token: str, outcome: list[tuple[str, str, str]]
+    ) -> tuple[bool, str, str]:
+        """Run one Test-connection probe off the GUI thread.
+
+        The verdict is the token's, not the host's: /api/info/version
+        answers unauthenticated, so it used to report "connected"
+        for any key at all. Ask /api/users/:me through the client
+        first (dv-oq4q); only an accepted token earns the check.
+        """
+        title = t("settings.connection.test_title")
+        try:
+            client = DataverseClient(base, token, timeout=12)
+            code, status, detail = client.check_api_token()
+        except Exception as exc:
+            outcome.append((base, token, "unreachable"))
+            return (False, title, t("settings.connection.failed_to_reach", base=base, exc=exc))
+        outcome.append((base, token, code))
+        if code == "invalid":
+            return (False, title, t("settings.connection.invalid_token", status=status))
+        if code == "missing":
+            return (False, title, t("settings.connection.enter_token"))
+        if code == "unreachable":
+            return (
+                False,
+                title,
+                t(
+                    "settings.connection.failed_to_reach",
+                    base=base,
+                    exc=detail or t("settings.connection.failed"),
+                ),
+            )
+        if code != "valid":
+            return (
+                False,
+                title,
+                t("settings.connection.could_not_verify", base=base, status=status),
+            )
+        # Token accepted: the public version line is display-only now.
+        try:
+            r = requests.get(f"{base}/api/info/version", timeout=12)
+            r.raise_for_status()
+            ver = r.json().get("data", {}).get("version", "?")
+        except Exception:
+            ver = "?"
+        return (True, title, t("settings.connection.connected_to", base=base, version=ver))
+
     def _test_connection(self) -> None:
         base = self.url_edit.text().strip().rstrip("/")
         if not base:
             self._set_conn_status(False, t("settings.connection.enter_url"))
             return
+        token = self.token_edit.text().strip()
+        if not token:
+            self._set_conn_status(False, t("settings.connection.enter_token"))
+            return
+
+        # (base, token, verdict code) filled by the probe thread; the done
+        # handler reads it to remember a rejected pair for persist().
+        outcome: list[tuple[str, str, str]] = []
 
         def _probe() -> tuple[bool, str, str]:
-            try:
-                r = requests.get(f"{base}/api/info/version", timeout=12)
-                r.raise_for_status()
-                ver = r.json().get("data", {}).get("version", "?")
-            except Exception as exc:
-                return (
-                    False,
-                    t("settings.connection.test_title"),
-                    t(
-                        "settings.connection.failed_to_reach",
-                        base=base,
-                        exc=exc,
-                    ),
-                )
-            return (
-                True,
-                t("settings.connection.test_title"),
-                t(
-                    "settings.connection.connected_to",
-                    base=base,
-                    version=ver,
-                ),
-            )
+            return self._probe_connection(base, token, outcome)
 
         try:
             self._test_btn.setEnabled(False)
@@ -1669,12 +1706,28 @@ class SettingsPane(QWidget):
             return
         worker = _ShellWorker(_probe, self)
         self._shell_worker = worker
-        worker.done.connect(self._on_conn_done)
+        worker.done.connect(
+            lambda ok, title, message: self._on_conn_done(
+                ok, title, message, outcome[0] if outcome else None
+            )
+        )
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
-    def _on_conn_done(self, ok: bool, title: str, message: str) -> None:
+    def _on_conn_done(
+        self,
+        ok: bool,
+        title: str,
+        message: str,
+        outcome: tuple[str, str, str] | None = None,
+    ) -> None:
         self._shell_worker = None
+        if outcome is not None:
+            pair = (outcome[0], outcome[1])
+            if outcome[2] == "invalid":
+                self._rejected_token_pair = pair
+            elif outcome[2] == "valid" and self._rejected_token_pair == pair:
+                self._rejected_token_pair = None
         try:
             self._test_btn.setEnabled(True)
         except Exception:
@@ -1704,6 +1757,22 @@ class SettingsPane(QWidget):
         # dashboard refresh entirely (dv-7cy8).
         if self._snapshot() == self._baseline:
             return True
+        # A pair Test connection just saw rejected (401/403) must not be
+        # saved as-is; editing the URL or token leaves the pair (dv-oq4q).
+        # No network happens here — the verdict is already known.
+        current_pair = (
+            self.url_edit.text().strip().rstrip("/"),
+            self.token_edit.text().strip(),
+        )
+        if self._rejected_token_pair is not None and current_pair == self._rejected_token_pair:
+            self._set_save_status(t("settings.save.token_rejected"))
+            if warn_invalid:
+                show_warning(
+                    self,
+                    t("settings.title"),
+                    t("settings.save.token_rejected"),
+                )
+            return False
         old_connection = (
             self._config.dataverse.base_url,
             self._config.dataverse.api_token,
