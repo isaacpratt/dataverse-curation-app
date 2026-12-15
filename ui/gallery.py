@@ -58,11 +58,13 @@ from ui.theme import (
 from ui.widgets import (
     AppTable,
     AppTreeWidget,
+    add_card_footer,
     make_action_button,
     make_badge,
     make_body_label,
     make_caption_label,
     make_card,
+    make_card_footer,
     make_checkbox,
     make_combo,
     make_empty_state,
@@ -396,6 +398,13 @@ def _container_section() -> QWidget:
     header.addWidget(
         make_action_button(t("gallery.containers.card_action"), kind="ghost", size="sm")
     )
+    # The shared card footer (the File checks shape): the Response
+    # cards' footers are this same construction, not a copy of it.
+    footer, fl = make_card_footer()
+    fl.addWidget(make_caption_label(t("gallery.containers.card_footer"), wrap=False))
+    fl.addStretch(1)
+    fl.addWidget(make_action_button(t("gallery.containers.card_action")))
+    add_card_footer(card, footer)
     lay.addWidget(card)
 
     lay.addLayout(

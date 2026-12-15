@@ -272,7 +272,13 @@ class AutoText(TimerOwnerMixin, QTextEdit):
             while block.isValid():
                 height += layout.blockBoundingRect(block).height()
                 block = block.next()
-            fitted = max(self._min_height, int(height) + 2)
+            # The viewport is inset by the sheet's border and padding
+            # (the grey editable outline), so the fitted height must
+            # cover the document plus that chrome, measured from the
+            # widget itself rather than restated here, plus the slack
+            # the fractional block heights need.
+            chrome = max(0, self.height() - self.viewport().height())
+            fitted = max(self._min_height, int(height) + chrome + 2)
             if fitted != self.height():
                 self.setFixedHeight(fitted)
                 self.heightChanged.emit()

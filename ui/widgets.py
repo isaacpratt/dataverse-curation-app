@@ -419,7 +419,8 @@ _REBUILDERS: dict[str, Any] = {
     "toggle_switch": lambda w: w._retheme(),
     # --- Response composer (findings beside one editable letter) ---
     # The letter's text rows are frameless editors: the row carries the
-    # surface, the editor only carries type and selection.
+    # surface, the editor only carries type and selection - plus the
+    # grey outline that says they are editable.
     "response_text": lambda w, font_size, mono: w.setStyleSheet(
         _response_text_qss(font_size, mono)
     ),
@@ -448,14 +449,21 @@ _REBUILDERS: dict[str, Any] = {
 
 
 def _response_text_qss(font_size: int, mono: bool) -> str:
-    """Frameless editor face for one letter row (or its intro/closing)."""
+    """Frameless editor face for one letter row (or its intro/closing).
+
+    The editors keep their transparent face, but they carry a grey
+    outline (the control-edge token), so the curator can tell the
+    letter's text entries are editable. The small padding keeps the
+    text off that outline; ``AutoText`` fits its height around the
+    border-plus-padding chrome the viewport reports.
+    """
     theme = _active_theme()
     family = f"font-family: {MONO_FAMILY}; " if mono else ""
     return (
         # The letter rows are QTextEdit now (inline chips, dv-u24z), so the
         # rule must name that class or the global input box paints over the
         # row's tint.
-        "QTextEdit { background: transparent; border: none; padding: 0; "
+        f"QTextEdit {{ background: transparent; border: 1px solid {role('BORDER_CONTROL', theme)}; padding: 4px 8px; "
         f"{family}font-size: {font_size}px; "
         f"color: {role('TEXT_PRIMARY', theme)}; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
@@ -630,6 +638,7 @@ __all__ = [
     "StatusWidget",
     "ToggleSwitch",
     "WorkflowRail",
+    "add_card_footer",
     "add_info_tip",
     "ancestor_named",
     "fit_tree_height",
@@ -641,6 +650,7 @@ __all__ = [
     "make_body_label",
     "make_caption_label",
     "make_card",
+    "make_card_footer",
     "make_card_title",
     "make_card_top_bar",
     "make_cell_control",
@@ -2722,6 +2732,37 @@ def make_card(
     outer.addWidget(wrap)
     apply_elevation(card)
     return card, body, title_lbl, top_lay
+
+
+def make_card_footer(
+    *,
+    background: str = "SURFACE_PAGE",
+    border: str = "SURFACE_SUBTLE",
+    edge: str = "top",
+) -> tuple[QFrame, QHBoxLayout]:
+    """Build a card footer frame: the File checks card footer shape.
+
+    The frame wears the light page surface and carries the subtle
+    hairline along its top edge (``edge="top"``), with the same
+    content margins (16/10/16/10) as the File checks card footer, by
+    construction. Returns (footer, layout).
+    """
+    footer = QFrame()
+    footer.setObjectName("CardFooter")
+    set_sheet(footer, "band", background, border, edge=edge)
+    fl = QHBoxLayout(footer)
+    fl.setContentsMargins(16, 10, 16, 10)
+    return footer, fl
+
+
+def add_card_footer(card: QFrame, footer: QFrame) -> QFrame:
+    """Place a footer frame below a card's body wrap and return it.
+
+    The card's outer layout is flush, so the footer keeps the card's
+    bottom radius (the band itself carries its bottom corners).
+    """
+    cast(QVBoxLayout, card.layout()).addWidget(footer)
+    return footer
 
 
 class EmptyStateCard(QFrame):
