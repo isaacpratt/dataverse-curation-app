@@ -583,6 +583,10 @@ class DashboardView(QWidget):
         # Last successful crawl completion (dv-8din): the inline failure
         # banner names it so a curator knows how stale the queue is.
         self._last_success_at: datetime | None = None
+        # A dv-oq4q token refusal currently carried by the status pill's
+        # message label (dv-dash): while it stands, the first-run card
+        # stays hidden behind it, exactly as it did behind the banner.
+        self._token_refusal_active = False
         self._col_index = {key: i for i, (key, _h, _v) in enumerate(COLUMNS)}
         # Curation labels for the connected Dataverse, remembered with each
         # pull (refreshed on every reload; cached per instance on disk).
@@ -1313,11 +1317,13 @@ class DashboardView(QWidget):
             has_token = False
         loading = self._worker is not None and self._worker.isRunning()
         restoring = bool(getattr(self, "_restoring", False))
-        # The inline crawl-failure banner owns the empty state (dv-8din): the
-        # first-run card must not appear behind it and contradict it.
+        # The inline crawl-failure banner owns the empty state (dv-8din), and
+        # so does a token refusal in the status pill (dv-dash): the first-run
+        # card must not appear behind either and contradict it.
         banner = getattr(self, "_crawl_banner", None)
         banner_up = banner is not None and banner.isVisible()
-        show = not self._all_datasets and not loading and not banner_up
+        refusal_up = bool(getattr(self, "_token_refusal_active", False))
+        show = not self._all_datasets and not loading and not banner_up and not refusal_up
         try:
             if show:
                 if restoring:
@@ -1862,6 +1868,7 @@ class DashboardView(QWidget):
 
         if not (self._config.dataverse.api_token or "").strip():
             self._refresh_btn.setEnabled(True)
+            self._token_refusal_active = False
             if not had_rows:
                 self._progress.setText(t("dashboard.progress.api_key"))
             self._update_metrics()
@@ -1892,6 +1899,7 @@ class DashboardView(QWidget):
         ).strip()
         # Snapshot the rows on screen for the finished-handler diff and
         # drop any stale streaming buffer from a previous crawl (dv-wqyc).
+        self._token_refusal_active = False
         self._discard_streamed_pending()
         try:
             self._pre_crawl_datasets = list(self._all_datasets)
@@ -2142,6 +2150,7 @@ class DashboardView(QWidget):
                 self._ring.hide()
             except Exception:
                 pass
+            self._token_refusal_active = False
             self._progress.setText(
                 t("dashboard.progress.crawl_cancelled", count=len(self._all_datasets))
             )
@@ -2703,9 +2712,29 @@ class DashboardView(QWidget):
             for token in ("permission denied", "read-only", "no space", "errno 28", "errno 13")
         )
 
-    def _show_crawl_banner(self, reason: str) -> None:
-        """Show the inline crawl-failure banner above the queue (dv-8din)."""
-        when = ""
+    @staticmethod
+    def _is_api_token_refusal(msg: str) -> bool:
+        """Whether a crawl error is the dv-oq4q worker token gate refusing.
+
+        The gate raises RuntimeErrors from the ``workers.api_token_*``
+        strings before any discovery runs; the worker emits ``str(exc)``
+        as the error's first line. Matching that first line keeps a
+        traceback line that merely mentions the gate from classifying a
+        genuine failure as a refusal (dv-dash).
+        """
+        first_line = (str(msg or "").splitlines() or [""])[0].lower()
+        return any(
+            needle in first_line
+            for needle in (
+                "no dataverse api token is configured",
+                "rejected the configured api token",
+                "to verify the api token",
+                "verify the configured api token",
+            )
+        )
+
+    def _crawl_error_detail(self, reason: str) -> str:
+        """Assemble the "refresh failed" line, with the last-success stamp."""
         if self._last_success_at is not None:
             when = t(
                 "dashboard.crawl_error.last_success",
@@ -2713,11 +2742,15 @@ class DashboardView(QWidget):
             )
         else:
             when = t("dashboard.crawl_error.never_success")
+        return t("dashboard.crawl_error.detail", reason=reason, when=when)
+
+    def _show_crawl_banner(self, reason: str) -> None:
+        """Show the inline crawl-failure banner above the queue (dv-8din)."""
         retry = make_action_button(t("dashboard.crawl_error.retry"), kind="chip", size="sm")
         retry.clicked.connect(self.reload)
         self._crawl_banner.set_error(
             t("dashboard.crawl_error.title"),
-            t("dashboard.crawl_error.detail", reason=reason, when=when),
+            self._crawl_error_detail(reason),
         )
         self._crawl_banner.set_chips([retry])
 
@@ -2725,9 +2758,12 @@ class DashboardView(QWidget):
         """Clear the inline banner after a successful crawl (dv-8din).
 
         Clearing only happens on success, so this is also where the
-        last-good time is stamped.
+        last-good time is stamped. A token refusal carried by the status
+        pill (dv-dash) clears here too; the finished handler then writes
+        the normal status text over it.
         """
         self._last_success_at = datetime.now(UTC)
+        self._token_refusal_active = False
         banner = getattr(self, "_crawl_banner", None)
         if banner is not None:
             banner.clear()
@@ -2745,7 +2781,6 @@ class DashboardView(QWidget):
             pass
         self._discard_streamed_pending()
         self._refresh_btn.setEnabled(True)
-        self._progress.setText(t("dashboard.progress.load_error"))
         # Red ring: the failure is visible without opening the dialog.
         try:
             self._ring.show()
@@ -2753,9 +2788,25 @@ class DashboardView(QWidget):
         except Exception:
             pass
         headline, details = describe_error(msg)
-        # Persistent inline banner: the queue stays visible and the curator
-        # can retry without dismissing a modal (dv-8din).
-        self._show_crawl_banner(headline)
+        if self._is_api_token_refusal(msg):
+            # dv-dash: a token refusal is not a crawl failure with a retry
+            # path in the queue — the fix lives in Settings. Its message
+            # (wording and last-success stamp unchanged, assembled by the
+            # same helper the banner uses) goes in the status pill's
+            # existing message label under the queue, beside the normal
+            # "<instance>: N/N datasets shown" scope line; no new element
+            # is raised. Genuine crawl failures keep the banner (dv-8din).
+            self._token_refusal_active = True
+            banner = getattr(self, "_crawl_banner", None)
+            if banner is not None:
+                banner.clear()
+            self._progress.setText(self._crawl_error_detail(headline))
+        else:
+            self._token_refusal_active = False
+            self._progress.setText(t("dashboard.progress.load_error"))
+            # Persistent inline banner: the queue stays visible and the curator
+            # can retry without dismissing a modal (dv-8din).
+            self._show_crawl_banner(headline)
         # The modal is kept only for a destructive (local write/read) failure.
         if self._is_destructive_failure(msg):
             show_warning(

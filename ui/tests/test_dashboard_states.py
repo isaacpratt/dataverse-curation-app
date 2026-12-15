@@ -271,3 +271,127 @@ def test_crawl_success_clears_the_banner(win, monkeypatch):
     dash._clear_crawl_banner()
     assert not dash._crawl_banner.isVisible()
     assert dash._last_success_at is not None
+
+
+def _worker_gate_error(code: str, status: int = 401) -> str:
+    """Build the exact string CrawlWorker emits when the dv-oq4q token gate refuses."""
+    from ui.workers import _require_valid_api_token
+
+    class _Client:
+        _base_url = "https://demo.test"
+
+        def check_api_token(self):
+            return (code, status, "")
+
+    try:
+        _require_valid_api_token(_Client())
+    except RuntimeError as exc:
+        return f"{exc}\n\nTraceback (most recent call last):\n  fake"
+    raise AssertionError(f"the gate accepted a {code!r} verdict")
+
+
+def test_token_refusal_uses_the_status_pill_not_a_new_banner(seeded_dash, monkeypatch):
+    """A dv-oq4q token refusal lands in the existing status pill (dv-dash).
+
+    The pill under the queue already carries ``<instance>: N/N datasets
+    shown`` (``_status_lbl``) beside its message label (``_progress``); the
+    refusal text — wording and last-success stamp unchanged — goes in that
+    message label, the crawl banner stays hidden, and the rows stay put.
+    """
+    from datetime import UTC, datetime
+
+    dash = seeded_dash
+    monkeypatch.setattr(dash, "_worker", None)
+    dash._crawl_banner.clear()
+    dash._last_success_at = datetime(2026, 12, 15, 19, 55, tzinfo=UTC)
+    rows_before = [str(d.get("persistent_id")) for d in dash._all_datasets]
+
+    dash._on_crawl_error(_worker_gate_error("invalid", 401))
+
+    banner = dash._crawl_banner
+    assert not banner.isVisible(), "a token refusal must not raise the crawl banner"
+    assert "refresh failed" not in banner._detail.text()
+    expected = (
+        "The refresh failed: Dataverse rejected the request \u2014 the API token may be "
+        "missing, expired, or lacking access. Update it in Settings (Ctrl+,), then try "
+        "again. Showing the last successful results from 2026-12-15 19:55."
+    )
+    assert dash._progress.fullText() == expected, dash._progress.fullText()
+    # The scope half of the same pill keeps the normal status line.
+    assert dash._status_lbl.text().endswith(": 2/2 datasets shown")
+    assert [str(d.get("persistent_id")) for d in dash._all_datasets] == rows_before
+
+    # The missing-token gate takes the same surface, exactly once.
+    dash._on_crawl_error(_worker_gate_error("missing", 0))
+    assert not banner.isVisible()
+    pill_text = dash._progress.fullText()
+    assert pill_text.startswith("The refresh failed: Dataverse rejected the request")
+    assert pill_text.count("The refresh failed:") == 1, pill_text
+    assert "2026-12-15 19:55" in pill_text
+    assert [str(d.get("persistent_id")) for d in dash._all_datasets] == rows_before
+
+
+def test_successful_crawl_restores_the_status_pill_after_a_token_refusal(seeded_dash, monkeypatch):
+    """The next good crawl replaces the refusal text with the normal line."""
+    from datetime import UTC, datetime
+
+    import ui.dialogs as dialogs
+
+    dash = seeded_dash
+    monkeypatch.setattr(dash, "_worker", None)
+    dash._crawl_banner.clear()
+    stamp_before = datetime(2026, 12, 5, 10, 30, tzinfo=UTC)
+    dash._last_success_at = stamp_before
+    dash._on_crawl_error(_worker_gate_error("invalid", 403))
+    assert not dash._crawl_banner.isVisible()
+    assert "refresh failed" in dash._progress.fullText()
+
+    shown: list[Any] = []
+    monkeypatch.setattr(dialogs, "show_warning", lambda *a, **k: shown.append(a))
+    dash._on_crawl_finished([dict(d) for d in dash._all_datasets])
+
+    assert shown == [], shown
+    assert "refresh failed" not in dash._progress.fullText()
+    status_text = dash._status_lbl.text()
+    assert STATUS_RE.match(status_text), status_text
+    assert status_text.endswith(": 2/2 datasets shown")
+    assert not dash._crawl_banner.isVisible()
+    assert dash._last_success_at is not None
+    assert dash._last_success_at > stamp_before
+
+
+def test_genuine_crawl_error_keeps_the_banner_after_a_token_refusal(seeded_dash, monkeypatch):
+    """The split is deliberate (dv-dash): non-token failures keep the banner."""
+    dash = seeded_dash
+    monkeypatch.setattr(dash, "_worker", None)
+    dash._crawl_banner.clear()
+    dash._on_crawl_error(_worker_gate_error("invalid", 401))
+    assert not dash._crawl_banner.isVisible()
+
+    dash._on_crawl_error("connection reset by peer")
+
+    banner = dash._crawl_banner
+    assert banner.isVisible(), "a genuine crawl failure keeps today's banner surfacing"
+    assert "connection reset by peer" in banner._detail.text()
+    assert dash._progress.fullText() == "Error \u2014 details in dialog (Retry available)"
+    assert len(dash._all_datasets) == 2
+
+
+def test_blank_token_startup_prompt_still_shows_once(win, monkeypatch):
+    """No token at all: the pre-existing pill prompt + first-run card (dv-dash guard)."""
+    dash = win._dashboard
+    monkeypatch.setattr(dash, "_all_datasets", [])
+    monkeypatch.setattr(dash, "_worker", None)
+    monkeypatch.setattr(dash, "_restoring", False)
+    monkeypatch.setattr(dash._config.dataverse, "api_token", "")
+    dash._crawl_banner.clear()
+
+    dash.reload()
+
+    expected = "Enter an API key in Settings (top nav) to load datasets."
+    assert dash._progress.fullText() == expected
+    assert dash._progress.fullText().count(expected) == 1
+    assert not dash._crawl_banner.isVisible()
+    dash._update_empty_state()
+    assert dash._empty_overlay.isVisible()
+    assert dash._empty_head.text() == "No datasets loaded yet"
