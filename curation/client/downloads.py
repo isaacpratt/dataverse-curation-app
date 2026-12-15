@@ -24,10 +24,12 @@ from curation.client.errors import (
 )
 from curation.client.http import (
     _backoff_seconds,
+    _drop_pooled_connections,
     _error_message,
     _get_following_redirects,
     _request_following_redirects,
     _retry_wait,
+    _sleep_for_retry,
 )
 from curation.client.parsers import (
     _summarize_version_data,
@@ -463,16 +465,22 @@ class _DownloadsMixin:
                         f"{prefix} transient HTTP error, retrying in "
                         f"{wait:.1f}s (attempt {attempt + 1}/{_RETRY_ATTEMPTS})"
                     )
-                    time.sleep(wait)
+                    _sleep_for_retry(wait)
                     continue
                 raise
             except _RETRYABLE_NETWORK as exc:
+                if attempt < _RETRY_ATTEMPTS - 1:
+                    wait = _backoff_seconds(attempt)
+                    get_app_log().error(
+                        f"{prefix} network error, retrying in {wait:.1f}s "
+                        f"(attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
+                    )
+                    _drop_pooled_connections(self._session)
+                    _sleep_for_retry(wait)
+                    continue
                 get_app_log().error(
                     f"{prefix} network error (attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
                 )
-                if attempt < _RETRY_ATTEMPTS - 1:
-                    time.sleep(_backoff_seconds(attempt))
-                    continue
                 if network_error is not None:
                     raise network_error(exc) from exc
                 raise requests.ConnectionError(

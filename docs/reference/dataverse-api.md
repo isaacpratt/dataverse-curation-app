@@ -88,7 +88,7 @@ Termination conditions for the search loop: the collected count reaches `total_c
 
 | Case | Behavior |
 | --- | --- |
-| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3× retry, 1.5·(attempt+1) s backoff with ±20% jitter; 429/500/502/503/504 honor `Retry-After` (numeric seconds or an HTTP-date, ≤30 s), then a plain-language ConnectionError (VPN/proxy hint) |
+| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3 attempts, exponential backoff (3 s, then 6 s nominal, ±20% jitter, capped) after dropping the pooled connections so the retry uses a fresh socket; 429/500/502/503/504 honor `Retry-After` (numeric seconds or an HTTP-date, ≤30 s) or the same backoff, then a plain-language ConnectionError (VPN/proxy hint) |
 | Bad collection alias (400/404 on subtree) | "The Dataverse URL or collection looks wrong (404). Check the Base URL and collection alias in Settings (Ctrl+,)." Try an empty alias for the whole repository |
 | Discovery cap | None in practice: paging is driven by the server's `total_count`, and a short/empty page ends the crawl. `max_pages=100` is a runaway guard only; a genuine mismatch between collected and total is logged loudly |
 | Guestbook required (400) | The approval window renders the dataset's guestbook (from `GET /api/guestbooks/{id}`, account details prefilled) and POSTs the answers; Dataverse returns `data.signedUrl`, which streams the ZIP. A missing required field is caught before sending; a server rejection shows its reason. No version retries, no "Base URL" hint |
