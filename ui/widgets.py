@@ -387,6 +387,13 @@ _REBUILDERS: dict[str, Any] = {
     "scrollbar_surface": lambda w, scope, surface="SURFACE_CARD": w.setStyleSheet(
         scrollbar_surface_qss(scope, surface, theme=_active_theme())
     ),
+    # One sheet carrying both the page background and the lane: two
+    # set_sheet calls on one widget would leave only the last sheet in
+    # place (dv-f5yx follow-up, PanePageScroll).
+    "page_background_with_lane": lambda w, scope, surface="SURFACE_PAGE": w.setStyleSheet(
+        page_background_qss(theme=_active_theme())
+        + scrollbar_surface_qss(scope, surface, theme=_active_theme())
+    ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (
         w.setStyleSheet(

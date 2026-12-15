@@ -463,6 +463,31 @@ def test_scrollbar_lane_follows_the_surface_behind_it():
             assert "QScrollArea#X QScrollBar:horizontal" in sheet
 
 
+def test_pane_page_wrap_keeps_page_background_and_lane(qapp):
+    """PanePageScroll carries the page rule and the lane in one sheet (dv-f5yx).
+
+    ``MainWindow._wrap_pane_page`` used to call ``set_sheet`` twice
+    (page_background, then scrollbar_surface); the second sheet replaced
+    the first, so the Settings pane's scroll viewport never got the page
+    background rule.
+    """
+    from PySide6.QtWidgets import QWidget
+
+    from ui.main_window import MainWindow
+    from ui.theme import role
+
+    scroll = MainWindow._wrap_pane_page(QWidget())
+    try:
+        sheet = scroll.styleSheet()
+        page = role("SURFACE_PAGE")
+        assert f"QScrollArea {{ background: {page};" in sheet, sheet
+        assert (
+            f"QScrollArea#PanePageScroll QScrollBar:vertical {{ background: {page}; }}" in sheet
+        ), sheet
+    finally:
+        scroll.deleteLater()
+
+
 def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path):
     """Both sidebar headers wear the blue tint band (dv-j4z1, dv-ckli).
 
