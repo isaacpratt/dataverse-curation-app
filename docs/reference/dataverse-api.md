@@ -12,7 +12,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | Aspect | Behaviour |
 | --- | --- |
 | Header | `X-Dataverse-key: <token>` |
-| Search visibility | A token returns drafts; without one, only published datasets are visible |
+| Search visibility | A token returns drafts; without one, only published datasets are visible. Dashboard refreshes and dataset loads validate the configured token first and refuse to continue without an accepted one |
 | Token at rest | OS credential store by default (Windows Credential Manager via keyring, keyed by base URL); `api_token_source` names the source and `api_token` stays blank. Fallback: `config.json` with owner-only ACLs (source `config`) |
 | Sources | `DATAVERSE_API_TOKEN` (env, source `env`) > keyring > `config.json` plaintext; legacy plaintext tokens migrate into the store on the next save |
 | Settings | Token set or changed in Settings (Ctrl+,) |
@@ -27,7 +27,8 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 
 | Purpose | Endpoint | Notes |
 | --- | --- | --- |
-| Version check | `GET /api/info/version` | Settings' **Test connection** button displays the instance version; this request is made directly by the Settings pane, not through the client |
+| Token check | `GET /api/users/:me` | Settings' **Test connection** button and the dashboard/dataset workers validate the configured token through the client (`check_api_token`); a 401/403 answer is a rejected token, distinct from a missing token or an unreachable host. A validated token is cached per (instance, token) for the process |
+| Version check | `GET /api/info/version` | Settings' **Test connection** button displays the instance version after the token check passes; this request is made directly by the Settings pane, not through the client |
 | Discovery | `GET /api/search?q=*&type=dataset&per_page=1000&start=<n>&subtree=<alias>` | `start` is an offset, not a page. Empty or `:root`/`root` = whole repo (no subtree). First response carries `total_count`, so paging is total-driven; dedup by persistent ID |
 | In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`) |
 | Metadata | `GET /api/datasets/:persistentId?persistentId=<doi>` | Citation blocks; `versionState` drives the header link |

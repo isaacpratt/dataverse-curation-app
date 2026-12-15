@@ -104,6 +104,27 @@ def _inbox_key(base_url: str, pid: str, api_token: str) -> tuple[str, str, str]:
     return (base_url, pid, token_hash)
 
 
+def _require_valid_api_token(client: Any) -> None:
+    """Refuse authenticated work unless the client's token is accepted.
+
+    One ``/api/users/:me`` call per (instance, token) per process (the
+    client caches a success), so the crawl-to-detail flow pays it once.
+    Anything but a valid verdict raises ``RuntimeError`` with the reason
+    the worker surfaces as its error (dv-oq4q).
+    """
+    code, status, detail = client.check_api_token()
+    if code == "valid":
+        return
+    base_url = str(getattr(client, "_base_url", "") or "")
+    if code == "missing":
+        raise RuntimeError(t("workers.api_token_missing"))
+    if code == "invalid":
+        raise RuntimeError(t("workers.api_token_invalid", status=status))
+    if code == "unreachable":
+        raise RuntimeError(t("workers.api_token_unreachable", base_url=base_url, exc=detail))
+    raise RuntimeError(t("workers.api_token_unverified", base_url=base_url, status=status))
+
+
 class CrawlWorker(QThread):
     finished = Signal(list)
     error = Signal(str)
@@ -640,6 +661,7 @@ class CrawlWorker(QThread):
 
             self.progress.emit(t("workers.connecting", base_url=self._base_url))
             client = DataverseClient(self._base_url, self._api_token)
+            _require_valid_api_token(client)
             datasets = self._discover(client)
             if self.isInterruptionRequested():
                 return
@@ -1382,6 +1404,7 @@ class MetadataWorker(QThread):
             from curation.client import DataverseClient
 
             client = DataverseClient(self._base_url, self._api_token)
+            _require_valid_api_token(client)
             # Parallel independent fetches (was serial sum of 8x RTT).
             refusals: dict[str, Any] = {}
             refusals_lock = threading.Lock()

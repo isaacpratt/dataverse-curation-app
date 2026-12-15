@@ -228,6 +228,10 @@
     "var_coverage_tip": "Variable metadata: {labeled} of {total} variables have labels"
   },
   "workers": {
+    "api_token_missing": "No Dataverse API token is configured. Add a token in Settings, then refresh.",
+    "api_token_invalid": "Dataverse rejected the configured API token (HTTP {status}). Replace the token in Settings, then refresh.",
+    "api_token_unreachable": "Could not reach {base_url} to verify the API token ({exc}). Check the URL and network, then refresh.",
+    "api_token_unverified": "Could not verify the configured API token at {base_url} (HTTP {status}). Check the token in Settings, then refresh.",
     "connecting": "Connecting to {base_url} …",
     "whole_repository": "whole repository",
     "fetching_all": "Fetching all datasets in {collection} (paginated Search API) …",
@@ -587,6 +591,9 @@
     },
     "connection": {
       "enter_url": "Enter a base URL first.",
+      "enter_token": "Enter an API token first, then Test connection.",
+      "invalid_token": "API token rejected by Dataverse (HTTP {status}).\nCheck or replace the API token for this instance, then Test connection again.",
+      "could_not_verify": "Could not verify the API token at {base} (HTTP {status}).\nCheck the base URL and token, then Test connection again.",
       "contacting": "Contacting {base}…",
       "failed_to_reach": "Failed to reach {base}:\n{exc}",
       "connected_to": "Connected to {base}\nDataverse {version}",
@@ -596,6 +603,7 @@
     },
     "save": {
       "base_url_error": "Base URL must start with http:// or https://",
+      "token_rejected": "Settings not saved: Dataverse rejected this API token. Fix the token, then Test connection again.",
       "failed": "Could not save config.json:\n{exc}",
       "saved_to": "Saved to config.json."
     }
