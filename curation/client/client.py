@@ -32,10 +32,12 @@ from curation.client.downloads import _DownloadsMixin
 from curation.client.errors import annotate_refusal
 from curation.client.http import (
     _backoff_seconds,
+    _drop_pooled_connections,
     _error_message,
     _get_following_redirects,
     _request_following_redirects,
     _retry_wait,
+    _sleep_for_retry,
 )
 from curation.client.parsers import (
     _version_files_data,
@@ -209,16 +211,22 @@ class DataverseClient(_DownloadsMixin):
                         f"GET {path} transient HTTP error, retrying in "
                         f"{wait:.1f}s (attempt {attempt + 1}/{_RETRY_ATTEMPTS})"
                     )
-                    time.sleep(wait)
+                    _sleep_for_retry(wait)
                     continue
                 raise
             except _RETRYABLE_NETWORK as exc:
+                if attempt < _RETRY_ATTEMPTS - 1:
+                    wait = _backoff_seconds(attempt)
+                    get_app_log().error(
+                        f"GET {path} network error, retrying in {wait:.1f}s "
+                        f"(attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
+                    )
+                    _drop_pooled_connections(self._session)
+                    _sleep_for_retry(wait)
+                    continue
                 get_app_log().error(
                     f"GET {path} network error (attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
                 )
-                if attempt < _RETRY_ATTEMPTS - 1:
-                    time.sleep(_backoff_seconds(attempt))
-                    continue
                 # Let the original Timeout/ConnectionResetError/
                 # ChunkedEncodingError propagate (like the streaming path's
                 # network_error hook): callers distinguish the failure kind.

@@ -110,6 +110,52 @@ class _RaisingSession:
         raise self._exc
 
 
+class _FakePoolManager:
+    """Records pool drops so a retry can prove it got a fresh connection."""
+
+    def __init__(self, events: list[Any] | None = None) -> None:
+        self.clears = 0
+        self._events = events
+
+    def clear(self) -> None:
+        self.clears += 1
+        if self._events is not None:
+            self._events.append(("drop",))
+
+
+class _FakeAdapter:
+    def __init__(self, events: list[Any] | None = None) -> None:
+        self.poolmanager = _FakePoolManager(events)
+
+
+class _FlakySession:
+    """Raises ``exc`` for the first ``failures`` GETs, then returns a response."""
+
+    def __init__(
+        self,
+        exc: Exception,
+        failures: int,
+        response: _Response | None = None,
+        events: list[Any] | None = None,
+    ) -> None:
+        self._exc = exc
+        self._failures = failures
+        self._response = response or _Response(200, {"status": "OK", "data": {}})
+        self.calls = 0
+        self._adapter = _FakeAdapter(events)
+        self.adapters = {"https://": self._adapter, "http://": self._adapter}
+
+    @property
+    def pool_clears(self) -> int:
+        return self._adapter.poolmanager.clears
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        self.calls += 1
+        if self.calls <= self._failures:
+            raise self._exc
+        return self._response
+
+
 def _client(session: _QueuedSession, token: str = "secret-token") -> DataverseClient:
     client = DataverseClient.__new__(DataverseClient)
     client._session = session  # type: ignore[assignment]
@@ -513,6 +559,160 @@ def test_network_error_on_exhausted_retries_propagates(
     assert len(sleeps) == 2
 
 
+# -- transport retry spacing (dv-ct1u) ---------------------------------------
+#
+# The user saw bursts of "(attempt 3/3)" connection-aborted lines during a
+# dashboard load: a reset pooled connection burned every attempt with only
+# the old short linear pause. Retries now wait exponentially (3s, then 6s
+# nominal), drop the pooled connections first so the retry gets a fresh
+# socket, and sleep only through the monkeypatchable ``_sleep_for_retry``.
+# Jitter is pinned at 1.0 in these tests so the recorded waits are exact.
+
+
+def _reset_exc() -> requests.ConnectionError:
+    return requests.ConnectionError(
+        "('Connection aborted.', ConnectionResetError(10054, "
+        "'An existing connection was forcibly closed by the remote host', None, 10054, None))"
+    )
+
+
+def test_network_retry_waits_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _FlakySession(_reset_exc(), failures=2)
+    client = _client(cast(Any, session))
+
+    assert client._get_json("/api/datasets/:persistentId/curationStatus")["status"] == "OK"
+    assert session.calls == 3
+    assert sleeps == [3.0, 6.0]
+    assert sleeps[1] > sleeps[0] > 0
+
+
+def test_always_failing_transport_exhausts_attempts_with_spacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    exc = _reset_exc()
+    session = _RaisingSession(exc)
+    client = _client(cast(Any, session))
+
+    with pytest.raises(requests.ConnectionError) as caught:
+        client._get_json("/api/datasets/:persistentId/curationStatus")
+
+    assert caught.value is exc
+    assert session.calls == 3
+    assert sleeps == [3.0, 6.0]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_status_is_single_shot_and_never_sleeps(
+    status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
+    session = _QueuedSession([_Response(status, {"status": "ERROR", "message": "no"})])
+    client = _client(session)
+
+    with pytest.raises(requests.HTTPError):
+        client._get_json("/api/users/:me")
+
+    assert len(session.calls) == 1
+    assert sleeps == []
+
+
+def test_retryable_5xx_keeps_its_existing_retry_with_spacing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Unchanged status policy (dv-v6mo): 5xx/429 retry, honouring
+    # Retry-After or the same exponential fallback used for transport.
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _QueuedSession(
+        [
+            _Response(500, {"status": "ERROR", "message": "temporary"}),
+            _Response(200, {"status": "OK", "data": {}}),
+        ]
+    )
+    client = _client(session)
+
+    assert client._get_json("/api/info/version")["status"] == "OK"
+    assert len(session.calls) == 2
+    assert sleeps == [3.0]
+
+
+def test_network_retry_drops_pooled_connections_before_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[Any] = []
+    monkeypatch.setattr("curation.client.client.time.sleep", lambda s: events.append(("sleep", s)))
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _FlakySession(_reset_exc(), failures=2, events=events)
+    client = _client(cast(Any, session))
+
+    assert client._get_json("/api/datasets/:persistentId/curationStatus")["status"] == "OK"
+    assert session.pool_clears == 2
+    assert events == [("drop",), ("sleep", 3.0), ("drop",), ("sleep", 6.0)]
+
+
+def test_retry_sleeper_is_injectable_without_touching_time_sleep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.client._sleep_for_retry", sleeps.append)
+    monkeypatch.setattr(
+        "curation.client.client.time.sleep",
+        lambda _s: (_ for _ in ()).throw(AssertionError("real sleeper used")),
+    )
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _FlakySession(_reset_exc(), failures=1)
+    client = _client(cast(Any, session))
+
+    assert client._get_json("/api/info/version")["status"] == "OK"
+    assert sleeps == [3.0]
+
+
+def test_streaming_network_retry_waits_and_drops_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[Any] = []
+    monkeypatch.setattr(
+        "curation.client.downloads.time.sleep", lambda s: events.append(("sleep", s))
+    )
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _FlakySession(
+        _reset_exc(), failures=1, response=_Response(200, body=b"payload"), events=events
+    )
+    client = _client(cast(Any, session))
+    dest = tmp_path / "bundle.zip.part"
+
+    received = client._stream_download(
+        "/api/access/dataset/:persistentId", {}, {}, dest, None, "zip"
+    )
+
+    assert received == len(b"payload")
+    assert session.calls == 2
+    assert session.pool_clears == 1
+    assert events == [("drop",), ("sleep", 3.0)]
+
+
+def test_streaming_retry_sleeper_is_injectable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("curation.client.downloads._sleep_for_retry", sleeps.append)
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    session = _FlakySession(_reset_exc(), failures=1, response=_Response(200, body=b"payload"))
+    client = _client(cast(Any, session))
+    dest = tmp_path / "bundle.zip.part"
+
+    assert client._stream_download("/api/access/dataset/:persistentId", {}, {}, dest, None, "zip")
+    assert sleeps == [3.0]
+
+
 def test_retry_after_is_clamped_to_a_sane_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr("curation.client.client.time.sleep", sleeps.append)
@@ -535,8 +735,13 @@ def test_fallback_backoff_has_jitter(monkeypatch: pytest.MonkeyPatch) -> None:
         "curation.client.http.random.uniform",
         lambda low, high: next(draws),
     )
-    assert _backoff_seconds(0) == pytest.approx(1.2)
-    assert _backoff_seconds(0) == pytest.approx(1.8)
+    assert _backoff_seconds(0) == pytest.approx(2.4)
+    assert _backoff_seconds(0) == pytest.approx(3.6)
+    # Exponential and capped: with jitter pinned at 1.0 the nominal waits
+    # double per attempt and never exceed the cap.
+    monkeypatch.setattr("curation.client.http.random.uniform", lambda low, high: 1.0)
+    assert _backoff_seconds(1) == pytest.approx(6.0)
+    assert _backoff_seconds(10) == pytest.approx(12.0)
 
 
 # -- one shared path ---------------------------------------------------------
