@@ -15,6 +15,16 @@ import pytest
 from ui.i18n import t
 
 
+def _set_header(composer: Any, text: str) -> None:
+    from ui.dataset.response_letter import HEADER_KEY
+
+    composer._letter_edit.replace_range(HEADER_KEY, text)
+
+
+def _header_text(composer: Any) -> str:
+    return str(composer._letter_edit.extract()[0])
+
+
 @pytest.fixture
 def detail(qapp: Any, tmp_path: Path, monkeypatch: Any) -> Any:
     import ui.dialogs as dialogs
@@ -365,10 +375,10 @@ def test_response_draft_working_copy(detail: Any) -> None:
     ]
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("Dear depositor, please revise.")
+    _set_header(composer, "Dear depositor, please revise.")
     detail._on_response_edited()
     detail._save_working_draft()
-    composer._header_edit.setPlainText("")
+    _set_header(composer, "")
     assert detail._load_working_draft() is True
     assert "Dear depositor" in composer.text()
     detail.refresh_rules()
@@ -389,7 +399,7 @@ def test_regenerate_discards_edits_and_rewrites_the_working_copy(detail: Any) ->
     ]
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("An opening the curator wrote.")
+    _set_header(composer, "An opening the curator wrote.")
     detail._on_response_edited()
     detail._save_working_draft()
     assert "An opening the curator wrote." in composer.text()
@@ -425,7 +435,7 @@ def test_working_copy_restored_before_the_findings_exist(detail: Any) -> None:
     # A session that left a working copy behind.
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("Saved opening.")
+    _set_header(composer, "Saved opening.")
     detail._on_response_edited()
     detail._save_working_draft()
 
@@ -439,7 +449,7 @@ def test_working_copy_restored_before_the_findings_exist(detail: Any) -> None:
     # The findings arrive.
     detail._refresh_response()
     assert len(composer._cards) == 1, "the finding is built, not blocked"
-    assert composer._header_edit.toPlainText() == "Saved opening."
+    assert _header_text(composer) == "Saved opening."
     assert detail._response_dirty is True, "the opened letter reads as edited"
     # ...and the file on disk is still the curator's copy.
     saved = json.loads(detail._response_state_path().read_text(encoding="utf-8"))
@@ -491,7 +501,7 @@ def test_checks_rerun_refreshes_recommendations_and_preserves_draft(detail: Any)
     assert any("title" in sid for sid in ids_a), ids_a
 
     # Curator edits: header text, and the title finding switched off.
-    composer._header_edit.setPlainText("Curator opening, do not lose me.")
+    _set_header(composer, "Curator opening, do not lose me.")
     detail._on_response_edited()
     title_sid = next(sid for sid in ids_a if "title" in sid)
     composer._on_card_toggled(title_sid, False)
