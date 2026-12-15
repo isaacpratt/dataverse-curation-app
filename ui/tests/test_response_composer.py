@@ -1073,10 +1073,10 @@ def test_header_hint_sits_right_of_the_info_button(composer: Any) -> None:
 
 
 def test_the_letter_surface_carries_the_single_grey_outline(composer: Any) -> None:
-    """One outline around the whole letter, none per section (dv-mxx5/dv-jc5i)."""
+    """One light-grey outline around the whole letter, none per section (dv-mxx5/dv-jc5i/dv-yptv)."""
     from ui.theme import role
 
-    border = f"border: 1px solid {role('BORDER_CONTROL')}"
+    border = f"border: 1px solid {role('BORDER_SUBTLE')}"
     editor = composer._letter_edit
     assert border in editor.styleSheet(), editor.styleSheet()
     carriers = [
@@ -1107,7 +1107,7 @@ def test_card_footers_and_outline_repaint_in_dark(composer: Any, qapp: Any) -> N
             qapp.processEvents()
         for footer in (composer._letter_footer, composer._recommendations_footer):
             assert footer.styleSheet() == expected, footer.styleSheet()
-        edge = f"border: 1px solid {role('BORDER_CONTROL', 'dark')}"
+        edge = f"border: 1px solid {role('BORDER_SUBTLE', 'dark')}"
         assert edge in composer._letter_edit.styleSheet()
     finally:
         theme.set_active_theme(original)

@@ -419,8 +419,8 @@ _REBUILDERS: dict[str, Any] = {
     "toggle_switch": lambda w: w._retheme(),
     # --- Response composer (findings beside one editable letter) ---
     # The letter is one frameless editor surface (dv-jc5i): it carries type
-    # and selection for the whole response, plus the single grey outline
-    # that says it is editable.
+    # and selection for the whole response, plus the single light-grey
+    # outline that says it is editable (dv-yptv).
     "response_text": lambda w, font_size, mono: w.setStyleSheet(
         _response_text_qss(font_size, mono)
     ),
@@ -442,9 +442,10 @@ _REBUILDERS: dict[str, Any] = {
 def _response_text_qss(font_size: int, mono: bool) -> str:
     """Frameless editor face for the letter surface.
 
-    The editor keeps its transparent face, but it carries a grey
-    outline (the control-edge token), so the curator can tell the
-    letter is editable. The small padding keeps the text off that
+    The editor keeps its transparent face, but it carries a light-grey
+    outline (the subtle border token, ``BORDER_SUBTLE``), so the curator
+    can tell the letter is editable without a heavy control edge. The
+    small padding keeps the text off that
     outline; ``AutoText`` fits its height around the border-plus-padding
     chrome the viewport reports.
     """
@@ -454,7 +455,7 @@ def _response_text_qss(font_size: int, mono: bool) -> str:
         # The letter rows are QTextEdit now (inline chips, dv-u24z), so the
         # rule must name that class or the global input box paints over the
         # row's tint.
-        f"QTextEdit {{ background: transparent; border: 1px solid {role('BORDER_CONTROL', theme)}; padding: 4px 8px; "
+        f"QTextEdit {{ background: transparent; border: 1px solid {role('BORDER_SUBTLE', theme)}; padding: 4px 8px; "
         f"{family}font-size: {font_size}px; "
         f"color: {role('TEXT_PRIMARY', theme)}; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "

@@ -7,9 +7,12 @@ ranges keyed by section id, adjusted on every document change, so per-section
 edits still map back to their section (refresh reapplication, working-copy
 persistence, export) while selection, cursor and undo span the whole text.
 
-The grey ``BORDER_CONTROL`` outline (the ``response_text`` sheet) sits on this
-single surface only; inside it, sections carry the light category wash the
-per-section rows used to paint, raised for the linked/active section.
+The light-grey ``BORDER_SUBTLE`` outline (the ``response_text`` sheet) sits on
+this single surface only; inside it, sections carry the light category wash the
+per-section rows used to paint, raised for the linked/active section. The wash
+is a block format, so the paragraph text must carry no character background of
+its own: an opaque char background paints over the block wash wherever a glyph
+sits, leaving the wash visible only outside the text fragments (dv-yptv).
 """
 
 from __future__ import annotations
@@ -126,11 +129,15 @@ class LetterEditor(AutoText):
             cursor.insertText(label, _chip_format(bg, fg))
 
     def _insert_text_lines(self, cursor: QTextCursor, text: str) -> None:
+        # Plain lines take the default character format (no foreground or
+        # background of their own): the cursor otherwise carries the last
+        # lead chip's opaque background into the paragraph, covering the
+        # block wash behind every glyph (dv-yptv).
         for index, line in enumerate(_lines(text)):
             if index:
                 cursor.insertBlock()
             if line:
-                cursor.insertText(line)
+                cursor.insertText(line, QTextCharFormat())
 
     def _document_plan(
         self, sections: list[dict[str, Any]], header: str, footer: str
@@ -175,7 +182,9 @@ class LetterEditor(AutoText):
                 if block_kind == "lead":
                     self._insert_lead_run(cursor, block_payload)
                 elif block_payload:
-                    cursor.insertText(block_payload)
+                    # Default char format, for the same reason as
+                    # ``_insert_text_lines``: never the lead chip's colours.
+                    cursor.insertText(block_payload, QTextCharFormat())
                 _finish(key)
         return ranges, order
 
@@ -389,6 +398,23 @@ class LetterEditor(AutoText):
                 else:
                     fmt.setBackground(QBrush())
                 QTextCursor(block).setBlockFormat(fmt)
+                if not (is_section and index == 0):
+                    # The lead line's chips keep their own opaque faces; every
+                    # other block's text must let the block wash paint behind
+                    # its glyphs. Clearing the character background here keeps
+                    # that true however the text got its format (a paste, a
+                    # drag, typing at the lead boundary), and the block format
+                    # itself tracks the ranges as the text shifts (dv-yptv).
+                    self._clear_char_background(block)
+
+    def _clear_char_background(self, block: Any) -> None:
+        fmt = QTextCharFormat()
+        fmt.setBackground(QBrush())
+        document = self.document()
+        cursor = QTextCursor(document)
+        cursor.setPosition(block.position())
+        cursor.setPosition(block.position() + len(block.text()), QTextCursor.MoveMode.KeepAnchor)
+        cursor.setCharFormat(fmt)
 
     def _apply_lead_formats(self) -> None:
         """Rebuild the inline chip colours for the active theme (retheme hook)."""
@@ -451,7 +477,7 @@ class LetterEditor(AutoText):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         super().mouseMoveEvent(event)
         try:
-            position = self.cursorForPosition(event.pos()).position()
+            position = self.cursorForPosition(event.position().toPoint()).position()
             section_id = self.section_at_position(position)
         except Exception:
             section_id = None
