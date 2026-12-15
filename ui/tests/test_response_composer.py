@@ -1067,3 +1067,159 @@ def test_card_footers_and_outline_repaint_in_dark(composer: Any, qapp: Any) -> N
         theme.apply_theme(qapp, original, retheme=True)
         for _ in range(5):
             qapp.processEvents()
+
+
+# -- Rebuilds must not spawn top-level windows (dv-8ov8) ----------------------
+
+
+def test_clear_layout_deletes_a_visible_child_without_unparenting_it(
+    composer: Any, qapp: Any
+) -> None:
+    """Clearing a layout must delete a visible child in place (dv-8ov8).
+
+    ``setParent(None)`` on a visible widget promotes it to a transient
+    top-level window at the default geometry (the ~8 popups in the
+    top-left on the Response tab) until deferred deletion runs.
+    Hiding and deleting it in place removes it without a popup.
+    The existing ``Show``-event watcher (dv-9kbg) cannot see this:
+    an already-visible widget emits no new
+    ``Show`` when it is unparented.
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+    from shiboken6 import isValid
+
+    host = QWidget()
+    host.setObjectName("ClearLayoutHost")
+    lay = QVBoxLayout(host)
+    child = QWidget()
+    child.setObjectName("ResponseLetterRow")
+    lay.addWidget(child)
+    host.resize(400, 300)
+    host.show()
+    child.setVisible(True)
+    for _ in range(3):
+        qapp.processEvents()
+    assert child.isVisible()
+    child_id = id(child)
+    try:
+        composer._clear_layout(lay)
+        assert lay.count() == 0
+        # Immediately, before deferred deletion runs: a visible child
+        # unparented by the clear is already a top-level window here -
+        # that transient window is the reported popup. (Flushing
+        # DeferredDelete first would delete it in both versions and
+        # hide the bug.)
+        tops_now = QApplication.topLevelWidgets()
+        assert child_id not in {id(w) for w in tops_now}, (
+            "the cleared visible child became a top-level window"
+        )
+        assert not child.isVisible(), "the cleared child still paints until deletion"
+        for _ in range(3):
+            qapp.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        qapp.processEvents()
+        assert not isValid(child), "the cleared visible child was not deleted"
+        tops = QApplication.topLevelWidgets()
+        assert child_id not in {id(w) for w in tops}
+    finally:
+        # Sweep a leaked top-level child (the pre-fix behaviour) so it
+        # cannot pollute later tests in this worker.
+        for w in list(QApplication.topLevelWidgets()):
+            if isValid(w) and id(w) == child_id:
+                w.deleteLater()
+        host.close()
+        host.deleteLater()
+        qapp.processEvents()
+
+
+def test_response_page_load_leaves_no_rebuilt_rows_or_cards_top_level(
+    qapp: Any, tmp_path: Any
+) -> None:
+    """Opening Response rebuilds visible rows/cards without popups (dv-8ov8).
+
+    The 8 included sections are synthesized through ``_completeness_full``
+    (the shape ``_refresh_response`` consumes, as in
+    ``test_section_states``) rather than the BDLPJF download cache: that
+    cache lives outside the repo, so a fixture built on it would only run
+    on one machine. The rebuild-while-visible sequence is the trace's:
+    a first build while the Response page is hidden (metadata arrival),
+    then ``_show_response_page`` switches to the page and rebuilds.
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
+
+    from curation.config import Config
+    from ui.dataset import DatasetDetailView
+
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    view = DatasetDetailView(
+        cfg,
+        "doi:10.80240/FK2/BDLPJF",
+        "Testing drafts",
+        cached_metadata={"id": 1},
+        cached_inventory=[],
+    )
+    try:
+        view.resize(1400, 900)
+        view.show()
+        for _ in range(5):
+            qapp.processEvents()
+        view._completeness_full = [
+            {
+                "status": "incomplete",
+                "level": "required",
+                "rule_id": f"bdlpjf-rule-{index}",
+                "field": f"Field {index}",
+                "requirement": f"Field {index} is required",
+            }
+            for index in range(8)
+        ]
+        view._refresh_response(force=True)
+        for _ in range(5):
+            qapp.processEvents()
+        composer = view._response_composer
+        assert len(composer._rows) == 8
+        assert len(composer._cards) == 8
+        assert sum(1 for s in composer.sections() if s.get("included")) == 8
+
+        view._show_response_page()
+        # Immediately, before deferred deletion runs: rebuilt rows/cards
+        # unparented by the clear are already visible top-level windows
+        # here - those transient windows are the reported popups.
+        # (Flushing DeferredDelete first would delete them in both
+        # versions and hide the bug.)
+        bad_now = [
+            w
+            for w in QApplication.topLevelWidgets()
+            if w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}
+        ]
+        assert bad_now == [], (
+            f"{len(bad_now)} rebuilt row(s)/card(s) became top-level windows on load"
+        )
+        for _ in range(5):
+            qapp.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        qapp.processEvents()
+
+        assert len(composer._rows) == 8
+        assert len(composer._cards) == 8
+        assert sum(1 for s in composer.sections() if s.get("included")) == 8
+        bad = [
+            w
+            for w in QApplication.topLevelWidgets()
+            if w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}
+        ]
+        assert bad == [], f"{len(bad)} rebuilt row(s)/card(s) became top-level windows"
+    finally:
+        # Sweep leaked top-level rows/cards (the pre-fix behaviour) so
+        # they cannot pollute later tests in this worker. The live rows
+        # and cards are parented, so they are not top-level widgets.
+        for w in list(QApplication.topLevelWidgets()):
+            if isValid(w) and w.objectName() in {"ResponseLetterRow", "ResponseFindingCard"}:
+                w.deleteLater()
+        view.close()
+        view.deleteLater()
+        qapp.processEvents()
