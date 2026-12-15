@@ -122,6 +122,46 @@ class QueueTableModel(QAbstractTableModel):
         self._rows = list(rows)
         self.endResetModel()
 
+    def sync_rows(self, rows: list[dict[str, Any]]) -> bool:
+        """Adopt ``rows`` incrementally when they share our prefix (dv-wqyc).
+
+        Progressive paints append pages (or shrink a tail): those are
+        ``dataChanged`` plus insert/remove notifications, so the view
+        keeps its selection and scroll instead of resetting the model.
+        Any other shape (filter/sort/reorder) falls back to a reset and
+        returns False. The stored rows always end up exactly ``rows``.
+        """
+        new_rows = list(rows)
+        old_rows = self._rows
+        overlap = min(len(old_rows), len(new_rows))
+
+        def _pid(row: dict[str, Any]) -> str:
+            try:
+                return str(row.get("persistent_id") or "")
+            except Exception:
+                return ""
+
+        for i in range(overlap):
+            if _pid(old_rows[i]) != _pid(new_rows[i]):
+                self.set_rows(new_rows)
+                return False
+        # Same prefix: refresh those rows in place, then notify the tail.
+        for i in range(overlap):
+            old_rows[i] = new_rows[i]
+        if overlap and self._columns:
+            top_left = self.index(0, 0)
+            bottom_right = self.index(overlap - 1, len(self._columns) - 1)
+            self.dataChanged.emit(top_left, bottom_right)
+        if len(new_rows) > len(old_rows):
+            self.beginInsertRows(_NO_INDEX, len(old_rows), len(new_rows) - 1)
+            self._rows.extend(new_rows[len(old_rows) :])
+            self.endInsertRows()
+        elif len(new_rows) < len(old_rows):
+            self.beginRemoveRows(_NO_INDEX, len(new_rows), len(old_rows) - 1)
+            del self._rows[len(new_rows) :]
+            self.endRemoveRows()
+        return True
+
     def row_at(self, row: int) -> dict[str, Any] | None:
         """Return the source dict for a model row (selection → dataset)."""
         if 0 <= row < len(self._rows):
@@ -167,6 +207,10 @@ class VirtualQueueTable(QTableView):
         self._model = QueueTableModel(
             columns, text_fn=text_fn, sort_fn=sort_fn, tip_fn=tip_fn, fg_fn=fg_fn, parent=self
         )
+        # True once anybody (header click, restore, dashboard) sorts: the
+        # dashboard re-applies that sort after each progressive paint
+        # instead of losing it to the next model reset (dv-wqyc).
+        self._user_sorted = False
         self.setModel(self._model)
         # AppTable parity: the content-fit latch (dv-81l).
         self._auto_fit = True
@@ -194,6 +238,9 @@ class VirtualQueueTable(QTableView):
         self.setSortingEnabled(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setItemDelegate(SelectionDelegate(self))
+        # Any indicator change from here on is a real sort (header click,
+        # layout restore, dashboard): remember it so paints re-apply it.
+        hdr.sortIndicatorChanged.connect(self._on_sort_indicator_changed)
         from ui.i18n import t
 
         self.setAccessibleName(t("dashboard.queue.title"))
@@ -207,6 +254,16 @@ class VirtualQueueTable(QTableView):
         # Mirror AppTable: a new row set re-fits the columns to the viewport.
         self.columns_fitted.emit()
 
+    def set_rows_incremental(self, rows: list[dict[str, Any]]) -> bool:
+        """Progressive paint: insert/changed-notify instead of a reset."""
+        incremental = self._model.sync_rows(rows)
+        self.columns_fitted.emit()
+        return incremental
+
+    def sortByColumn(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        self._user_sorted = True
+        super().sortByColumn(column, order)
+
     def setRowCount(self, count: int) -> None:
         """AppTable parity: only the empty reset is used by the dashboard."""
         if count == 0:
@@ -214,6 +271,7 @@ class VirtualQueueTable(QTableView):
 
     def sortItems(self, column: int, order: Qt.SortOrder) -> None:
         """Sort by ``column`` (AppTable parity for the benchmark)."""
+        self._user_sorted = True
         self._model.sort(column, order)
         self.horizontalHeader().setSortIndicator(column, order)
 
@@ -228,6 +286,9 @@ class VirtualQueueTable(QTableView):
 
     def enable_auto_fit(self) -> None:
         self._auto_fit = True
+
+    def _on_sort_indicator_changed(self, *_args: Any) -> None:
+        self._user_sorted = True
 
     def _on_section_resized(self, *_args: Any) -> None:
         self.user_layout_changed.emit()

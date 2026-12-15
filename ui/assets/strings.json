@@ -379,7 +379,8 @@
       "bulk_checks_enqueued": "Queued {count:,} visible datasets for checks — open a dataset and the results are ready",
       "bulk_checks_done": "Bulk checks complete — {completed:,} done · {skipped:,} skipped · {failed:,} failed (of {total:,})",
       "bulk_checks_cancelled": "Bulk checks cancelled",
-      "bulk_checks_error": "Bulk checks failed — details in dialog"
+      "bulk_checks_error": "Bulk checks failed — details in dialog",
+      "crawl_cancelled": "Refresh cancelled — showing {count} datasets found so far. Press Refresh to finish loading."
     },
     "table": {
       "size_pending": "Beyond the enrichment cap — open the dataset to load its file inventory",
