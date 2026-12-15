@@ -52,11 +52,13 @@ from ui.theme import FONT_SMALL, role
 from ui.widgets import (
     TimerOwnerMixin,
     ToggleSwitch,
+    add_card_footer,
     add_info_tip,
     make_action_button,
     make_badge,
     make_caption_label,
     make_card,
+    make_card_footer,
     make_combo,
     make_empty_state,
     make_icon_button,
@@ -261,6 +263,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._collapse_show.clicked.connect(lambda: self.set_collapsed(False))
         self._collapse_show.setVisible(False)
         header.addWidget(self._collapse_show)
+        header.insertWidget(  # index 2: right of the info (i), before the stretch
+            2, make_caption_label(t("detail.response.letter_header_hint"), wrap=False)
+        )
 
         self._header_edit = AutoText(
             "",
@@ -300,27 +305,25 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._footer_edit.textChanged.connect(self._on_footer_edited)
         body.addWidget(self._footer_edit)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        regen = make_action_button(t("detail.response.regenerate"), kind="ghost", size="sm")
+        footer, fl = make_card_footer()
+        regen = make_action_button(t("detail.response.regenerate"))
         regen.setToolTip(t("detail.response.regenerate_tip"))
         regen.clicked.connect(self.regenerate_requested)
-        footer.addWidget(regen)
+        fl.addWidget(regen)
         self._dirty_lbl = make_caption_label("", wrap=False)
-        footer.addWidget(self._dirty_lbl)
-        footer.addStretch(1)
+        fl.addWidget(self._dirty_lbl)
+        fl.addStretch(1)
         copy_btn = make_action_button(t("detail.response.copy"), kind="secondary", size="md")
         copy_btn.setToolTip(t("detail.response.composer_copy_tip"))
         copy_btn.clicked.connect(self.copy_requested)
-        footer.addWidget(copy_btn)
+        fl.addWidget(copy_btn)
         export_btn = make_action_button(t("detail.response.export"), kind="primary", size="md")
         export_btn.setToolTip(t("detail.response.export_tip"))
-        # The sheet's padding fills the size hint exactly, which makes Qt
-        # elide the trailing ellipsis; two pixels a side keep it whole.
+        # Padding fills the size hint exactly and Qt elides the ellipsis; +6px keeps it whole.
         export_btn.setMinimumWidth(export_btn.sizeHint().width() + 6)
         export_btn.clicked.connect(self.export_requested)
-        footer.addWidget(export_btn)
-        body.addLayout(footer)
+        fl.addWidget(export_btn)
+        self._letter_footer = add_card_footer(card, footer)
         return card
 
     def _build_sidebar(self) -> QWidget:
@@ -387,23 +390,22 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         filter_row.addWidget(self._filter_combo, 1)
         body.addLayout(filter_row)
 
-        tools = QHBoxLayout()
-        tools.setSpacing(6)
-        tools.addWidget(make_small_body_label(t("detail.response.link_highlights")))
+        footer, fl = make_card_footer()  # Link highlights + Reset templates live here
+        fl.addWidget(make_small_body_label(t("detail.response.link_highlights"), wrap=False))
         self._highlights_toggle = ToggleSwitch()
         self._highlights_toggle.setChecked(True)
         self._highlights_toggle.setToolTip(t("detail.response.link_highlights_tip"))
         self._highlights_toggle.setAccessibleName(t("detail.response.link_highlights"))
         self._highlights_toggle.toggled.connect(self.set_highlights)
-        tools.addWidget(self._highlights_toggle)
-        tools.addStretch(1)
+        fl.addWidget(self._highlights_toggle)
+        fl.addStretch(1)
         reset_all = make_action_button(
             t("detail.response.reset_templates"), kind="secondary", size="sm"
         )
         reset_all.setToolTip(t("detail.response.reset_templates_tip"))
         reset_all.clicked.connect(self.reset_templates)
-        tools.addWidget(reset_all)
-        body.addLayout(tools)
+        fl.addWidget(reset_all)
+        self._recommendations_footer = add_card_footer(card, footer)
 
         self._cards_host = QWidget()
         self._cards_host.setObjectName("ResponseCardsHost")

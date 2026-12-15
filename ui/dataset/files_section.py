@@ -34,12 +34,12 @@ from ui.widgets import (
     fit_tree_height,
     make_action_button,
     make_card,
+    make_card_footer,
     make_combo,
     make_elided_label,
     make_empty_state,
     make_search_field,
     make_small_body_label,
-    set_sheet,
 )
 
 
@@ -191,10 +191,7 @@ class FilesSection(DetailState):
         self._file_filter_applied: str = ""
 
         # Footer: showing X of Y + total size
-        footer = QFrame()
-        set_sheet(footer, "band", "SURFACE_PAGE", "SURFACE_SUBTLE", edge="top")
-        fl = QHBoxLayout(footer)
-        fl.setContentsMargins(16, 10, 16, 10)
+        footer, fl = make_card_footer()
         # Both footer labels elide: "No files yet - load metadata to see
         # the Dataverse file list." is a long sentence, and a label that
         # cannot wrap would set the card's minimum width for the whole

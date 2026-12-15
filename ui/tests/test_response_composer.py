@@ -910,3 +910,160 @@ def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
         scroll.close()
         scroll.deleteLater()
         qapp.processEvents()
+
+
+# -- Response card polish (dv-mxx5) ------------------------------------------
+
+
+def _button_by_text(root: Any, text: str) -> Any:
+    from PySide6.QtWidgets import QPushButton
+
+    for button in root.findChildren(QPushButton):
+        if button.text() == text:
+            return button
+    raise AssertionError(f"no button {text!r} under {root!r}")
+
+
+def test_regenerate_uses_the_standard_button_face(composer: Any) -> None:
+    """Regenerate is a standard secondary md button, not a ghost sm (dv-mxx5)."""
+    from ui.theme import button_qss
+    from ui.widgets import BUTTON_HEIGHTS, AppButton
+
+    regen = _button_by_text(composer._letter_footer, "Regenerate")
+    assert isinstance(regen, AppButton)
+    assert regen.objectName() == "SecondaryButton"
+    assert regen.height() == BUTTON_HEIGHTS["md"]
+    assert regen.styleSheet() == button_qss("secondary", selector="QPushButton")
+    assert regen.toolTip()
+    # Behaviour is the old behaviour: the click still asks for a rebuild.
+    seen: list[bool] = []
+    composer.regenerate_requested.connect(lambda: seen.append(True))
+    regen.click()
+    assert seen == [True]
+
+
+def test_letter_footer_is_the_shared_card_footer(composer: Any) -> None:
+    """Draft footer == File checks footer construction, sheet and margins (dv-mxx5)."""
+    from ui.theme import role
+    from ui.widgets import make_card_footer
+
+    reference, ref_layout = make_card_footer()
+    footer = composer._letter_footer
+    assert footer.parentWidget() is composer._letter_card
+    assert footer.styleSheet() == reference.styleSheet()
+    assert f"background: {role('SURFACE_PAGE')}" in footer.styleSheet()
+    assert footer.layout().contentsMargins() == ref_layout.contentsMargins()
+    # It is the card's last piece, below the body wrap, not a body row.
+    outer = composer._letter_card.layout()
+    assert outer.itemAt(outer.count() - 1).widget() is footer
+    reference.deleteLater()
+
+
+def test_recommendations_footer_holds_link_highlights_and_reset(composer: Any, qapp: Any) -> None:
+    """Link highlights + Reset templates live in the card footer (dv-mxx5)."""
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    footer = composer._recommendations_footer
+    assert footer.parentWidget() is composer._sidebar_card
+    outer = composer._sidebar_card.layout()
+    assert outer.itemAt(outer.count() - 1).widget() is footer
+
+    labels = [label.text() for label in footer.findChildren(QLabel)]
+    assert "Link highlights" in labels
+    assert footer.isAncestorOf(composer._highlights_toggle)
+
+    reset = _button_by_text(footer, "Reset templates")
+    assert reset.toolTip()
+    # Neither control is in the card body any more.
+    body_wrap = composer._sidebar_card.findChild(QWidget, "CardBodyWrap")
+    assert body_wrap is not None
+    assert not body_wrap.isAncestorOf(composer._highlights_toggle)
+    assert not body_wrap.isAncestorOf(reset)
+
+    # Behaviour preserved: the toggle still drives the arrows...
+    composer._highlights_toggle.setChecked(False)
+    for _ in range(2):
+        qapp.processEvents()
+    assert composer._highlights is False
+    assert not composer._arrows.isVisible()
+    composer._highlights_toggle.setChecked(True)
+    for _ in range(2):
+        qapp.processEvents()
+    assert composer._highlights is True
+
+    # ...and Reset templates still restores every paragraph.
+    for section in composer.sections():
+        section["message"] = "Rewritten."
+    reset.click()
+    assert all(s["message"] == s["default_message"] for s in composer.sections())
+
+
+def test_header_hint_sits_right_of_the_info_button(composer: Any) -> None:
+    """Literal 'Edit your message below.' beside the (i), one line (dv-mxx5)."""
+    from PySide6.QtWidgets import QFrame, QLabel, QToolButton
+
+    header = composer._letter_card.findChild(QFrame, "CardTopBar")
+    assert header is not None
+    hints = [
+        label for label in header.findChildren(QLabel) if label.text() == "Edit your message below."
+    ]
+    assert len(hints) == 1
+    hint = hints[0]
+    info = header.findChild(QToolButton, "InfoTip")
+    assert info is not None, "the header keeps its info button"
+    assert info.toolTip(), "the info button keeps its help"
+    lay = header.layout()
+    assert lay.indexOf(info) < lay.indexOf(hint)
+    # Immediately right: hint starts at or after the info button's right
+    # edge, on the same row, and does not wrap onto a second line.
+    assert hint.x() >= info.x() + info.width()
+    assert hint.y() + hint.height() <= info.y() + info.height() + 4
+    assert hint.height() <= info.height() + 8
+    assert not hint.wordWrap()
+
+
+def test_letter_editors_carry_the_grey_outline(composer: Any) -> None:
+    """Every letter editor wears the control-edge outline (dv-mxx5)."""
+    from ui.theme import role
+
+    border = f"border: 1px solid {role('BORDER_CONTROL')}"
+    editors = [composer._header_edit, composer._footer_edit]
+    editors += [row.editor for row in composer._rows.values()]
+    assert editors
+    for editor in editors:
+        assert border in editor.styleSheet(), editor.styleSheet()
+        # The text fits the inset viewport: the fitted height covers
+        # the document plus the border/padding chrome.
+        blocks = 0.0
+        layout = editor.document().documentLayout()
+        block = editor.document().begin()
+        while block.isValid():
+            blocks += layout.blockBoundingRect(block).height()
+            block = block.next()
+        assert editor.viewport().height() >= int(blocks), (
+            f"editor clips its text: viewport {editor.viewport().height()} < blocks {blocks}"
+        )
+
+
+def test_card_footers_and_outline_repaint_in_dark(composer: Any, qapp: Any) -> None:
+    """Footers and the editor outline follow a live switch to dark (dv-mxx5)."""
+    from ui import theme
+    from ui.theme import band_qss, role
+
+    original = theme.ACTIVE_THEME
+    expected = band_qss("SURFACE_PAGE", "SURFACE_SUBTLE", edge="top", theme="dark")
+    try:
+        theme.set_active_theme("dark")
+        theme.apply_theme(qapp, "dark", retheme=True)
+        for _ in range(5):
+            qapp.processEvents()
+        for footer in (composer._letter_footer, composer._recommendations_footer):
+            assert footer.styleSheet() == expected, footer.styleSheet()
+        edge = f"border: 1px solid {role('BORDER_CONTROL', 'dark')}"
+        assert edge in composer._header_edit.styleSheet()
+        assert edge in composer._rows["title"].editor.styleSheet()
+    finally:
+        theme.set_active_theme(original)
+        theme.apply_theme(qapp, original, retheme=True)
+        for _ in range(5):
+            qapp.processEvents()
