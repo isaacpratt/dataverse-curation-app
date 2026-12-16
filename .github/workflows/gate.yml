@@ -22,9 +22,16 @@ jobs:
     steps:
       # The Python/uv setup (setup-python, setup-uv, lock check, install) lives in ./.github/actions/python-env.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit-message check grades only the PR range, so the base
+          # commit must be present on pull_request events.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - uses: ./.github/actions/python-env
       - name: Workflow lint (actionlint)
         run: uv run --group dev actionlint
+      - name: Commit message check (PR range)
+        if: github.event_name == 'pull_request'
+        run: uv run --group dev python tools/build/check_commit_msg.py --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
       - name: Dependency vulnerability scan (uv.lock via OSV)
         run: uv run --group dev python tools/audit/audit_deps.py
       - name: Docs link check (advisory)
