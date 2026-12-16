@@ -53,9 +53,11 @@ def api_url() -> str:
 def parse_releases(payload: Any) -> list[Release]:
     """Turn the API payload (or a cached list) into releases, newest first.
 
-    Drafts and prereleases are skipped: they are not what a curator can
-    install, and the updater only offers stable releases either. Malformed
-    entries are dropped rather than raising.
+    Drafts are skipped; prereleases are kept. The About pane is
+    informational, not the installer: the updater has its own stable-channel
+    policy, while this list shows what shipped, including the release
+    candidates testers run. Malformed entries are dropped rather than
+    raising.
     """
     out: list[Release] = []
     if not isinstance(payload, list):
@@ -63,7 +65,7 @@ def parse_releases(payload: Any) -> list[Release]:
     for item in payload:
         if not isinstance(item, dict):
             continue
-        if item.get("draft") or item.get("prerelease"):
+        if item.get("draft"):
             continue
         version = str(item.get("tag_name") or "").strip()
         if not version:
@@ -111,7 +113,10 @@ def fetch_releases(timeout: float = _TIMEOUT_S) -> list[Release]:
     """One unauthenticated query of the public releases API."""
     response = requests.get(
         api_url(),
-        params={"per_page": MAX_RELEASES},
+        # Fetch more than the display cap so filtering (drafts) cannot
+        # starve the list as releases grow; MAX_RELEASES still caps what
+        # the pane shows.
+        params={"per_page": 10},
         headers={
             "Accept": "application/vnd.github+json",
             "User-Agent": "Dataverse-Docent",
