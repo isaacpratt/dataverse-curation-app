@@ -72,6 +72,97 @@ def _check_narrow_layout(view: Any, composer: Any, report: Any, app: Any) -> Non
     composer._sync_arrows()
 
 
+def _check_gap_anchor(app: Any, composer: Any, report: Any) -> None:
+    """Collapse/expand at a section-boundary gap keeps the top char (dv-a2os)."""
+    # Let that expand's settle loop disarm before repositioning by hand:
+    # its polls would otherwise restore the old anchor over our setValue.
+    from PySide6.QtTest import QTest
+
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        QTest.qWait(10)
+        app.processEvents()
+    QTest.qWait(400)
+    app.processEvents()
+
+    # The toggle must also keep the reading position in the old dead
+    # zones (dv-a2os): viewport top in a section-boundary margin gap.
+    long_para = (
+        "A paragraph long enough to wrap over several lines when the "
+        "letter is narrow, so the column has real height. " * 4
+    )
+    composer.set_data(
+        [
+            {
+                "id": f"s{i}",
+                "kind": "metadata",
+                "label": f"Field {i}",
+                "field": f"Field {i}",
+                "level": "required",
+                "requirement": f"Field {i} is required",
+                "message": long_para,
+                "template": long_para,
+                "default_message": long_para,
+                "finding_key": f"s{i}",
+                "disposition": "",
+                "included": True,
+            }
+            for i in range(14)
+        ],
+        ruleset={"response_header": "Hello,\n\n" + long_para, "response_footer": "Thank you."},
+        title="Composer probe",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    for _ in range(4):
+        app.processEvents()
+    scroll = composer._scroll_area()
+    assert scroll is not None
+    bar = scroll.verticalScrollBar()
+    viewport = scroll.viewport()
+    QTest.qWait(250)
+    app.processEvents()
+    gap_pos = composer._letter_edit.section_start("s5")
+    assert gap_pos is not None
+    gap_y = composer._doc_pos_y_in_viewport(int(gap_pos), viewport)
+    assert gap_y is not None
+    bar.setValue(bar.value() + int(gap_y) - 2)
+    QTest.qWait(150)
+    app.processEvents()
+    anchor = composer._scroll_anchor()
+    report.check(
+        anchor is not None and isinstance(anchor[1], int),
+        "gap anchor is a document char",
+        f"anchor={anchor!r} bar={bar.value()}/{bar.maximum()} gapY={gap_y}",
+    )
+    assert anchor is not None
+    assert isinstance(anchor[1], int)
+    apos, ay = int(anchor[1]), int(anchor[2])
+    composer._recommendations_collapse_btn.click()
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        app.processEvents()
+    for _ in range(30):
+        app.processEvents()
+    after_gap = composer._doc_pos_y_in_viewport(apos, viewport)
+    report.check(
+        after_gap is not None and abs(int(after_gap) - ay) <= 3,
+        "collapse at a boundary gap keeps the top char (dv-a2os)",
+        f"char@{apos} y {ay}->{after_gap} bar={bar.value()}/{bar.maximum()}",
+    )
+    composer._collapse_show.click()
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        app.processEvents()
+    for _ in range(30):
+        app.processEvents()
+    report.check(
+        composer._sidebar_card.isVisible(), "expand restores the sidebar after the gap case"
+    )
+
+
 def main() -> int:
     global FAILURES
     app, cfg = _common.boot()
@@ -221,6 +312,8 @@ def main() -> int:
     for _ in range(2):
         app.processEvents()
     report.check(composer._sidebar_card.isVisible(), "expand brings the sidebar back")
+
+    _check_gap_anchor(app, composer, report)
 
     # Reset returns a paragraph to its template text.
     sections = composer.sections()

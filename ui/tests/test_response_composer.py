@@ -505,8 +505,11 @@ def test_collapse_keeps_the_anchored_row_at_the_viewport_top(qapp: Any) -> None:
         QTest.qWait(50)
         anchor = composer._scroll_anchor()
         assert anchor is not None
-        anchored = anchor[1]
-        assert anchored == target
+        # The anchor names the character at the viewport top (dv-a2os);
+        # with the lead line exactly at the top that character sits in
+        # the target section's lead line.
+        assert composer._letter_edit.section_at_position(int(anchor[1])) == target
+        anchored = target
         composer.set_collapsed(True)
         # Wait for the reflow and the re-anchor to settle: the row must be
         # back at the viewport top and stay there. A fixed wait cannot do
@@ -554,29 +557,36 @@ def _section_y(composer: Any, section_id: str, viewport: Any) -> int:
     return int(y)
 
 
-def _wait_for_offset(qapp: Any, get_y: Any, expected: int) -> int:
-    """Pump to quiescence until the measured section y sits at ``expected``.
+def _char_y(composer: Any, position: int, viewport: Any) -> int:
+    """Viewport y of a document character's line top (independent measure)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextCursor
 
-    Waits on the measured position itself (stable for five consecutive
-    10ms polls) rather than a fixed ``qWait``: the reflow and the settle
-    loop span several turns, and a fixed wait is what made the anchored
-    test load-sensitive.
+    editor = composer._letter_edit
+    cursor = QTextCursor(editor.document())
+    cursor.setPosition(position)
+    rect = editor.cursorRect(cursor)
+    return int(editor.viewport().mapTo(viewport, QPoint(0, rect.y())).y())
+
+
+def _wait_settle_done(qapp: Any, composer: Any) -> None:
+    """Wait for the toggle's settle loop to disarm, then outlast any late frame.
+
+    The previous helper stopped as soon as the measured position looked
+    right for 50 ms — which happens *during* the settle loop, whose
+    polls restore every 16 ms, so it could pass before the final rewrap
+    frame landed (dv-a2os). Waiting for disarm plus a grace period
+    asserts the position that stays.
     """
     from PySide6.QtTest import QTest
 
-    stable = 0
-    y = get_y()
     for _ in range(600):
+        if composer._anchor_bar is None:
+            break
         QTest.qWait(10)
         qapp.processEvents()
-        y = get_y()
-        if abs(y - expected) <= 2:
-            stable += 1
-            if stable >= 5:
-                break
-        else:
-            stable = 0
-    return int(y)
+    QTest.qWait(400)
+    qapp.processEvents()
 
 
 def _long_sections() -> list[dict[str, Any]]:
@@ -604,7 +614,10 @@ def test_collapse_and_expand_preserve_a_mid_row_scroll_offset(qapp: Any) -> None
     anchor to y=0, so a natural mid-row scroll (row top 37px above the
     viewport) jumped down by exactly that offset on collapse. The
     settle loop also exited after one unchanged poll, before the
-    deferred rewrap landed. Both directions must restore y=-37.
+    deferred rewrap landed. Both directions must restore the anchored
+    character at the viewport top to its captured offset (dv-a2os: the
+    character, not the section lead — the lead-to-character distance
+    itself rewraps).
     """
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
@@ -641,15 +654,25 @@ def test_collapse_and_expand_preserve_a_mid_row_scroll_offset(qapp: Any) -> None
         assert get_y() == -37
         anchor = composer._scroll_anchor()
         assert anchor is not None
-        assert anchor[1] == target
+        assert composer._letter_edit.section_at_position(int(anchor[1])) == target
+        anchor_pos, anchor_y = int(anchor[1]), int(anchor[2])
 
         composer._recommendations_collapse_btn.click()
-        y = _wait_for_offset(qapp, get_y, -37)
-        assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
+        _wait_settle_done(qapp, composer)
+        y = _char_y(composer, anchor_pos, viewport)
+        assert abs(y - anchor_y) <= 2, (
+            f"collapse moved the anchor char to y={y} (bar={bar.value()})"
+        )
 
+        anchor2 = composer._scroll_anchor()
+        assert anchor2 is not None
+        assert isinstance(anchor2[1], int)
         composer._collapse_show.click()
-        y = _wait_for_offset(qapp, get_y, -37)
-        assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
+        _wait_settle_done(qapp, composer)
+        y = _char_y(composer, int(anchor2[1]), viewport)
+        assert abs(y - int(anchor2[2])) <= 2, (
+            f"expand moved the anchor char to y={y} (bar={bar.value()})"
+        )
     finally:
         scroll.close()
         scroll.deleteLater()
@@ -707,19 +730,19 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
         def get_y() -> int:
             return _section_y(composer, target, viewport)
 
-        # Natural top first (bar 0, no straddling row): toggling must not
-        # scroll. Done before the anchored checks because those run a
+        # Natural top first (bar 0, top above the editor): toggling must
+        # not scroll. Done before the anchored checks because those run a
         # settle loop for a few hundred ms, which would (correctly)
         # restore its anchor over a manual bar.setValue(0).
         assert bar.value() == 0
-        assert composer._scroll_anchor() is None
+        top_anchor = composer._scroll_anchor()
+        assert top_anchor is not None
+        assert top_anchor[1] is None, "above-editor bar anchor"
         composer._recommendations_collapse_btn.click()
-        QTest.qWait(600)
-        qapp.processEvents()
+        _wait_settle_done(qapp, composer)
         assert bar.value() == 0, f"collapse at natural top scrolled to {bar.value()}"
         composer._collapse_show.click()
-        QTest.qWait(600)
-        qapp.processEvents()
+        _wait_settle_done(qapp, composer)
         assert bar.value() == 0, f"expand at natural top scrolled to {bar.value()}"
         assert not composer.is_collapsed()
 
@@ -729,15 +752,25 @@ def test_response_page_collapse_preserves_the_anchor_offset_in_the_real_page(
         assert get_y() == -37
         anchor = composer._scroll_anchor()
         assert anchor is not None
-        assert anchor[1] == target
+        assert composer._letter_edit.section_at_position(int(anchor[1])) == target
+        anchor_pos, anchor_y = int(anchor[1]), int(anchor[2])
 
         composer._recommendations_collapse_btn.click()
-        y = _wait_for_offset(qapp, get_y, -37)
-        assert abs(y + 37) <= 2, f"collapse moved the anchor to y={y} (bar={bar.value()})"
+        _wait_settle_done(qapp, composer)
+        y = _char_y(composer, anchor_pos, viewport)
+        assert abs(y - anchor_y) <= 2, (
+            f"collapse moved the anchor char to y={y} (bar={bar.value()})"
+        )
 
+        anchor2 = composer._scroll_anchor()
+        assert anchor2 is not None
+        assert isinstance(anchor2[1], int)
         composer._collapse_show.click()
-        y = _wait_for_offset(qapp, get_y, -37)
-        assert abs(y + 37) <= 2, f"expand moved the anchor to y={y} (bar={bar.value()})"
+        _wait_settle_done(qapp, composer)
+        y = _char_y(composer, int(anchor2[1]), viewport)
+        assert abs(y - int(anchor2[2])) <= 2, (
+            f"expand moved the anchor char to y={y} (bar={bar.value()})"
+        )
     finally:
         view.close()
         view.deleteLater()
@@ -897,12 +930,19 @@ def test_non_scroll_click_does_not_cancel_the_anchor(qapp: Any) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    scroll, composer, bar, target, viewport = _mid_row_harness(qapp)
+    scroll, composer, bar, _target, viewport = _mid_row_harness(qapp)
     try:
+        anchor = composer._scroll_anchor()
+        assert anchor is not None
+        assert isinstance(anchor[1], int)
+        anchor_pos, anchor_y = int(anchor[1]), int(anchor[2])
         composer._recommendations_collapse_btn.click()
         QTest.mouseClick(composer._letter_edit.viewport(), Qt.MouseButton.LeftButton)
-        y = _wait_for_offset(qapp, lambda: _section_y(composer, target, viewport), -37)
-        assert abs(y + 37) <= 2, f"a plain click cancelled the anchor (y={y}, bar={bar.value()})"
+        _wait_settle_done(qapp, composer)
+        y = _char_y(composer, anchor_pos, viewport)
+        assert abs(y - anchor_y) <= 2, (
+            f"a plain click cancelled the anchor (y={y}, bar={bar.value()})"
+        )
     finally:
         scroll.close()
         scroll.deleteLater()
@@ -915,7 +955,6 @@ def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
     No row straddles the viewport top, so there is no anchor to restore:
     collapsing (and expanding again) must leave the scrollbar alone.
     """
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QScrollArea
 
     from ui.dataset.response_composer import ResponseComposer
@@ -947,18 +986,227 @@ def test_collapse_with_natural_top_keeps_the_scroll_position(qapp: Any) -> None:
         for _ in range(5):
             qapp.processEvents()
         bar = scroll.verticalScrollBar()
-        # Natural top: the first row starts below the viewport top.
-        assert composer._scroll_anchor() is None, "no row may straddle the viewport top"
+        # Natural top: the viewport top is above the editor, so the
+        # anchor is the bar-value anchor (dv-a2os).
+        natural_anchor = composer._scroll_anchor()
+        assert natural_anchor is not None
+        assert natural_anchor[1] is None
         value = bar.value()
         composer.set_collapsed(True)
-        QTest.qWait(400)
+        _wait_settle_done(qapp, composer)
         assert bar.value() == value, f"collapse moved the scroll from {value} to {bar.value()}"
         composer.set_collapsed(False)
-        QTest.qWait(400)
+        _wait_settle_done(qapp, composer)
         assert bar.value() == value, f"expand moved the scroll from {value} to {bar.value()}"
     finally:
         scroll.close()
         scroll.deleteLater()
+        qapp.processEvents()
+
+
+# -- Top-content anchoring in the old dead zones (dv-a2os) -------------------
+
+
+_LONG_HEADER = (
+    "Dear depositor,\n\n"
+    "Thank you for submitting this dataset for review. We have checked the "
+    "record against the repository guidelines and found a number of items "
+    "that need attention before the dataset can be published. The following "
+    "list describes each issue in turn, with a short explanation of what "
+    "we are asking you to change and why it matters for reuse.\n\n"
+    "Please work through the items below, revise the metadata and files "
+    "where requested, and then let us know once the changes are complete.\n\n"
+    "Items to address:"
+)
+
+
+def _bare_harness(qapp: Any) -> tuple[Any, Any, Any, Any]:
+    """Bare composer in a scroll area with a long multi-line header."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from ui.dataset.response_composer import ResponseComposer
+
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    composer = ResponseComposer()
+    composer.set_data(
+        _long_sections(),
+        ruleset={"response_header": _LONG_HEADER, "response_footer": "Thank you."},
+        title="A dataset",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    scroll.setWidget(composer)
+    scroll.resize(900, 520)
+    scroll.show()
+    for _ in range(5):
+        qapp.processEvents()
+    return scroll, composer, scroll.verticalScrollBar(), scroll.viewport()
+
+
+def _scroll_char_to(qapp: Any, composer: Any, bar: Any, viewport: Any, pos: int, y: int) -> None:
+    """Place document character ``pos`` at viewport ``y`` and let layout settle."""
+    from PySide6.QtTest import QTest
+
+    bar.setValue(bar.value() + _char_y(composer, pos, viewport) - y)
+    QTest.qWait(80)
+    qapp.processEvents()
+
+
+def _assert_toggle_preserves_anchor_char(qapp: Any, composer: Any, viewport: Any) -> None:
+    """Collapse then expand: the character at the top keeps its viewport y."""
+    anchor = composer._scroll_anchor()
+    assert anchor is not None, f"no document anchor: {anchor!r}"
+    assert isinstance(anchor[1], int), f"no document anchor: {anchor!r}"
+    pos, y = int(anchor[1]), int(anchor[2])
+    composer._recommendations_collapse_btn.click()
+    _wait_settle_done(qapp, composer)
+    after = _char_y(composer, pos, viewport)
+    assert abs(after - y) <= 2, f"collapse drifted the top char {y} -> {after}"
+    anchor2 = composer._scroll_anchor()
+    assert anchor2 is not None
+    assert isinstance(anchor2[1], int)
+    pos2, y2 = int(anchor2[1]), int(anchor2[2])
+    composer._collapse_show.click()
+    _wait_settle_done(qapp, composer)
+    after2 = _char_y(composer, pos2, viewport)
+    assert abs(after2 - y2) <= 2, f"expand drifted the top char {y2} -> {after2}"
+
+
+def test_collapse_preserves_the_top_char_inside_the_header(qapp: Any) -> None:
+    """Viewport top inside the letter header (above the first section).
+
+    The lead-line anchor returned None here, so the toggle kept the bar
+    value while the header rewrapped shorter above the top (dv-a2os,
+    measured −32 px at 1440x900 with a long header).
+    """
+    scroll, composer, bar, viewport = _bare_harness(qapp)
+    try:
+        # Top inside the header: first section's lead 120 px below the top.
+        bar.setValue(bar.value() + _section_y(composer, "s0", viewport) - 120)
+        _wait_ms(qapp, 80)
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_collapse_preserves_the_top_char_at_a_section_boundary_gap(qapp: Any) -> None:
+    """Viewport top in the margin gap just above a section's lead line.
+
+    On the old span test the previous section ended at −4 and this one
+    started at +2, so no section straddled the top and no anchor was
+    taken (dv-a2os, measured −128 px drift at a mid-letter gap).
+    """
+    scroll, composer, bar, viewport = _bare_harness(qapp)
+    try:
+        start = composer._letter_edit.section_start("s5")
+        assert start is not None
+        _scroll_char_to(qapp, composer, bar, viewport, int(start), 2)
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_collapse_preserves_a_deep_mid_section_top_char(qapp: Any) -> None:
+    """Viewport top deep inside a section's paragraph.
+
+    The lead-line anchor preserved the lead, but the top line drifts by
+    the rewrap between lead and top char (dv-a2os).
+    """
+    scroll, composer, bar, viewport = _bare_harness(qapp)
+    try:
+        end = composer._letter_edit.section_end("s7")
+        assert end is not None
+        # A character near the end of s7's paragraph: far below its lead.
+        _scroll_char_to(qapp, composer, bar, viewport, int(end) - 12, -37)
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_collapse_at_the_bottom_stays_pinned_to_the_bottom(qapp: Any) -> None:
+    """Scrolled fully down, a toggle keeps the bar at the new maximum."""
+    scroll, composer, bar, _viewport = _bare_harness(qapp)
+    try:
+        bar.setValue(bar.maximum())
+        _wait_ms(qapp, 80)
+        composer._recommendations_collapse_btn.click()
+        _wait_settle_done(qapp, composer)
+        assert bar.value() == bar.maximum(), "collapse unpinned the bottom"
+        composer._collapse_show.click()
+        _wait_settle_done(qapp, composer)
+        assert bar.value() == bar.maximum(), "expand unpinned the bottom"
+    finally:
+        scroll.close()
+        scroll.deleteLater()
+        qapp.processEvents()
+
+
+def test_response_page_collapse_preserves_top_char_in_header_and_gap(
+    qapp: Any, tmp_path: Any
+) -> None:
+    """The dead-zone anchors on the real Response page at 1440x900 (dv-a2os)."""
+    from PySide6.QtTest import QTest
+
+    from curation.config import Config
+    from ui.dataset import DatasetDetailView
+
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    view = DatasetDetailView(
+        cfg,
+        "doi:10.5072/FK2/ANCHORZONES",
+        "A dataset",
+        cached_metadata={"id": 1},
+        cached_inventory=[],
+    )
+    try:
+        view.resize(1440, 900)
+        view.show()
+        for _ in range(10):
+            qapp.processEvents()
+        view._show_response_page()
+        composer = view._response_composer
+        composer.set_data(
+            _long_sections(),
+            ruleset={"response_header": _LONG_HEADER, "response_footer": "Thank you."},
+            title="A dataset",
+            persistent_id="doi:10.5072/FK2/ANCHORZONES",
+        )
+        for _ in range(10):
+            qapp.processEvents()
+        QTest.qWait(250)
+        scroll = composer._scroll_area()
+        assert scroll is not None
+        assert scroll.objectName() == "DetailResponseScroll"
+        bar = scroll.verticalScrollBar()
+        viewport = scroll.viewport()
+
+        # Header zone: first section's lead 120 px below the top.
+        bar.setValue(bar.value() + _section_y(composer, "s0", viewport) - 120)
+        QTest.qWait(100)
+        qapp.processEvents()
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+
+        # Boundary gap: s5's lead character 2 px below the top.
+        start = composer._letter_edit.section_start("s5")
+        assert start is not None
+        _scroll_char_to(qapp, composer, bar, viewport, int(start), 2)
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+
+        # Deep in s7's paragraph.
+        end = composer._letter_edit.section_end("s7")
+        assert end is not None
+        _scroll_char_to(qapp, composer, bar, viewport, int(end) - 12, -37)
+        _assert_toggle_preserves_anchor_char(qapp, composer, viewport)
+    finally:
+        view.close()
+        view.deleteLater()
         qapp.processEvents()
 
 
