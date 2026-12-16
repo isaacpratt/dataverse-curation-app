@@ -6,7 +6,7 @@ audience: all
 
 # Release notes
 
-The authoritative list of releases, with every published asset and checksum, is [GitHub Releases](https://github.com/isaacpratt/dataverse-curation-app/releases). This page summarises the channels and the most recent changes; it does not replace the release pages.
+The authoritative list of releases, with every published asset and checksum, is [GitHub Releases](https://github.com/isaacpratt/dataverse-curation-app/releases). This page summarises the channels and the most recent changes; it does not replace the release pages. Each GitHub release carries the `CHANGELOG.md` section for its version as its description; the release workflow sets it from the promoted heading.
 
 ## Channels
 
