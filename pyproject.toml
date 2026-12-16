@@ -505,6 +505,8 @@ ignore_imports = [
     "tools.probes.probe_qt_warnings -> ui.widgets",
     "tools.probes.probe_response_cards -> ui.dataset",
     "tools.probes.probe_response_cards -> ui.theme",
+    "tools.probes.probe_response_anchor -> ui.dataset",
+    "tools.probes.probe_response_anchor -> ui.dataset.response_letter",
     "tools.probes.probe_response_composer -> ui.dataset",
     "tools.probes.probe_crawl_banner -> ui.main_window",
     "tools.probes.probe_queue_columns -> ui.main_window",

@@ -33,6 +33,13 @@ from PySide6.QtWidgets import (
 )
 
 from curation.response_draft import render_parts, render_response
+from ui.dataset.response_anchor import (
+    anchor_point_y,
+    capture_anchor,
+    doc_pos_y,
+    layout_signature,
+    restore_anchor,
+)
 from ui.dataset.response_arrows import ArrowOverlay
 from ui.dataset.response_findings import (
     CATEGORIES,
@@ -63,10 +70,12 @@ from ui.widgets import (
 
 #: Collapse re-anchor bounds (see ``_settle_anchor``). The reflow is
 #: deferred, so unchanged positions early on mean "not started": minimum
-#: polls, then until layout signatures stay stable (dv-qcjj).
+#: polls, then until layout signatures stay stable (dv-qcjj). The minimum
+#: also spans the transient frames right after the toggle, where widget
+#: geometry and document layout briefly disagree (dv-a2os).
 _SETTLE_ATTEMPTS = 90
-_SETTLE_MIN_POLLS = 12
-_SETTLE_STABLE_POLLS = 3
+_SETTLE_MIN_POLLS = 20
+_SETTLE_STABLE_POLLS = 4
 _SETTLE_INTERVAL_MS = 16
 
 #: Scroll keys: while an anchor settles, any of these cancels it at once
@@ -592,9 +601,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def set_collapsed(self, collapsed: bool) -> None:
         """Hide or show the recommendations column without moving the letter.
 
-        Hiding the column reflows the letter; the row at the viewport top
-        is re-anchored (dv-m2t8), or nothing moves when no row straddles
-        the top (dv-eyav). A user scroll cancels the anchor (dv-y1kg).
+        Hiding the column reflows the letter; the content at the viewport
+        top is re-anchored wherever that top falls (dv-a2os). A user
+        scroll cancels the anchor (dv-y1kg).
         """
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
@@ -615,10 +624,10 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
 
     def _settle_anchor(
         self,
-        anchor: tuple[Any, str, int],
+        anchor: tuple[Any, Any, int],
         generation: int,
         attempts: int,
-        previous: tuple[tuple[int, int], ...] | None = None,
+        previous: tuple[int, ...] | None = None,
         stable: int = 0,
         polls: int = 0,
     ) -> None:
@@ -643,7 +652,7 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             self._finish_anchor()
             return
         self._restore_scroll(anchor)
-        positions = self._section_positions()
+        positions = self._layout_signature(anchor)
         stable = stable + 1 if positions == previous else 0
         polls += 1
         if polls >= _SETTLE_MIN_POLLS and stable >= _SETTLE_STABLE_POLLS:
@@ -758,90 +767,27 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         span = self._section_span_in_viewport(section_id, viewport)
         return span[0] if span is not None else None
 
-    def _scroll_anchor(self) -> tuple[Any, str, int] | None:
-        """(scrollbar, section id, y) for the section at the viewport top.
+    def _scroll_anchor(self) -> tuple[Any, Any, int] | None:
+        """Anchor on the content at the viewport top (see ``response_anchor``)."""
+        return capture_anchor(self._letter_edit, self._sidebar_card, self._scroll_area())
 
-        Everything is measured in the viewport's coordinates. Only a section
-        that straddles the viewport top (``top <= 0 < bottom``) can be
-        re-anchored at it; a section that starts below the top is not an
-        anchor, or restoring would scroll the view down to it (dv-eyav).
-        The section's own viewport ``y`` is captured with it: a natural
-        scroll position almost never has the section exactly at y=0, and
-        restoring to 0 instead of the captured offset is itself the jump
-        (dv-qcjj).
-        """
-        area = self._scroll_area()
-        if area is None:
-            return None
-        viewport = area.viewport()
-        bar = area.verticalScrollBar()
-        best: tuple[Any, str, int] | None = None
-        best_y = 0
-        for section in self._sections:
-            if not section.get("included"):
-                continue
-            sid = str(section.get("id") or "")
-            span = self._section_span_in_viewport(sid, viewport)
-            if span is None:
-                continue
-            top, bottom = span
-            if top > 0 or bottom <= 0:
-                continue
-            if best is None or top < best_y:
-                best, best_y = (bar, sid, top), top
-        return best
+    def _doc_pos_y_in_viewport(self, position: int, viewport: QWidget) -> int | None:
+        """Return the viewport y of a document character position's line top."""
+        return doc_pos_y(self._letter_edit, position, viewport)
 
-    def _restore_scroll(self, anchor: tuple[Any, str, int]) -> None:
-        """Put the anchored section's lead line back at its captured offset.
+    def _anchor_point_y(
+        self, anchor: tuple[Any, Any, int], viewport: QWidget, bar: QScrollBar
+    ) -> int | None:
+        """Return the anchored point's current viewport y (None when not measurable)."""
+        return anchor_point_y(self._letter_edit, anchor, viewport)
 
-        The anchor straddled the viewport top when captured, so restoring
-        the same offset is correct above or below the top after reflow;
-        refusing below-top displaced by the growth (dv-r3x1), and y=0
-        displaced by the offset itself (dv-qcjj).
-        """
-        bar, section_id, offset = anchor
-        try:
-            area = self._scroll_area()
-            viewport = area.viewport() if area is not None else None
-            if viewport is None:
-                return
-            y = self._section_top_in_viewport(section_id, viewport)
-            if y is None:
-                return
-            delta = y - offset
-            if delta:
-                bar.setValue(max(0, bar.value() + delta))
-        except Exception:
-            pass
+    def _restore_scroll(self, anchor: tuple[Any, Any, int]) -> None:
+        """Put the anchored point back at its captured viewport offset."""
+        restore_anchor(self._letter_edit, anchor, self._scroll_area())
 
-    def _section_positions(self) -> tuple[tuple[int, int], ...]:
-        """Per-section ``(y in content coordinates, height)``.
-
-        A section's viewport y shifts with the scrollbar value, so the
-        scroll-independent position is ``y_viewport + scrollbar value``.
-        The settle loop compares these to see whether the reflow (the
-        unified editor re-wraps as one document) has settled. The trailing
-        entry is the scrollbar range: a range shrink can clamp the bar
-        after a restore, and that change must reset the settle loop's
-        stability count rather than read as "settled" (dv-qcjj).
-        """
-        area = self._scroll_area()
-        if area is None:
-            return ()
-        viewport = area.viewport()
-        bar = area.verticalScrollBar()
-        positions: list[tuple[int, int]] = []
-        for section in self._sections:
-            if not section.get("included"):
-                continue
-            sid = str(section.get("id") or "")
-            span = self._section_span_in_viewport(sid, viewport)
-            if span is None:
-                continue
-            top, bottom = span
-            positions.append((top + bar.value(), bottom - top))
-        positions.append((bar.maximum(), bar.pageStep()))
-        return tuple(positions)
+    def _layout_signature(self, anchor: tuple[Any, Any, int]) -> tuple[int, ...]:
+        """Return the settle loop's layout fingerprint for ``anchor``."""
+        return layout_signature(self._letter_edit, anchor, self._scroll_area())
 
     def is_collapsed(self) -> bool:
         return self._collapsed

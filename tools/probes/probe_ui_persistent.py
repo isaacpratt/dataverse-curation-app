@@ -506,23 +506,34 @@ def _response_section(sid: str) -> dict:
     }
 
 
-def _wait_for_offset(app, get_y, expected: int) -> int:
-    """Pump to quiescence until the measured y sits at ``expected``."""
+def _char_y(composer, position: int, viewport) -> int:
+    """Viewport y of a document character's line top."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextCursor
+
+    editor = composer._letter_edit
+    cursor = QTextCursor(editor.document())
+    cursor.setPosition(position)
+    rect = editor.cursorRect(cursor)
+    return int(editor.viewport().mapTo(viewport, QPoint(0, rect.y())).y())
+
+
+def _wait_settle_done(app, composer) -> None:
+    """Wait for the toggle's settle loop to disarm, then outlast any late frame.
+
+    Stopping as soon as the position looks right passes *during* the
+    settle loop (its polls restore every 16 ms) and can miss a drift
+    that lands after it exits (dv-a2os).
+    """
     from PySide6.QtTest import QTest
 
-    stable = 0
-    y = get_y()
     for _ in range(600):
+        if composer._anchor_bar is None:
+            break
         QTest.qWait(10)
         app.processEvents()
-        y = get_y()
-        if abs(y - expected) <= 2:
-            stable += 1
-            if stable >= 5:
-                break
-        else:
-            stable = 0
-    return y
+    QTest.qWait(400)
+    app.processEvents()
 
 
 def _check_response_anchor(app, view, report) -> None:
@@ -531,8 +542,9 @@ def _check_response_anchor(app, view, report) -> None:
     Measured on this real page composition (``DetailResponseScroll`` in
     the stacked pages, assessment card below the composer) with the real
     collapse/expand buttons. Base code (pre-fix) measured: mid-row
-    collapse y=-37 -> 0, expand y -> +112; fixed code restores y=-37 in
-    both directions and leaves natural top (bar 0) untouched.
+    collapse y=-37 -> 0, expand y -> +112; fixed code restores the
+    anchored character's offset in both directions and leaves natural
+    top (bar 0) untouched (dv-a2os).
     """
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
@@ -564,20 +576,20 @@ def _check_response_anchor(app, view, report) -> None:
     def _target_y() -> int:
         return composer._section_top_in_viewport(target, viewport)
 
-    # Natural top first: no straddling row, toggling must not scroll.
+    # Natural top first: the top is above the editor, so the anchor is
+    # the bar-value anchor; toggling must not scroll (dv-a2os).
     assert bar.value() == 0
+    natural_anchor = composer._scroll_anchor()
     report.check(
-        composer._scroll_anchor() is None,
-        "natural top has no anchor row",
-        f"bar={bar.value()}",
+        natural_anchor is not None and natural_anchor[1] is None,
+        "natural top has the above-editor bar anchor",
+        f"bar={bar.value()} anchor={natural_anchor!r}",
     )
     composer._recommendations_collapse_btn.click()
-    QTest.qWait(600)
-    app.processEvents()
+    _wait_settle_done(app, composer)
     report.check(bar.value() == 0, "collapse at natural top keeps bar=0", f"bar={bar.value()}")
     composer._collapse_show.click()
-    QTest.qWait(600)
-    app.processEvents()
+    _wait_settle_done(app, composer)
     report.check(
         bar.value() == 0 and not composer.is_collapsed(),
         "expand at natural top keeps bar=0",
@@ -592,24 +604,35 @@ def _check_response_anchor(app, view, report) -> None:
     before = bar.value()
     anchor = composer._scroll_anchor()
     report.check(
-        y0 == -37 and anchor is not None and anchor[1] == target,
+        y0 == -37
+        and anchor is not None
+        and isinstance(anchor[1], int)
+        and composer._letter_edit.section_at_position(int(anchor[1])) == target,
         "mid-section anchor captured at y=-37",
         f"y={y0} bar={before}",
     )
+    assert anchor is not None
+    assert isinstance(anchor[1], int)
+    anchor_pos, anchor_y = int(anchor[1]), int(anchor[2])
     composer._recommendations_collapse_btn.click()
-    y = _wait_for_offset(app, _target_y, -37)
+    _wait_settle_done(app, composer)
+    y = _char_y(composer, anchor_pos, viewport)
     report.check(
-        abs(y + 37) <= 2,
-        "collapse preserves the mid-row offset",
-        f"bar {before}->{bar.value()} y {y0}->{y}",
+        abs(y - anchor_y) <= 2,
+        "collapse preserves the anchored char offset",
+        f"bar {before}->{bar.value()} charY {anchor_y}->{y} leadY={_target_y()}",
     )
     collapsed_bar = bar.value()
+    anchor2 = composer._scroll_anchor()
+    assert anchor2 is not None
+    assert isinstance(anchor2[1], int)
     composer._collapse_show.click()
-    y = _wait_for_offset(app, _target_y, -37)
+    _wait_settle_done(app, composer)
+    y = _char_y(composer, int(anchor2[1]), viewport)
     report.check(
-        abs(y + 37) <= 2,
-        "expand preserves the mid-row offset",
-        f"bar {collapsed_bar}->{bar.value()} y -37->{y}",
+        abs(y - int(anchor2[2])) <= 2,
+        "expand preserves the anchored char offset",
+        f"bar {collapsed_bar}->{bar.value()} charY {int(anchor2[2])}->{y}",
     )
 
     # User wheel scroll during the settle window cancels the anchor
@@ -618,7 +641,7 @@ def _check_response_anchor(app, view, report) -> None:
     from PySide6.QtGui import QWheelEvent
     from PySide6.QtWidgets import QApplication
 
-    QTest.qWait(600)  # let the expand settle loop finish first
+    _wait_settle_done(app, composer)  # expand settle already finished; harmless
     app.processEvents()
     bar.setValue(bar.value() + _target_y() + 37)
     QTest.qWait(100)
