@@ -291,6 +291,20 @@ jobs:
           gh release upload "$env:TAG" dist/releases/SHA256SUMS.txt --clobber
           if ($LASTEXITCODE -ne 0) { throw "attaching SHA256SUMS.txt failed ($LASTEXITCODE)" }
 
+      # The release body is the curated CHANGELOG section for this version
+      # (the promote step renamed [Unreleased] to [VERSION] - date before
+      # the tag was pushed). Set it on the draft here; the publish step
+      # below is still the only step that makes the release public.
+      - name: Set release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run python tools/build/extract_release_notes.py "$env:VERSION" --output release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw "extracting release notes for $env:VERSION failed ($LASTEXITCODE)" }
+          gh release edit "$env:TAG" --notes-file release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw "setting the release notes failed ($LASTEXITCODE)" }
+
       # The only step that makes the release public, and it runs after every
       # asset is attached. A prerelease tag marks it as a pre-release too.
       - name: Publish the draft
