@@ -2,9 +2,11 @@
 
 The updater is stubbed at the module boundary (no network, no velopack
 import): one pass with the feed up-to-date, one pass with an update
-already downloaded and pending a restart. Both pass must find the same
-card, the same one button, and nothing that clips at 960 px wide. The
-scene is captured to PNG for the release notes.
+already downloaded and pending a restart, and one pass with a changelog
+outcome carrying a prerelease release (heading, date, body) instead of
+the empty state. Every pass must find the same card, the same one
+button, and nothing that clips at 960 px wide. The scene is captured to
+PNG for the release notes.
 
 Run: python tools/probes/probe_about_updates.py
 """
@@ -108,6 +110,55 @@ def main() -> int:
     save_artifact(pane2, "about-updates-pending.png")
     pane.close()
     pane2.close()
+
+    # Third pass: the changelog renders a prerelease release (with body)
+    # instead of the empty-state string, at the same 960 px width.
+    pane3 = AboutPane()
+    pane3._on_changelog_loaded(
+        {
+            "status": "fresh",
+            "fetched_at": int(time.time()),
+            "releases": [
+                {
+                    "version": "v0.2.0-rc.2",
+                    "title": "v0.2.0-rc.2",
+                    "published": "2026-12-14",
+                    "body": "Release candidate with the response composer.",
+                    "url": "https://github.com/isaacpratt/dataverse-curation-app/releases",
+                },
+                {
+                    "version": "v0.2.0-rc.1",
+                    "title": "v0.2.0-rc.1",
+                    "published": "2026-11-17",
+                    "body": "First release candidate.",
+                    "url": "https://github.com/isaacpratt/dataverse-curation-app/releases",
+                },
+            ],
+        }
+    )
+    pane3.resize(960, pane3.sizeHint().height() or 700)
+    pane3.show()
+    for _ in range(10):
+        app.processEvents()
+
+    changelog_text = pane3._changelog.toPlainText()
+    report.check("v0.2.0-rc.2" in changelog_text, "the prerelease heading renders")
+    report.check("2026-12-14" in changelog_text, "the prerelease date renders")
+    report.check(
+        "Release candidate with the response composer." in changelog_text,
+        "the prerelease body renders",
+    )
+    report.check(
+        "No releases have been published yet." not in changelog_text,
+        "the empty-state string is not shown while prereleases exist",
+    )
+    edge3 = _right_most_edge(pane3)
+    report.check(
+        edge3 <= 960, "nothing clipped at 960 px wide (changelog)", f"rightmost {edge3:.0f} px"
+    )
+
+    save_artifact(pane3, "about-updates-changelog.png")
+    pane3.close()
     return report.finish()
 
 

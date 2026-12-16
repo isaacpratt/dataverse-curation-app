@@ -49,6 +49,39 @@ def test_changelog_renders_release_notes(win):
     assert "Response composer" in shown
 
 
+def test_changelog_renders_a_prerelease_release(win):
+    pane = _pane(win)
+    pane._on_changelog_loaded(
+        {
+            "status": "fresh",
+            "fetched_at": 1000,
+            "releases": [
+                {
+                    "version": "v0.2.0-rc.2",
+                    "title": "v0.2.0-rc.2",
+                    "published": "2026-12-14",
+                    "body": "Release candidate with the response composer.",
+                    "url": RELEASES_URL,
+                },
+                {
+                    "version": "v0.2.0-rc.1",
+                    "title": "v0.2.0-rc.1",
+                    "published": "2026-11-17",
+                    "body": "First release candidate.",
+                    "url": RELEASES_URL,
+                },
+            ],
+        }
+    )
+    shown = pane._changelog.toPlainText()
+    assert "v0.2.0-rc.2" in shown
+    assert "2026-12-14" in shown
+    assert "response composer" in shown
+    assert "v0.2.0-rc.1" in shown
+    assert "2026-11-17" in shown
+    assert shown.index("v0.2.0-rc.2") < shown.index("v0.2.0-rc.1")
+
+
 def test_changelog_offline_state_is_graceful(win):
     pane = _pane(win)
     pane._on_changelog_loaded({"status": "unavailable", "releases": [], "fetched_at": None})
