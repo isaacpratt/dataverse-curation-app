@@ -187,12 +187,12 @@ def test_theme_toggle_persists_immediately_and_survives_readback(pane, qapp, tmp
 
     path = tmp_path / "config.json"
     pane._config.source_path = path
-    pane.theme_toggle.setChecked(True)
+    pane._theme_buttons["dark"].setChecked(True)
     _flush(pane, qapp)
     assert pane._config.app.theme_mode == "dark"
     reloaded = Config.load(path)
     assert reloaded.app.theme_mode == "dark"
-    pane.theme_toggle.setChecked(False)
+    pane._theme_buttons["light"].setChecked(True)
     _flush(pane, qapp)
     assert Config.load(path).app.theme_mode == "light"
 
@@ -266,7 +266,7 @@ def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch)
         keyring.delay = 2.0  # a regressed full save blows the timing budget
 
         start = time.perf_counter()
-        pane.theme_toggle.setChecked(True)
+        pane._theme_buttons["dark"].setChecked(True)
         elapsed_ms = (time.perf_counter() - start) * 1000
 
         assert keyring.set_calls == 0, "theme-only save touched the credential store"
@@ -285,7 +285,7 @@ def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch)
 
         _settle()
         assert theme_mod.ACTIVE_THEME == "dark"
-        pane.theme_toggle.setChecked(False)  # restore light (and its fade)
+        pane._theme_buttons["light"].setChecked(True)  # restore light (and its fade)
         _settle()
         assert theme_mod.ACTIVE_THEME == "light"
     finally:
@@ -484,7 +484,7 @@ def test_theme_toggle_does_not_close_the_settings_pane(window, monkeypatch, tmp_
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     monkeypatch.setattr(win._dashboard, "reload", lambda: None)
 
-    pane.theme_toggle.setChecked(True)
+    pane._theme_buttons["dark"].setChecked(True)
 
     assert win._content_role() == "settings", "theme toggle closed the Settings pane"
     assert pane._config.app.theme_mode == "dark"

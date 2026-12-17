@@ -367,22 +367,24 @@ def test_log_highlighter_resolves_colours_from_live_roles(qapp, monkeypatch):
 # -- item 7: the theme switch -------------------------------------------------
 
 
-def test_settings_uses_one_light_dark_switch(win, monkeypatch):
+def test_settings_uses_a_segmented_light_dark_system_control(win, monkeypatch):
     from ui.settings_dialog import SettingsPane
-    from ui.widgets import ToggleSwitch
 
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     pane = win._ensure_settings()
-    # The toggle autosaves now (dv-l8wf): keep the real config.json out.
+    # Changing the control autosaves now (dv-l8wf): keep the real config.json out.
     monkeypatch.setattr(pane._config, "save", lambda *a, **k: None)
-    assert isinstance(pane.theme_toggle, ToggleSwitch)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
-    original = pane.theme_toggle.isChecked()
-    pane.theme_toggle.setChecked(not original)
-    assert pane._config.app.theme_mode in ("light", "dark")
-    # Toggling back autosaves the restore; nothing dirty is left behind.
-    pane.theme_toggle.setChecked(original)
+    original = pane._config.app.theme_mode
+    pane._theme_buttons["dark"].setChecked(True)
+    assert pane._config.app.theme_mode == "dark"
+    pane._theme_buttons["light"].setChecked(True)
+    assert pane._config.app.theme_mode == "light"
+    pane._theme_buttons["system"].setChecked(True)
+    assert pane._config.app.theme_mode == "auto"
+    # Restoring the original mode autosaves; nothing dirty is left behind.
+    pane._theme_buttons["system" if original == "auto" else original].setChecked(True)
     pane._flush_autosave()
     assert not pane.has_unsaved_changes()
 
@@ -390,18 +392,37 @@ def test_settings_uses_one_light_dark_switch(win, monkeypatch):
 # -- item 8: no forced page scrollbar on General -----------------------------
 
 
-def test_settings_general_fits_without_a_page_scrollbar(win, qapp):
+def test_settings_pages_do_not_force_a_page_scrollbar(win, qapp):
     # The shared window is resized by geometry tests; fix a standard size so
     # this measures the layout, not whatever the previous test left behind.
-    win.resize(1320, 900)
+    # dv-ub0: no Settings page forces a page scrollbar. The Connection page
+    # is a long form by design since the Diagnostics consolidation
+    # (dv-9a40), so the check needs a viewport that fits it.
+    win.resize(1320, 1280)
     win._show_pane("settings")
-    for _ in range(10):
-        qapp.processEvents()
     scroll = win._settings_page
-    assert scroll.verticalScrollBar().maximum() == 0, (
-        f"Settings forces a page scrollbar: viewport {scroll.viewport().height()}, "
-        f"pane {win._settings.sizeHint().height()}"
-    )
+    for page in ("connection", "libraries", "help", "about"):
+        win._settings.select_page(page)
+        for _ in range(10):
+            qapp.processEvents()
+        assert scroll.verticalScrollBar().maximum() == 0, (
+            f"Settings > {page} forces a page scrollbar: "
+            f"viewport {scroll.viewport().height()}, pane {win._settings.sizeHint().height()}"
+        )
+
+
+def test_settings_pane_size_hint_tracks_the_current_page(win, qapp):
+    """A QStackedWidget reports its tallest page; the pane must not (dv-9a40)."""
+    win._show_pane("settings")
+    hints = {}
+    for page in ("connection", "libraries", "help", "about"):
+        win._settings.select_page(page)
+        for _ in range(5):
+            qapp.processEvents()
+        hints[page] = win._settings.sizeHint().height()
+    assert hints["libraries"] < hints["connection"]
+    assert hints["help"] < hints["connection"]
+    assert hints["about"] < hints["connection"]
 
 
 # -- 2026-12-02 UI polish batch ------------------------------------------------

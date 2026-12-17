@@ -60,21 +60,19 @@ def test_identity_value_takes_the_form_field_width(qapp, tmp_path, monkeypatch):
         pane.deleteLater()
 
 
-def test_theme_controls_live_on_the_general_tab(win):
-    """One light/dark switch on General, no dropdown or auto checkbox."""
-    from PySide6.QtWidgets import QTabWidget
-
-    from ui.widgets import ToggleSwitch
+def test_theme_controls_live_on_the_connection_tab(win):
+    """Light/Dark/System segmented control on Connection, no dropdown."""
+    from PySide6.QtWidgets import QPushButton, QTabWidget
 
     pane = win._ensure_settings()
     tab_widgets = pane.findChildren(QTabWidget)
     assert tab_widgets, "settings has a tab widget"
     labels = [tab_widgets[0].tabText(i) for i in range(tab_widgets[0].count())]
     assert "Appearance" not in labels, labels
-    general_index = labels.index("General")
-    general_page = tab_widgets[0].widget(general_index)
-    assert pane.theme_toggle in general_page.findChildren(ToggleSwitch)
-    # The old dropdown + auto checkbox are gone (2026-11-25).
+    connection_index = labels.index("Connection")
+    connection_page = tab_widgets[0].widget(connection_index)
+    for mode in ("light", "dark", "system"):
+        assert pane._theme_buttons[mode] in connection_page.findChildren(QPushButton)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
 
@@ -173,17 +171,18 @@ def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, mo
     try:
         labels = [pane._nav.item(i).text() for i in range(pane._nav.count())]
         assert labels == [
-            "General",
-            "Extensions",
-            "Diagnostics",
+            "Connection",
+            "Libraries",
             "Help",
             "About",
         ], labels
         # The tab bar is hidden: the list is the one tab strip.
         assert not pane._tabs.tabBar().isVisible()
         # Selecting an entry swaps the page.
-        pane.select_page("diagnostics")
-        assert pane._tabs.currentWidget() is pane._diag_page
+        pane.select_page("diagnostics")  # legacy alias → connection
+        assert pane._tabs.currentWidget() is pane._tabs.widget(0)
+        pane.select_page("general")  # legacy alias → connection
+        assert pane._tabs.currentWidget() is pane._tabs.widget(0)
         pane.select_page("about")
         assert pane._tabs.currentWidget() is pane._about_page
     finally:
@@ -213,8 +212,8 @@ def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch)
         pane.deleteLater()
 
 
-def test_identity_rows_live_on_the_diagnostics_page(qapp, tmp_path, monkeypatch):
-    """The signed-in user moved off General (dv-cjf2)."""
+def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
+    """The signed-in user block moved under Test connection (dv-9a40)."""
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
@@ -223,11 +222,11 @@ def test_identity_rows_live_on_the_diagnostics_page(qapp, tmp_path, monkeypatch)
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
-        assert pane._user_affil.parentWidget() is pane._diag_page
-        general = pane._tabs.widget(0)
-        assert pane._user_affil.parentWidget() is not general
-        # The environment facts moved here too.
-        assert pane._diag_text.parentWidget() is pane._diag_page
+        connection_page = pane._tabs.widget(0)
+        assert pane._user_affil.parentWidget() is connection_page
+        # The environment dump is gone; Diagnostics no longer exists.
+        assert not hasattr(pane, "_diag_page")
+        assert not hasattr(pane, "_diag_text")
     finally:
         pane.close()
         pane.deleteLater()

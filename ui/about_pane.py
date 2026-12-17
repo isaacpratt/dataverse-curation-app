@@ -1,10 +1,10 @@
-"""About pane: app identity, release notes and the update check.
+"""About pane: app identity, release notes, updates and support links.
 
 About is a Settings page (dv-mqts): no Back button - Settings owns the
-navigation - and no environment block, because the diagnostics moved to
-Settings -> Diagnostics (dv-cjf2). The static blurb is replaced by the
-project's published releases (``ui/release_notes.py``), so the pane shows
-what shipped without a second copy of ``CHANGELOG.md`` that could drift.
+navigation. The old environment dump became a live "Copy support bundle"
+action (dv-9a40), regenerated at click time without the API token; the
+Releases feed (``ui/release_notes.py``) shows what shipped without a
+second copy of ``CHANGELOG.md`` that could drift.
 """
 
 from typing import Any, ClassVar
@@ -21,15 +21,19 @@ from PySide6.QtWidgets import (
 )
 
 from ui.i18n import t
-from ui.links import RELEASES_URL
+from ui.links import ISSUES_URL, RELEASES_URL, SOURCE_URL
+from ui.support_bundle import build_support_bundle, tilde_path
 from ui.theme import (
     ACTIVE_THEME,
     TEXT_SUBTLE,
     transparent_surface_qss,
 )
 from ui.widgets import (
+    TimerOwnerMixin,
+    ToggleSwitch,
     make_action_button,
     make_body_label,
+    make_caption_label,
     make_icon_button,
     make_page_heading,
     make_progress_bar,
@@ -47,102 +51,30 @@ def _app_version() -> str:
         return "0.1.0"
 
 
-def _platform_text() -> str:
-    """OS version without ``platform.platform()``'s ``cmd /c ver`` subprocess.
-
-    ``platform.platform()`` shells out twice on Windows (~110 ms), which used
-    to sit on the startup path; ``sys.getwindowsversion()`` answers locally.
-    """
-    import sys as _sys
+def _paths_caption() -> str:
+    """Return the ~-shorthand config/workspace paths shown under the title."""
+    import json
+    from pathlib import Path
 
     try:
-        if _sys.platform == "win32":
-            v = _sys.getwindowsversion()
-            return t("about.diag.windows", major=v.major, minor=v.minor, build=v.build)
-        import platform as _platform
+        from curation.config import resolve_config_path
 
-        return f"{_platform.system()} {_platform.release()}"
+        config_path = resolve_config_path(None)
     except Exception:
-        return t("common.unknown")
-
-
-def _build_provenance() -> tuple[str, str]:
-    """(git sha, uv.lock hash) for a support request; 'dev'/'unknown' in dev."""
-    import hashlib as _hashlib
-    import json as _json
-    import subprocess as _subprocess
-    import sys as _sys
-    from pathlib import Path as _Path
-
-    repo_root = _Path(__file__).resolve().parent.parent
-    if getattr(_sys, "frozen", False):
-        for candidate in (
-            _Path(_sys.executable).parent / "build_info.json",
-            _Path(_sys.executable).parent.parent / "build_info.json",
-        ):
-            try:
-                info = _json.loads(candidate.read_text(encoding="utf-8"))
-                return str(info.get("git_sha", "unknown")), str(info.get("lock_hash", "unknown"))
-            except Exception:
-                continue
-        return "unknown", "unknown"
-    sha = "dev"
+        config_path = Path("config.json")
+    workspace = ""
     try:
-        out = _subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=str(repo_root),
-            stderr=_subprocess.DEVNULL,
-            timeout=5,
-        )
-        sha = out.decode().strip() or "dev"
+        data = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        workspace = str((data.get("app") or {}).get("workspace") or "")
     except Exception:
-        pass
-    lock_hash = "unknown"
-    try:
-        lock_hash = _hashlib.sha256((repo_root / "uv.lock").read_bytes()).hexdigest()[:12]
-    except Exception:
-        pass
-    return sha, lock_hash
+        workspace = ""
+    config_shown = tilde_path(config_path)
+    if workspace:
+        return t("about.paths_both", config=config_shown, workspace=tilde_path(workspace))
+    return t("about.paths_config_only", config=config_shown)
 
 
-def _diag_text() -> str:
-    """Environment facts for a support request — never the API token."""
-    import sys as _sys
-
-    try:
-        from PySide6 import __version__ as _qt_version
-    except Exception:
-        _qt_version = "unknown"
-    install = t("about.diag.frozen") if getattr(_sys, "frozen", False) else t("about.diag.source")
-    lines = [
-        t("about.diag.version", value=_app_version()),
-        t("about.diag.python", value=_sys.version.split()[0]),
-        t("about.diag.qt", value=_qt_version),
-        t("about.diag.platform", value=_platform_text()),
-        t("about.diag.install", value=install),
-    ]
-    sha, lock_hash = _build_provenance()
-    lines.append(t("about.diag.commit", value=sha))
-    lines.append(t("about.diag.lock_hash", value=lock_hash))
-    try:
-        from curation.config import Config
-
-        cfg = Config.load(None)
-        lines.append(t("about.diag.workspace", value=cfg.app.workspace))
-        lines.append(t("about.diag.base_url", value=cfg.dataverse.base_url))
-        token = (cfg.dataverse.api_token or "").strip()
-        lines.append(
-            t(
-                "about.diag.api_token",
-                value=t("about.diag.set") if token else t("about.diag.not_set"),
-            )
-        )
-    except Exception:
-        lines.append(t("about.diag.config_unavailable"))
-    return "\n".join(lines)
-
-
-class AboutPane(QWidget):
+class AboutPane(TimerOwnerMixin, QWidget):
     """App identity, the release changelog and the update check."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -212,7 +144,14 @@ class AboutPane(QWidget):
         mark.setStyleSheet(transparent_surface_qss("DocentMark", theme=ACTIVE_THEME))
         mark.setFixedWidth(64)
         head_row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
-        head_row.addWidget(title, 1)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
+        paths_label = make_caption_label(_paths_caption())
+        paths_label.setObjectName("CaptionSM")
+        title_col.addWidget(paths_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        head_row.addLayout(title_col, 1)
         body.addLayout(head_row)
 
         body.addWidget(self._build_changelog_section(), 1)
@@ -227,7 +166,41 @@ class AboutPane(QWidget):
         except Exception:
             pass
         outer.addWidget(card)
+        footer = make_caption_label(t("about.footer"))
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(footer)
         outer.addStretch(1)
+
+    def _restore_bundle_button(self, text: str) -> None:
+        try:
+            self._bundle_button.setText(text)
+        except RuntimeError:
+            pass
+
+    def _on_copy_bundle(self) -> None:
+        """Copy the support bundle, rebuilt from live state at click time."""
+        from PySide6.QtGui import QGuiApplication
+
+        try:
+            bundle = build_support_bundle(None)
+        except Exception:
+            bundle = ""
+        if bundle:
+            try:
+                QGuiApplication.clipboard().setText(bundle)
+            except Exception:
+                pass
+        original = t("help.support_bundle")
+        self._bundle_button.setText(t("help.support_copied"))
+        self._owned_timer(1500, lambda: self._restore_bundle_button(original))
+
+    def _on_auto_check_toggled(self, checked: bool) -> None:
+        try:
+            import ui.updater as _updater
+
+            _updater.set_auto_check_enabled(bool(checked))
+        except Exception:
+            pass
 
     # -- Changelog -----------------------------------------------------
 
@@ -371,8 +344,42 @@ class AboutPane(QWidget):
         self._update_button = make_action_button(t("about.updates.check_now"), kind="primary")
         self._update_button.clicked.connect(self._on_update_button)
         row.addWidget(self._update_button)
+        # Support actions live beside the update action (dv-9a40): the
+        # bundle is built at click time, so what you copy is what is true now.
+        self._bundle_button = make_action_button(t("help.support_bundle"), kind="secondary")
+        self._bundle_button.setToolTip(t("help.support_bundle_tip"))
+        self._bundle_button.clicked.connect(self._on_copy_bundle)
+        row.addWidget(self._bundle_button)
+        source_btn = make_action_button(t("about.source"), kind="secondary")
+        set_icon(source_btn, "open_external")
+        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
+        row.addWidget(source_btn)
+        issue_btn = make_action_button(t("about.report_issue"), kind="secondary")
+        set_icon(issue_btn, "open_external")
+        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
+        row.addWidget(issue_btn)
         row.addStretch(1)
         layout.addLayout(row)
+
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(8)
+        auto_row.setContentsMargins(0, 0, 0, 0)
+        self._auto_check = ToggleSwitch()
+        self._auto_check.setAccessibleName(t("about.updates.check_automatically"))
+        self._auto_check.setToolTip(t("about.updates.check_automatically_tip"))
+        try:
+            import ui.updater as _updater
+
+            self._auto_check.setChecked(_updater.auto_check_enabled())
+        except Exception:
+            self._auto_check.setChecked(True)
+        self._auto_check.toggled.connect(self._on_auto_check_toggled)
+        auto_label = QLabel(t("about.updates.check_automatically"))
+        auto_label.setObjectName("BodySM")
+        auto_row.addWidget(self._auto_check)
+        auto_row.addWidget(auto_label)
+        auto_row.addStretch(1)
+        layout.addLayout(auto_row)
 
         try:
             _updater.bus().stateChanged.connect(self._refresh_update_ui)
