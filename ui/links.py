@@ -9,3 +9,5 @@ from engine.feed import REPO_URL
 
 DOCS_URL = "https://isaacpratt.github.io/dataverse-curation-app/"
 RELEASES_URL = f"{REPO_URL}/releases"
+SOURCE_URL = REPO_URL
+ISSUES_URL = f"{REPO_URL}/issues/new"

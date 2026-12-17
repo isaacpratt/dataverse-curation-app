@@ -383,3 +383,14 @@ def test_pending_restart_uses_the_downloaded_asset(monkeypatch: pytest.MonkeyPat
 
     assert updater.apply_update_on_restart(manager, info) is True
     assert manager.apply_calls == 1
+
+
+def test_auto_check_defaults_on(tmp_path):
+    assert updater.auto_check_enabled(workspace=tmp_path) is True
+
+
+def test_auto_check_opt_out_roundtrip(tmp_path):
+    updater.set_auto_check_enabled(False, workspace=tmp_path)
+    assert updater.auto_check_enabled(workspace=tmp_path) is False
+    updater.set_auto_check_enabled(True, workspace=tmp_path)
+    assert updater.auto_check_enabled(workspace=tmp_path) is True

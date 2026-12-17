@@ -46,6 +46,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -420,6 +421,33 @@ class _CaptionButton(QPushButton):
         self._apply_icon()
 
 
+class _UpdateBadge(QLabel):
+    """A small accent dot over the Settings gear when an update is pending.
+
+    Painted, not styled: the dot is part of the nav button it sits on, and
+    its fill is the theme's STATE_ERROR_GRAPHIC role, so no palette hex or
+    sheet lives in the view.
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedSize(10, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        from ui.theme import role
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(role("STATE_ERROR_GRAPHIC")))
+            painter.drawEllipse(0, 0, self.width() - 1, self.height() - 1)
+        finally:
+            painter.end()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -502,6 +530,11 @@ class MainWindow(QMainWindow):
         self._nav_settings.setAccessibleName(t("main.nav.settings"))
         self._nav_settings.toggled.connect(self._on_settings_toggled)
         nav_lay.addWidget(self._nav_settings)
+        # Pending-update dot on the gear. Cleared when the user opens
+        # About; re-armed on the next launch while an update stays pending.
+        self._update_badge_cleared = False
+        self._settings_badge = _UpdateBadge(self._nav_settings)
+        self._settings_badge.move(22, 1)
 
         self._nav_requirements = AppButton("", kind="nav", size=None)
         self._nav_requirements.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -659,6 +692,17 @@ class MainWindow(QMainWindow):
         # "Auto" used to read the OS once, when Settings was saved. Qt can
         # report changes live, so follow them while the mode is auto.
         self._install_os_theme_watcher()
+
+        # Update badge on the Settings gear: visible from launch while an
+        # update stays pending, re-armed after every restart, and hidden
+        # for the rest of the session once the user opens About.
+        try:
+            from ui import updater
+
+            updater.bus().stateChanged.connect(lambda *_args: self._sync_update_badge())
+        except Exception:
+            pass
+        self._sync_update_badge()
 
     def _install_os_theme_watcher(self) -> None:
         """Follow the OS colour scheme while the configured mode is auto."""
@@ -1183,6 +1227,29 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _pending_update_version(self) -> str | None:
+        try:
+            from ui import updater
+
+            return updater.pending_version()
+        except Exception:
+            return None
+
+    def _sync_update_badge(self) -> None:
+        """Show the gear dot while an update waits and the user has not seen About."""
+        badge = getattr(self, "_settings_badge", None)
+        if badge is None:
+            return
+        pending = self._pending_update_version()
+        badge.setVisible(bool(pending) and not getattr(self, "_update_badge_cleared", False))
+
+    def _clear_update_badge(self) -> None:
+        """User opened About: hide the dot for the rest of this session."""
+        self._update_badge_cleared = True
+        badge = getattr(self, "_settings_badge", None)
+        if badge is not None:
+            badge.hide()
+
     def _can_leave_settings(self) -> bool:
         """Guard every exit from a dirty Settings pane."""
         if self._content_role() != "settings":
@@ -1207,6 +1274,8 @@ class MainWindow(QMainWindow):
                 self._refresh_nav_state()
                 return False
             if name in ("settings", "about", "help"):
+                if name == "about":
+                    self._clear_update_badge()
                 self._open_settings_page(name, role)
             elif name == "log":
                 self._open_log_page(role)

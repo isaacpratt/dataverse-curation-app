@@ -93,7 +93,6 @@
       "all_releases": "All releases",
       "all_releases_tip": "Open the GitHub releases page in your browser"
     },
-    "diagnostics": "Diagnostics",
     "updates": {
       "title": "Updates",
       "check_now": "Check for updates",
@@ -114,29 +113,15 @@
       "downloading": "Downloading v{version}… {percent}%",
       "ready": "v{version} is downloaded — it installs when you restart.",
       "restart_now": "Restart and install v{version}",
-      "check_failed_download": "Download didn't finish — try again later."
+      "check_failed_download": "Download didn't finish — try again later.",
+      "check_automatically": "Check automatically",
+      "check_automatically_tip": "Check for updates automatically once a day (network required)."
     },
-    "copy": "Copy diagnostics",
-    "copied": "Copied ✓",
-    "copy_tip": "Version + environment facts for a support request (never the API token)",
-    "diag": {
-      "version": "version: {value}",
-      "python": "python: {value}",
-      "qt": "qt: {value}",
-      "platform": "platform: {value}",
-      "install": "install: {value}",
-      "workspace": "workspace: {value}",
-      "base_url": "base url: {value}",
-      "api_token": "api token: {value}",
-      "commit": "commit: {value}",
-      "lock_hash": "uv.lock hash: {value}",
-      "set": "set",
-      "not_set": "not set",
-      "config_unavailable": "config: unavailable",
-      "frozen": "frozen",
-      "source": "source",
-      "windows": "Windows {major}.{minor}.{build}"
-    }
+    "source": "Source",
+    "report_issue": "Report an issue",
+    "footer": "Free software (MIT). No telemetry — the app contacts only your Dataverse, and GitHub for release notes and updates.",
+    "paths_both": "Config: {config}  ·  Workspace: {workspace}",
+    "paths_config_only": "Config: {config}"
   },
   "dialogs": {
     "technical_details": "Technical details",
@@ -161,8 +146,29 @@
     "open_docs_tip": "Open the published guide in your browser",
     "troubleshooting": "Troubleshooting",
     "troubleshooting_tip": "Fixes for the problems curators hit most often",
-    "release_notes": "Release notes",
-    "release_notes_tip": "What changed in each published version"
+    "support_bundle": "Copy support bundle",
+    "support_bundle_tip": "Version, environment, connection and library status, plus the last log lines - never your API token. Paste it into a support request.",
+    "support_copied": "Copied ✓",
+    "bundle_header": "Dataverse Docent support bundle",
+    "bundle_version": "version: {value}",
+    "bundle_python": "python: {value}",
+    "bundle_qt": "qt: {value}",
+    "bundle_platform": "platform: {value}",
+    "bundle_install": "install: {value}",
+    "bundle_commit": "commit: {value}",
+    "bundle_lock_hash": "uv.lock hash: {value}",
+    "bundle_workspace": "workspace: {value}",
+    "bundle_config": "config: {value}",
+    "bundle_base_url": "base url: {value}",
+    "bundle_collection": "collection: {value}",
+    "bundle_token": "api token: {value}",
+    "bundle_token_set": "set",
+    "bundle_token_not_set": "not set",
+    "bundle_frozen": "frozen build",
+    "bundle_source": "source checkout",
+    "bundle_identity": "identity: {value}",
+    "bundle_identity_missing": "identity: not checked this session",
+    "bundle_recent_log": "recent log ({count} lines):"
   },
   "log": {
     "title": "Dataverse Communication Log",
@@ -185,7 +191,9 @@
     "refresh_a11y": "Refresh log now",
     "placeholder": "Nothing logged yet — run checks, download files, or refresh the dashboard and every Dataverse request will appear here.",
     "no_match": "(no matching lines)",
-    "empty": "(log is empty)"
+    "empty": "(log is empty)",
+    "copy": "Copy log",
+    "copy_tip": "Copy the full log buffer to the clipboard"
   },
   "checks": {
     "columns": {
@@ -483,27 +491,26 @@
   },
   "settings": {
     "title": "Settings",
-    "subtitle": "Dataverse connection, workspace, and optional curation libraries.",
+    "subtitle": "Dataverse connection, workspace, appearance, and optional curation libraries.",
     "tabs": {
-      "general": "General",
-      "extensions": "Extensions",
-      "diagnostics": "Diagnostics",
+      "connection": "Connection",
+      "libraries": "Libraries",
       "help": "Help",
       "about": "About"
     },
     "fields": {
       "preset": "Dataverse preset",
+      "preset_caption": "Custom… lets you use any Dataverse; built-in presets are the demo and the Borealis production instance.",
       "url": "Base URL",
       "url_placeholder": "https://demo.borealisdata.ca",
-      "token_placeholder": "API token (leave blank for public-only)",
       "token": "API token",
-      "collection_placeholder": "collection alias, e.g. dv (empty = whole repository)",
-      "collection": "Collection / collection alias",
+      "token_placeholder": "API token (leave blank for public-only)",
+      "collection": "Collection alias, e.g. dv. Leave empty for the whole repository.",
+      "collection_placeholder": "e.g. dv (empty = whole repository)",
       "workspace": "Workspace",
       "test_connection": "Test connection"
     },
     "user": {
-      "heading": "Signed in user",
       "identifier": "Identifier",
       "display": "Display name",
       "superuser": "Superuser",
@@ -524,14 +531,12 @@
       "tip_no_role_alias": "No direct role assignment on '{alias}'.",
       "tip_roles_alias": "Role(s) on '{alias}': {roles}",
       "identity_title": "Identity",
-      "verify_failed": "Could not verify identity — check the URL/token (see log)."
+      "verify_failed": "Could not verify identity — check the URL/token (see log).",
+      "identity_hint": "Identity refreshes when you Test connection.",
+      "identity_refresh_tip": "Re-check the identity and collection role"
     },
     "extensions": {
-      "hint": "External binaries (Tesseract for OCR, ExifTool for deep metadata) live in the table below — use Browse… to point at them. Paths are stored in config.json for the engine’s optional OCR/exif stubs.",
-      "refresh_tip": "Re-check installed versions and re-measure sizes",
       "install_all": "Install all missing",
-      "reset_columns": "Reset columns",
-      "reset_tip": "Restore default column widths and order",
       "columns": {
         "package": "Package",
         "installed": "Installed",
@@ -543,9 +548,8 @@
       "reinstall": "Reinstall",
       "install": "Install",
       "uninstall": "Uninstall",
-      "frozen_tip": "Not available in the frozen build — run from source with pip to install extra packages",
       "installed_lower": "installed",
-      "not_installed": "Not installed",
+      "not_installed": "Not Installed",
       "configured": "Configured: {configured}",
       "add_path_tip": "Add the binary path via Browse… or leave empty to use PATH",
       "locate_button": "Browse…",
@@ -567,7 +571,7 @@
       "all_installed": "All optional packages are already installed.",
       "installing_status": "Installing {package}… (UI stays responsive)",
       "uninstalling_status": "Uninstalling {package}… (UI stays responsive)",
-      "dialog_title": "Extensions",
+      "dialog_title": "Libraries",
       "tool_tesseract": "Tesseract",
       "tool_tesseract_desc": "OCR text extraction (scanned PDFs)",
       "tool_exiftool": "ExifTool",
@@ -582,13 +586,31 @@
       "used_openpyxl": "Excel workbooks",
       "used_chardet": "Text encoding detection",
       "used_piigex": "Structured PII scanning (email, cards, CA SIN/postal)",
-      "used_hush": "Secret/credential scanning"
+      "used_hush": "Secret/credential scanning",
+      "refresh_status": "Refresh status",
+      "consequence_pyreadstat": "Required for the SPSS/Stata/SAS checks.",
+      "consequence_netcdf4": "Required for NetCDF scientific data.",
+      "consequence_h5py": "Required for HDF5 data.",
+      "consequence_tifffile": "Required for TIFF image checks.",
+      "consequence_pillow": "Required for raster image checks.",
+      "consequence_pypdf": "Required for PDF checks.",
+      "consequence_lxml": "Required for XML validation.",
+      "consequence_openpyxl": "Required for Excel workbook checks.",
+      "consequence_chardet": "Used for text encoding detection.",
+      "consequence_piigex": "Used for structured PII scanning.",
+      "consequence_hush": "Used for secret/credential scanning.",
+      "consequence_tesseract": "Missing — OCR text extraction (scanned PDFs) is unavailable.",
+      "consequence_exiftool": "Missing — deep file metadata extraction is unavailable.",
+      "frozen_banner": "{available} of {total} available. The frozen build cannot install packages.",
+      "install_docs": "Install docs",
+      "install_docs_tip": "Open the troubleshooting guide (installing the optional libraries)"
     },
     "appearance": {
       "theme_label": "Theme",
       "theme_light": "Light",
       "theme_dark": "Dark",
-      "theme_toggle_tip": "Switch between the light and dark theme"
+      "theme_system": "System",
+      "theme_system_tip": "System follows your OS light/dark setting."
     },
     "connection": {
       "enter_url": "Enter a base URL first.",
@@ -600,13 +622,34 @@
       "connected_to": "Connected to {base}\nDataverse {version}",
       "connected": "Connected.",
       "failed": "Connection failed.",
-      "test_title": "Test connection"
+      "test_title": "Test connection",
+      "token_storage_keyring": "Stored in Windows Credential Manager for this Dataverse.",
+      "token_storage_config": "Stored in config.json with owner-only permissions.",
+      "token_storage_env": "From DATAVERSE_API_TOKEN (not stored).",
+      "token_get_help": "Where do I get a token?",
+      "workspace_hint": "Staged files and caches live here.",
+      "saved_to": "Saved to {path}",
+      "open_config": "Open config.json",
+      "show_token": "Show token",
+      "hide_token": "Hide token",
+      "open_downloads": "Downloads",
+      "open_downloads_tip": "Open the downloads folder in the workspace (staged files)"
     },
     "save": {
-      "base_url_error": "Base URL must start with http:// or https://",
+      "base_url_error": "Base URL must start with https:// — the API token is sent to this host.",
       "token_rejected": "Settings not saved: Dataverse rejected this API token. Fix the token, then Test connection again.",
       "failed": "Could not save config.json:\n{exc}",
       "saved_to": "Saved to config.json."
+    },
+    "sections": {
+      "dataverse": "Dataverse",
+      "signed_in": "Signed in",
+      "workspace": "Workspace",
+      "appearance": "Appearance"
+    },
+    "presets": {
+      "save": "Save as preset",
+      "name_prompt": "Preset name"
     }
   },
   "review": {

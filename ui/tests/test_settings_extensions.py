@@ -93,7 +93,7 @@ def test_version_column_and_icon_only_installed_cells(pane):
     assert inst is not None
     assert inst.text() == ""
     assert not inst.icon().isNull()
-    assert inst.toolTip() == "Not installed"
+    assert inst.toolTip() == "Not Installed"
     assert pane.ext_table.item(row, 2).text() == "—"
 
 

@@ -166,11 +166,15 @@ def _kick_update_check() -> None:
     """
     import os
 
+    # The env var wins over everything: managed installs can force the
+    # daily check off regardless of the in-app toggle.
     if os.environ.get("DOCENT_NO_UPDATE_CHECK"):
         return
     try:
         from ui import updater
 
+        if not updater.auto_check_enabled():
+            return
         if not updater.is_check_due():
             return
         worker = updater.UpdateCheckWorker(force=False)

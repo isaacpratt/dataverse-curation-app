@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 LAST_CHECK_PREF = "update_check_last"  # epoch seconds (ui_prefs.json)
 MANUAL_CHECK_PREF = "update_check_manual"  # epoch seconds of the last button press
 PENDING_PREF = "update_pending_version"  # downloaded, waiting for a restart
+AUTO_CHECK_PREF = "update_auto_check"  # False opts out of the once-a-day check
 
 CHECK_INTERVAL_S = 24 * 60 * 60
 MANUAL_COOLDOWN_S = 60
@@ -120,6 +121,26 @@ def last_checked_at(workspace: Path | str | None = None) -> int | None:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def auto_check_enabled(workspace: Path | str | None = None) -> bool:
+    """Report whether the once-a-day check is allowed (default on).
+
+    The About pane's "Check automatically" toggle writes this pref; the
+    DOCENT_NO_UPDATE_CHECK environment variable still wins over it (see
+    main.py), so a managed install can force the check off for good.
+    Default is on.
+    """
+    value = _pref_get(AUTO_CHECK_PREF, True, workspace)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "no", "off")
+    return bool(value)
+
+
+def set_auto_check_enabled(enabled: bool, workspace: Path | str | None = None) -> None:
+    _pref_set(AUTO_CHECK_PREF, bool(enabled), workspace=workspace)
 
 
 def pending_version(workspace: Path | str | None = None) -> str | None:

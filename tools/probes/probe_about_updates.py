@@ -2,11 +2,13 @@
 
 The updater is stubbed at the module boundary (no network, no velopack
 import): one pass with the feed up-to-date, one pass with an update
-already downloaded and pending a restart, and one pass with a changelog
+already downloaded and pending a restart, one pass with a changelog
 outcome carrying a prerelease release (heading, date, body) instead of
-the empty state. Every pass must find the same card, the same one
-button, and nothing that clips at 960 px wide. The scene is captured to
-PNG for the release notes.
+the empty state, and one pass over the support actions (Source / Report
+an issue / Copy support bundle / the Check automatically toggle) including
+a click that copies the bundle and a token-leak check. Every pass must
+find the same card, the same one button, and nothing that clips at 960 px
+wide. The scene is captured to PNG for the release notes.
 
 Run: python tools/probes/probe_about_updates.py
 """
@@ -159,6 +161,46 @@ def main() -> int:
 
     save_artifact(pane3, "about-updates-changelog.png")
     pane3.close()
+
+    # Fourth pass: the support actions live on the About card and the
+    # bundle they copy is rebuilt live and carries no token.
+    pane4 = AboutPane()
+    pane4.resize(960, pane4.sizeHint().height() or 700)
+    pane4.show()
+    for _ in range(10):
+        app.processEvents()
+
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QPushButton
+
+    buttons = [b.text() for b in pane4.findChildren(QPushButton)]
+    for label in ("Copy support bundle", "Source", "Report an issue"):
+        report.check(label in buttons, f"the {label!r} button is present")
+    toggles = [b for b in pane4.findChildren(type(pane4._auto_check)) if b.isCheckable()]
+    report.check(bool(toggles), "the Check automatically toggle renders as a checkable control")
+    bundle_btn = next(
+        b for b in pane4.findChildren(QPushButton) if b.text() == "Copy support bundle"
+    )
+    clipboard = QGuiApplication.clipboard()
+    bundle_btn.click()
+    for _ in range(5):
+        app.processEvents()
+    bundle = clipboard.text()
+    report.check("version:" in bundle, "the copied bundle carries the version")
+    report.check("identity:" in bundle, "the copied bundle carries the identity section")
+    token = str(getattr(cfg.dataverse, "api_token", "") or "").strip()
+    if token:
+        report.check(token not in bundle, "the copied bundle never carries the API token")
+    else:
+        report.check("api token:" in bundle, "the copied bundle names the token state")
+    edge4 = _right_most_edge(pane4)
+    report.check(
+        edge4 <= 960,
+        "nothing clipped at 960 px wide (support actions)",
+        f"rightmost {edge4:.0f} px",
+    )
+    save_artifact(pane4, "about-support-actions.png")
+    pane4.close()
     return report.finish()
 
 

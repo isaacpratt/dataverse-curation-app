@@ -21,9 +21,16 @@ def test_about_has_no_close_button_or_diagnostics(win):
     texts = {btn.text() for btn in pane.findChildren(QPushButton)}
     assert "Close" not in texts
     assert not hasattr(pane, "_copy_diagnostics")
-    labels = {lbl.text() for lbl in pane.findChildren(QLabel)}
-    assert t("about.diagnostics") not in labels
+    assert t("about.source") in texts
+    assert t("about.report_issue") in texts
+    assert t("help.support_bundle") in texts
     assert not hasattr(pane, "discarded")
+
+
+def test_about_shows_the_no_telemetry_footer(win):
+    pane = _pane(win)
+    labels = {lbl.text() for lbl in pane.findChildren(QLabel)}
+    assert t("about.footer") in labels
 
 
 def test_changelog_renders_release_notes(win):
@@ -158,6 +165,23 @@ def test_update_ready_state_offers_restart(qapp, monkeypatch):
     pane = _pane_with_updater(monkeypatch, pending="9.9.9", last=1_764_000_000)
     assert pane._update_status.text() == t("about.updates.ready", version="9.9.9")
     assert pane._update_button.text() == t("about.updates.restart_now", version="9.9.9")
+    pane.close()
+    pane.deleteLater()
+
+
+def test_check_automatically_toggle_writes_the_pref(qapp, monkeypatch):
+    import ui.updater as updater
+    from ui.about_pane import AboutPane
+
+    writes: list[bool] = []
+    monkeypatch.setattr(updater, "auto_check_enabled", lambda ws=None: True)
+    monkeypatch.setattr(updater, "set_auto_check_enabled", lambda v, ws=None: writes.append(v))
+    pane = AboutPane()
+    assert pane._auto_check.isChecked() is True
+    pane._auto_check.setChecked(False)
+    assert writes == [False]
+    pane._auto_check.setChecked(True)
+    assert writes == [False, True]
     pane.close()
     pane.deleteLater()
 
