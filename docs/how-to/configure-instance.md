@@ -12,7 +12,7 @@ Use Settings to tell Dataverse Docent which [Dataverse instance](../reference/gl
 
 1. Open the top-nav **Settings** page, or press `Ctrl+,`.
 
-2. On the **General** tab, set **Dataverse preset** to **Borealis Demo — demo.borealisdata.ca** for `https://demo.borealisdata.ca`, or **Custom…** to enter your own. The **Base URL** field stays editable after you choose a preset.
+2. On the **Connection** tab, set **Dataverse preset** to **Borealis Demo — demo.borealisdata.ca** for `https://demo.borealisdata.ca`, or **Custom…** to enter your own. The **Base URL** field stays editable after you choose a preset, and any custom URL can be saved as a named preset (base URL plus collection alias — the API token itself always stays in the credential store per URL, never in `config.json`). The built-in presets are **Borealis Demo** (`https://demo.borealisdata.ca`) and **Borealis** (`https://borealisdata.ca`).
 
 3. In the [API token](../reference/glossary.md) field, paste a Dataverse API token. The token is the credential that lets you read drafts and in-review datasets; without one, dashboard refreshes and dataset loads are refused until a token is configured. When you save with a token, it is stored in the OS credential store (Windows Credential Manager through `keyring`), keyed by base URL; `config.json` then keeps `api_token_source` set to `keyring` and the `api_token` field blank. If the credential store is unavailable, the token is written to `config.json` with owner-only permissions instead.
 
