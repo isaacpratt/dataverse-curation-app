@@ -66,6 +66,7 @@ from ui.theme import (
     FIELD_GAP,
     FONT_SMALL,
     HINT_GAP,
+    PAGE_PADDING,
     enable_table_copy,
     selectable_labels,
     transparent_surface_qss,
@@ -215,7 +216,7 @@ class SettingsPane(QWidget):
         self._loading = False
         self._dirty = False
         self._baseline: dict[str, str] = {}
-        # The (base_url, token) pair Test connection last saw rejected
+        # The (base_url, token) pair Check connection last saw rejected
         # (401/403). persist() refuses to save that exact pair again;
         # editing either field leaves the pair, so saving flows (dv-oq4q).
         self._rejected_token_pair: tuple[str, str] | None = None
@@ -239,7 +240,7 @@ class SettingsPane(QWidget):
         # working unchanged.
         tabs.tabBar().hide()
 
-        # Connection page: Dataverse form, Test connection, the Signed in
+        # Connection page: Dataverse form, Check connection, the Identity
         # identity card, Workspace and Appearance sections.
         connection_page = QWidget()
         # Pages must fill the tab widget, not shrink to their content
@@ -247,8 +248,9 @@ class SettingsPane(QWidget):
         # 1016x693 stack, clipping the table's last row).
         connection_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         form = QFormLayout(connection_page)
-        # The card body already insets the page (16/12); the form adds none.
-        form.setContentsMargins(0, 0, 0, 0)
+        # One shared page inset on all four tabs (dv-yckw): the form adds
+        # the same all-side padding the other tabs' panes get.
+        form.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         form.setSpacing(FIELD_GAP)
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(FIELD_GAP)
@@ -278,6 +280,16 @@ class SettingsPane(QWidget):
         form.addRow("", self._url_custom_save_btn)
         self.url_edit.textChanged.connect(self._on_url_custom_changed)
 
+        # Collection alias sits between Base URL and API token (dv-yckw):
+        # the field order on the Dataverse form is Preset, Base URL,
+        # Collection alias, API token, Check connection.
+        self.subtree_edit = make_line_edit(t("settings.fields.collection_placeholder"))
+        self._collection_hint = make_caption_label(t("settings.fields.collection_hint"))
+        form.addRow(
+            make_field_label(t("settings.fields.collection")),
+            _hinted_field(self.subtree_edit, self._collection_hint),
+        )
+
         self.token_edit = make_line_edit(t("settings.fields.token_placeholder"), password=True)
         token_row = QHBoxLayout()
         token_row.setContentsMargins(0, 0, 0, 0)
@@ -303,13 +315,6 @@ class SettingsPane(QWidget):
         token_info_row.addWidget(self._get_token_btn)
         form.addRow(
             make_field_label(t("settings.fields.token")), _hinted_field(token_row, token_info_row)
-        )
-
-        self.subtree_edit = make_line_edit(t("settings.fields.collection_placeholder"))
-        self._collection_hint = make_caption_label(t("settings.fields.collection_hint"))
-        form.addRow(
-            make_field_label(t("settings.fields.collection")),
-            _hinted_field(self.subtree_edit, self._collection_hint),
         )
 
         test_btn = make_action_button(
@@ -349,15 +354,15 @@ class SettingsPane(QWidget):
 
         # Signed-in user (identity from GET /api/users/:me, collection
         # role by matching that identifier in the alias assignments).
-        # Lives on the Connection page, directly under Test connection.
-        signed_in_heading = make_page_section_heading(t("settings.sections.signed_in"))
-        form.addRow(signed_in_heading)
-        self._user_identifier = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
+        # Lives on the Connection page, directly under the connection row;
+        # field order is Display name, Identifier, Affiliation, Collection
+        # role (dv-yckw). The superuser row is gone.
+        identity_heading = make_page_section_heading(t("settings.sections.identity"))
+        form.addRow(identity_heading)
         self._user_display = self._make_user_value()
         form.addRow(make_field_label(t("settings.user.display")), self._user_display)
-        self._user_super = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.superuser")), self._user_super)
+        self._user_identifier = self._make_user_value()
+        form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
         self._user_affil = self._make_user_value()
         form.addRow(make_field_label(t("settings.user.affiliation")), self._user_affil)
         self._user_role = self._make_user_value()
@@ -370,22 +375,9 @@ class SettingsPane(QWidget):
         # value column (2026-10-02 minor: the hint rendered as a
         # cramped block).
         form.addRow(self._user_status)
-        # Compact card hint + a Refresh button (re-check the identity).
-        self._identity_hint = make_caption_label(t("settings.user.identity_hint"))
-        identity_row = QHBoxLayout()
-        identity_row.setContentsMargins(0, 0, 0, 0)
-        identity_row.addWidget(self._identity_hint, 1)
-        self._refresh_identity_btn = make_action_button(
-            t("common.refresh"), kind="secondary", size="sm"
-        )
-        self._refresh_identity_btn.setToolTip(t("settings.user.identity_refresh_tip"))
-        self._refresh_identity_btn.clicked.connect(self._refresh_user_info)
-        identity_row.addWidget(self._refresh_identity_btn)
-        form.addRow("", identity_row)
 
-        # Workspace section (mockup A order: Dataverse, Signed in,
-        # Workspace, Appearance). The field stacks its hint line and the
-        # "saved to" line at the shared hint gap.
+        # Workspace section (mockup A order: Dataverse, Identity, Workspace,
+        # Appearance). The field stacks its hint line at the shared hint gap.
         workspace_heading = make_page_section_heading(t("settings.sections.workspace"))
         form.addRow(workspace_heading)
         ws_row = QHBoxLayout()
@@ -405,33 +397,41 @@ class SettingsPane(QWidget):
         downloads_btn.setToolTip(t("settings.connection.open_downloads_tip"))
         downloads_btn.clicked.connect(self._open_downloads_folder)
         ws_row.addWidget(downloads_btn, 0)
-        ws_items: list[Any] = [ws_row, make_caption_label(t("settings.connection.workspace_hint"))]
-        # "Saved to <config path>" with the config path opening the file.
+        form.addRow(
+            make_field_label(t("settings.fields.workspace")),
+            _hinted_field(ws_row, make_caption_label(t("settings.connection.workspace_hint"))),
+        )
+        # Config file row: which config.json this instance reads, with the
+        # path opening the file. The path shows the ~ shorthand and the Open
+        # button matches the Workspace row's affordance (folder-open,
+        # secondary/sm).
         try:
             cfg_path = (
                 Path(self._config.source_path)
                 if self._config.source_path is not None
                 else resolve_config_path(None)
             )
-            self._config_path_label = make_caption_label(
-                t("settings.connection.saved_to", path=tilde_path(cfg_path))
-            )
+            self._config_path_label = make_caption_label(tilde_path(cfg_path))
             self._config_path_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
                 | Qt.TextInteractionFlag.TextSelectableByKeyboard
             )
-            self._config_path_btn = make_icon_button(
-                "folder-open", t("settings.connection.open_config")
+            self._config_path_btn = make_icon_text_button(
+                t("settings.connection.open_config"),
+                "folder-open",
+                kind="secondary",
+                size="sm",
             )
             self._config_path_btn.clicked.connect(lambda _checked=False: _open_path(cfg_path))
-            ws_info_row = QHBoxLayout()
-            ws_info_row.setContentsMargins(0, 0, 0, 0)
-            ws_info_row.addWidget(self._config_path_label, 1)
-            ws_info_row.addWidget(self._config_path_btn)
-            ws_items.append(ws_info_row)
+            config_row = QHBoxLayout()
+            config_row.setContentsMargins(0, 0, 0, 0)
+            config_row.addWidget(self._config_path_label, 1)
+            config_row.addWidget(self._config_path_btn)
+            form.addRow(
+                make_field_label(t("settings.fields.config_file")), _hinted_field(config_row)
+            )
         except Exception:
             pass
-        form.addRow(make_field_label(t("settings.fields.workspace")), _hinted_field(*ws_items))
 
         # Appearance section: a three-way segmented control (Light /
         # Dark / System). Selecting System stores "auto" (the config
@@ -476,7 +476,8 @@ class SettingsPane(QWidget):
         ext_tab = QWidget()
         ext_tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         ext_layout = QVBoxLayout(ext_tab)
-        ext_layout.setContentsMargins(0, 0, 0, 0)
+        # The shared all-side page inset (dv-yckw), same as the other tabs.
+        ext_layout.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         ext_layout.setSpacing(FIELD_GAP)
 
         summary_row = QHBoxLayout()
@@ -608,7 +609,8 @@ class SettingsPane(QWidget):
         help_page = QWidget()
         help_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         help_lay = QVBoxLayout(help_page)
-        help_lay.setContentsMargins(0, 0, 0, 0)
+        # The shared all-side page inset (dv-yckw), same as the other tabs.
+        help_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         help_lay.addWidget(self._help_pane)
         tabs.addTab(help_page, t("settings.tabs.help"))
         self._help_page = help_page
@@ -616,7 +618,8 @@ class SettingsPane(QWidget):
         about_page = QWidget()
         about_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         about_lay = QVBoxLayout(about_page)
-        about_lay.setContentsMargins(0, 0, 0, 0)
+        # The shared all-side page inset (dv-yckw), same as the other tabs.
+        about_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         about_lay.addWidget(self._about_pane)
         tabs.addTab(about_page, t("settings.tabs.about"))
         self._about_page = about_page
@@ -1710,7 +1713,7 @@ class SettingsPane(QWidget):
         """Refresh the identity automatically once a token is entered.
 
         With a token (and the base URL) set, the identity is re-checked
-        without an explicit Test connection (dv-9a40 annotation 2).
+        without an explicit Check connection (dv-9a40 annotation 2).
         """
         token = self.token_edit.text().strip()
         if token and self.url_edit.text().strip():
@@ -1726,7 +1729,6 @@ class SettingsPane(QWidget):
             for attr in (
                 "_user_identifier",
                 "_user_display",
-                "_user_super",
                 "_user_affil",
                 "_user_role",
             ):
@@ -1762,8 +1764,6 @@ class SettingsPane(QWidget):
                 self._user_identifier.setObjectName("BodySM")
                 self._user_display.setText(empty)
                 self._user_display.setObjectName("BodySM")
-                self._user_super.setText(empty)
-                self._user_super.setObjectName("BodySM")
                 self._user_affil.setText(empty)
                 self._user_affil.setObjectName("BodySM")
                 self._user_status.setText(status)
@@ -1784,9 +1784,6 @@ class SettingsPane(QWidget):
             )
             self._user_display.setText(display)
             self._user_display.setObjectName("ValueSM")
-            is_super = bool(me.get("superuser"))
-            self._user_super.setText(t("settings.user.yes") if is_super else t("settings.user.no"))
-            self._user_super.setObjectName("SuccessSM" if is_super else "HintSM")
             self._user_affil.setText(str(me.get("affiliation") or t("settings.user.not_set")))
             self._user_affil.setObjectName("ValueSM")
             self._user_status.setText(status)
@@ -1798,7 +1795,6 @@ class SettingsPane(QWidget):
         for attr in (
             "_user_identifier",
             "_user_display",
-            "_user_super",
             "_user_affil",
             "_user_role",
         ):
@@ -1899,7 +1895,7 @@ class SettingsPane(QWidget):
         self._set_collection_role(list(roles) if isinstance(roles, list) else None, alias)
 
     def _set_conn_status(self, ok: bool | None, text: str, tip: str = "") -> None:
-        """Inline connection verdict next to the Test connection button.
+        """Inline connection verdict next to the Check connection button.
 
         ok True/False colors the text green/red; None is the neutral
         in-progress tone. No dialog — the result lives where the test ran.
@@ -2054,7 +2050,7 @@ class SettingsPane(QWidget):
         # dashboard refresh entirely (dv-7cy8).
         if self._snapshot() == self._baseline:
             return True
-        # A pair Test connection just saw rejected (401/403) must not be
+        # A pair Check connection just saw rejected (401/403) must not be
         # saved as-is; editing the URL or token leaves the pair (dv-oq4q).
         # No network happens here — the verdict is already known.
         current_pair = (

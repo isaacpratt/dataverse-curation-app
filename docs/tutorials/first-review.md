@@ -36,7 +36,7 @@ This tutorial walks you through one complete review in Dataverse Docent, a deskt
 
 3. Set the **Workspace** to a folder you can write to (for example `C:\Users\<you>\Documents\curation-workspace`), or use the default shown. Paste an API token for the instance into the **API token** field (for the Borealis demo, a token from your demo account), and leave the [**collection alias**](../reference/glossary.md) empty. An empty collection alias means the whole repository; on the demo instance `dv` is the root alias, and `root` or `:root` are also treated as empty. For the meaning of each field, see the [configuration reference](../reference/configuration.md).
 
-4. Select **Test connection**. Dataverse Docent asks the instance who the token belongs to (`GET /api/users/:me`) and reports whether the token is accepted. A missing, rejected or unreachable token is reported as a failure, distinct from a successful connection.
+4. Select **Check connection**. Dataverse Docent asks the instance who the token belongs to (`GET /api/users/:me`) and reports whether the token is accepted. A missing, rejected or unreachable token is reported as a failure, distinct from a successful connection.
 
 5. Settings save automatically as you edit. The dashboard reloads and loads the curation queue — the list of datasets available for review in the configured collection — and the status bar shows the current Dataverse and collection.
 

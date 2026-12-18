@@ -138,11 +138,10 @@ def test_clearing_the_token_resets_identity(pane, qapp, monkeypatch):
     rows = [
         pane._user_identifier.text(),
         pane._user_display.text(),
-        pane._user_super.text(),
         pane._user_affil.text(),
         pane._user_role.text(),
     ]
-    assert rows == ["Not checked yet"] * 5
+    assert rows == ["Not checked yet"] * 4
 
 
 def test_frozen_libraries_view_is_read_only(qapp, tmp_path, monkeypatch):
@@ -300,7 +299,9 @@ def test_stale_strings_are_gone():
         "about.report_issue",
         "about.footer",
         "log.copy",
-        "settings.sections.signed_in",
+        "settings.sections.identity",
+        "settings.fields.config_file",
+        "settings.connection.open_config",
         "settings.extensions.summary_available",
         "settings.extensions.missing_item",
         "settings.extensions.bundled_note",

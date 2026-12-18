@@ -824,6 +824,9 @@ SECTION_GAP = SP_LG  # 16: space above a section heading
 FIELD_GAP = SP_MD  # 12: space between rows in a page stack
 HINT_GAP = SP_XS  # 4: space between a field and its hint line
 SECTION_HEADING_TOP = SECTION_GAP - FIELD_GAP  # 4: heading top margin
+# Padding on all four sides of a Settings page's main pane; one shared value
+# (dv-yckw) so every tab keeps the same breathing room around its content.
+PAGE_PADDING = SP_LG  # 16: inset between the pane edge and its content
 
 # --- Type scale (px) ---
 FONT_HEADLINE = 22

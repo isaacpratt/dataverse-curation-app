@@ -1,4 +1,4 @@
-"""Settings "Test connection" must judge the API token (dv-oq4q).
+"""Settings "Check connection" must judge the API token (dv-oq4q).
 
 Regression: the probe used to GET the public ``/api/info/version`` with
 no key at all, so an invalid token still earned the check mark and the

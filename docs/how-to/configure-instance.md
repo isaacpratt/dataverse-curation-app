@@ -20,8 +20,8 @@ Use Settings to tell Dataverse Docent which [Dataverse instance](../reference/gl
 
 5. In the [Workspace](../reference/glossary.md) field, enter the local folder where Dataverse Docent keeps staged files and records.
 
-6. Select **Test connection**. The app asks the instance who the token belongs to (`GET /api/users/:me`) and shows the check mark only when the token is accepted. A missing token, a rejected token (HTTP 401/403) and an unreachable host are reported as distinct failures. After a token is accepted, the app also reads `GET /api/info/version` to display the instance version.
+6. Select **Check connection**. The app asks the instance who the token belongs to (`GET /api/users/:me`) and shows the check mark only when the token is accepted. A missing token, a rejected token (HTTP 401/403) and an unreachable host are reported as distinct failures. After a token is accepted, the app also reads `GET /api/info/version` to display the instance version.
 
-7. Settings save automatically as you edit — there is no **Save** button. The status line under the card reports the last save; an invalid Base URL is reported there and blocks leaving Settings until it is fixed, as does a URL/token pair that **Test connection** reported as rejected. The dashboard reloads with the new instance and collection.
+7. Settings save automatically as you edit — there is no **Save** button. The status line under the card reports the last save; an invalid Base URL is reported there and blocks leaving Settings until it is fixed, as does a URL/token pair that **Check connection** reported as rejected. The dashboard reloads with the new instance and collection.
 
 8. To switch instances later, open **Settings** (`Ctrl+,`) again and choose another preset or edit the fields; the change is written as you go. The last choice is remembered: an installed build keeps `config.json` in `%APPDATA%\Dataverse Docent\`, a portable build creates it in the portable folder's root (the executable's parent), and a source run uses the working directory.

@@ -17,7 +17,7 @@ def _expected_orders() -> dict[str, list[str]]:
     return {
         "connection": [
             t("settings.sections.dataverse"),
-            t("settings.sections.signed_in"),
+            t("settings.sections.identity"),
             t("settings.sections.workspace"),
             t("settings.sections.appearance"),
         ],

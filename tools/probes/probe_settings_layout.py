@@ -10,6 +10,7 @@ contract the approved mockups set:
 * one section-heading gap on every tab (theme.SECTION_GAP);
 * one field-to-hint gap on every tab (theme.HINT_GAP);
 * every other row gap is the one field gap (theme.FIELD_GAP);
+* one shared page inset on every tab (theme.PAGE_PADDING);
 * the per-tab section order matches the mockups (A/B/C/D).
 
 A screenshot of each tab lands in ``reports/probes/`` next to the other
@@ -281,7 +282,7 @@ def main() -> int:
     expected_sections = {
         "connection": [
             t("settings.sections.dataverse"),
-            t("settings.sections.signed_in"),
+            t("settings.sections.identity"),
             t("settings.sections.workspace"),
             t("settings.sections.appearance"),
         ],
@@ -326,6 +327,18 @@ def main() -> int:
         f"HeadlineMD sizes: {sorted(heading_sizes.get('HeadlineMD', set()))}, "
         f"HeadlineLG sizes: {sorted(heading_sizes.get('HeadlineLG', set()))}",
     )
+
+    # One shared page inset on all four tabs (dv-yckw).
+    from ui.theme import PAGE_PADDING
+
+    for key, page in page_keys.items():
+        margins = page.layout().contentsMargins()
+        sides = (margins.left(), margins.top(), margins.right(), margins.bottom())
+        report.check(
+            all(side == PAGE_PADDING for side in sides),
+            f"{key}: page pane padded by PAGE_PADDING on all four sides",
+            f"margins {sides}, expected {PAGE_PADDING}",
+        )
 
     pane.close()
     return report.finish()

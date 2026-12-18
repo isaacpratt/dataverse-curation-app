@@ -17,7 +17,6 @@ def _identity_rows(pane: Any):
     return [
         pane._user_identifier.text(),
         pane._user_display.text(),
-        pane._user_super.text(),
         pane._user_affil.text(),
         pane._user_role.text(),
     ]
@@ -83,14 +82,16 @@ def test_checked_but_empty_reads_no_user_returned(win):
         None, "Could not verify identity - check the URL/token (see log).", checked=True
     )
     rows = _identity_rows(pane)
-    assert rows[:4] == ["No user returned"] * 4, rows
+    # Only the three profile-value rows are _set_user_info's; the role row
+    # is a separate renderer (_set_collection_role), so it is not asserted.
+    assert rows[:3] == ["No user returned"] * 3, rows
 
 
 def test_unchecked_reads_not_checked_yet(win):
     pane = win._ensure_settings()
     pane._set_user_info(None, "", checked=False)
     rows = _identity_rows(pane)
-    assert rows[:4] == ["Not checked yet"] * 4, rows
+    assert rows[:3] == ["Not checked yet"] * 3, rows
 
 
 def test_profile_payload_renders_fields(win):
@@ -107,7 +108,6 @@ def test_profile_payload_renders_fields(win):
     )
     assert pane._user_identifier.text() == "curator1"
     assert pane._user_display.text() == "Ada Curator"
-    assert pane._user_super.text() == "Yes"
     assert pane._user_affil.text() == "Example U"
     assert pane._user_status.text() == "Connected."
 
@@ -117,7 +117,6 @@ def test_absent_profile_fields_read_not_set(win):
     pane._set_user_info({"identifier": "curator1"}, "", checked=True)
     assert pane._user_identifier.text() == "curator1"
     assert pane._user_display.text() == "Not set"
-    assert pane._user_super.text() == "No"
     assert pane._user_affil.text() == "Not set"
 
 
@@ -152,7 +151,7 @@ def test_empty_token_refresh_stays_offline_and_named(win):
     try:
         pane._refresh_user_info()  # short-circuits locally: no token
         rows = _identity_rows(pane)
-        assert rows == ["Not checked yet"] * 5, rows
+        assert rows == ["Not checked yet"] * 4, rows
     finally:
         pane.token_edit.setText(saved)
 
@@ -213,7 +212,7 @@ def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch)
 
 
 def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
-    """The signed-in user block moved under Test connection (dv-9a40)."""
+    """The signed-in user block moved under Check connection (dv-9a40)."""
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 

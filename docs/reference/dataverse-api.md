@@ -27,8 +27,8 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 
 | Purpose | Endpoint | Notes |
 | --- | --- | --- |
-| Token check | `GET /api/users/:me` | Settings' **Test connection** button and the dashboard/dataset workers validate the configured token through the client (`check_api_token`); a 401/403 answer is a rejected token, distinct from a missing token or an unreachable host. A validated token is cached per (instance, token) for the process |
-| Version check | `GET /api/info/version` | Settings' **Test connection** button displays the instance version after the token check passes; this request is made directly by the Settings pane, not through the client |
+| Token check | `GET /api/users/:me` | Settings' **Check connection** button and the dashboard/dataset workers validate the configured token through the client (`check_api_token`); a 401/403 answer is a rejected token, distinct from a missing token or an unreachable host. A validated token is cached per (instance, token) for the process |
+| Version check | `GET /api/info/version` | Settings' **Check connection** button displays the instance version after the token check passes; this request is made directly by the Settings pane, not through the client |
 | Discovery | `GET /api/search?q=*&type=dataset&per_page=1000&start=<n>&subtree=<alias>` | `start` is an offset, not a page. Empty or `:root`/`root` = whole repo (no subtree). First response carries `total_count`, so paging is total-driven; dedup by persistent ID |
 | In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`) |
 | Metadata | `GET /api/datasets/:persistentId?persistentId=<doi>` | Citation blocks; `versionState` drives the header link |
