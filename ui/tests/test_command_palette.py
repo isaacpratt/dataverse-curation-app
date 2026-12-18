@@ -270,7 +270,8 @@ def test_failing_handler_stays_open_and_surfaces(qapp, monkeypatch):
     QTest.keyClick(palette._search, Qt.Key.Key_Return)
     assert palette.isVisible(), "a failing command must leave the palette open"
     assert logged, "the failure must reach the request log"
-    assert shown and shown[0][0] == "Boom", "the dialog title is the command's label"
+    assert shown, "the critical dialog must surface"
+    assert shown[0][0] == "Boom", "the dialog title is the command's label"
     palette.close()
 
 
@@ -283,7 +284,7 @@ def test_command_registry_keeps_app_commands_when_detail_fails(win, qapp, monkey
     """
 
     class _BadDetail:
-        def commands(self) -> list:
+        def commands(self) -> list[str]:
             raise RuntimeError("boom")
 
     logged: list[str] = []
@@ -293,3 +294,54 @@ def test_command_registry_keeps_app_commands_when_detail_fails(win, qapp, monkey
     ids = {command.id for command in registry.commands}
     assert "cmd.palette" in ids, "the app commands must survive a failing detail"
     assert any("boom" in line for line in logged), "the failure must be logged"
+
+
+def test_group_headings_wear_theme_ink_and_track_a_live_switch(qapp):
+    """Group headings are theme-role ink, not a baked grey (dv-6mzn).
+
+    The heading rows used to be a fixed ``darkGray`` brush — ≈2.5:1 on the
+    dark surface, below the app's 4.5:1 contract. They are now StateMD
+    labels painted from the theme palette (TEXT_MUTED), so they clear the
+    contract on both themes and re-ink in place when the theme is switched
+    while the palette is open.
+    """
+    from PySide6.QtGui import QPalette
+
+    from ui import theme
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    palette = build_command_palette(registry)
+    # The live-switch repolish paints visible retheme roots (the palette's
+    # list registers one), so the dialog must be open — as it is when the
+    # user flips the theme mid-palette.
+    palette.show()
+    qapp.processEvents()
+
+    headings: list[QLabel] = []
+    for row, command in enumerate(palette._rows):
+        if command is not None:
+            continue
+        item = palette._list.item(row)
+        widget = palette._list.itemWidget(item)
+        assert isinstance(widget, QLabel), "a group heading row must host a label widget"
+        assert widget.objectName() == "StateMD", "the heading must wear the StateMD token"
+        headings.append(widget)
+    groups = {command.group for command in registry.commands if command.group}
+    assert len(headings) == len(groups), "one heading per command group"
+
+    original = theme.ACTIVE_THEME
+    try:
+        for name in ("light", "dark", "light"):
+            theme.set_active_theme(name)
+            theme.apply_theme(qapp, name, retheme=True)
+            qapp.processEvents()
+            for label in headings:
+                ink = label.palette().color(QPalette.ColorRole.WindowText).name().lower()
+                assert ink == theme.role("TEXT_MUTED", name).lower(), (name, ink)
+                ratio = theme.contrast_ratio(ink, theme.role("SURFACE_CARD", name))
+                assert ratio >= 4.5, (name, ratio)
+    finally:
+        theme.set_active_theme(original)
+        theme.apply_theme(qapp, original, retheme=True)
+    palette.close()

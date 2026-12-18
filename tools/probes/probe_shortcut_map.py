@@ -11,8 +11,46 @@ Run: python tools/probes/probe_shortcut_map.py
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
 
 from _common import Report, boot, save_artifact
+
+if TYPE_CHECKING:
+    from ui.command_palette import CommandPalette
+
+
+def check_heading_ink(palette: CommandPalette, report: Report) -> None:
+    """Group headings are theme-role ink on a real palette, not a fixed grey.
+
+    Each heading row hosts a StateMD label painted from the theme palette,
+    and that ink clears the 4.5:1 contract against the list surface on the
+    active theme (dv-6mzn). A baked darkGray brush (~2.5:1 on the dark
+    surface) failed the contract.
+    """
+    from PySide6.QtGui import QPalette as _QPalette
+    from PySide6.QtWidgets import QLabel as _QLabel
+
+    from ui import theme as _theme
+
+    heading_failures: list[str] = []
+    for row, command in enumerate(palette._rows):
+        if command is not None:
+            continue
+        item = palette._list.item(row)
+        widget = palette._list.itemWidget(item)
+        if not isinstance(widget, _QLabel) or widget.objectName() != "StateMD":
+            heading_failures.append(f"row {row}: not a StateMD heading")
+            continue
+        ink = widget.palette().color(_QPalette.ColorRole.WindowText).name().lower()
+        surface = _theme.role("SURFACE_CARD")
+        ratio = _theme.contrast_ratio(ink, surface)
+        if ratio < 4.5:
+            heading_failures.append(f"{widget.text()}: {ratio:.2f}:1")
+    report.check(
+        not heading_failures,
+        "group headings carry theme ink that clears the contrast contract",
+        ", ".join(heading_failures[:4]),
+    )
 
 
 def main() -> int:
@@ -50,6 +88,9 @@ def main() -> int:
     report.check(bool(rows), "the palette lists commands", f"{len(rows)} rows")
     chords = {command.shortcut for command in rows if command.shortcut}
     report.check(bool(chords), "the rows show their chords", f"{len(chords)} chords")
+
+    # Group headings are theme-role ink on a real palette (dv-6mzn).
+    check_heading_ink(palette, report)
 
     # Every visible row shows the words and the chord of its command.
     mismatched: list[str] = []
@@ -103,9 +144,7 @@ def main() -> int:
     import ui.dialogs as _dialogs
 
     real_show_critical = _dialogs.show_critical
-    _dialogs.show_critical = lambda parent, title, text, details="", retry=None: shown.append(
-        title
-    )
+    _dialogs.show_critical = lambda parent, title, text, details="", retry=None: shown.append(title)
     try:
         fail_palette._activate_current()
     finally:

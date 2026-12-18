@@ -112,10 +112,17 @@ class CommandPalette(QDialog):
             group = str(command.group or "")
             if group and group != last_group:
                 last_group = group
-                heading = QListWidgetItem(group)
+                heading = QListWidgetItem("")
                 heading.setFlags(Qt.ItemFlag.NoItemFlags)
-                heading.setForeground(Qt.GlobalColor.darkGray)
+                heading.setSizeHint(QSize(0, _ROW_HEIGHT))
                 self._list.addItem(heading)
+                # The heading wears StateMD's theme-role ink (12px semibold
+                # tracked), not a baked brush, so it repaints on a live
+                # theme switch exactly like the rows (dv-6mzn).
+                title = QLabel(group)
+                title.setObjectName("StateMD")
+                title.setContentsMargins(10, 2, 10, 2)
+                self._list.setItemWidget(heading, title)
                 self._rows.append(None)
             item = QListWidgetItem("")
             item.setSizeHint(QSize(0, _ROW_HEIGHT))
