@@ -7,7 +7,9 @@
     "collection": ""
   },
   "app": {
-    "workspace": "C:/Users/<you>/Documents/curation-workspace"
+    "workspace": "C:/Users/<you>/Documents/curation-workspace",
+    "theme_mode": "light",
+    "gallery_theme_mode": "both"
   },
   "engine": {
     "optional_tools": {
