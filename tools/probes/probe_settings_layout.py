@@ -274,6 +274,32 @@ def main() -> int:
     AboutPane._start_changelog_load = lambda self, **kwargs: None
 
     pane = SettingsPane(cfg)
+    # The Help page's shortcut map is built from the live command registry;
+    # feed it a registry with chorded commands so the grid rows render and
+    # are measured on the shared rhythm (dv-62fo).
+    from ui.commands import Command, CommandRegistry
+
+    def _noop() -> None:
+        pass
+
+    _registry = CommandRegistry(
+        [
+            Command(
+                "cmd.palette", t("command.palette.title"), t("command.group.app"), _noop, "Ctrl+K"
+            ),
+            Command(
+                "cmd.settings", t("main.nav.settings"), t("command.group.app"), _noop, "Ctrl+,"
+            ),
+            Command("cmd.log", t("main.nav.log"), t("command.group.app"), _noop, "Ctrl+L"),
+            Command(
+                "cmd.dashboard", t("main.nav.dashboard"), t("command.group.app"), _noop, "Alt+Left"
+            ),
+            Command(
+                "cmd.shortcuts", t("command.shortcuts.title"), t("command.group.app"), _noop, "?"
+            ),
+        ]
+    )
+    pane.set_help_command_provider(lambda: _registry)
     pane.resize(1152, 860)
     pane.show()
     for _ in range(10):
@@ -290,7 +316,7 @@ def main() -> int:
             t("settings.extensions.libraries"),
             t("settings.extensions.external_tools"),
         ],
-        "help": [t("help.docs_heading"), t("help.problem_heading")],
+        "help": [t("help.docs_heading"), t("help.problem_heading"), t("help.shortcuts_heading")],
         "about": [t("about.updates.title"), t("about.changelog.title")],
     }
     page_keys = {

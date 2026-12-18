@@ -161,8 +161,9 @@
     "problem_body": "If something is wrong, copy this bundle into a support request. It includes version, environment, connection, library status and recent log lines — never your API token.",
     "open_log": "Open the Log",
     "open_log_tip": "Open the request/response log",
-    "keyboard_shortcuts": "Keyboard shortcuts ?",
-    "keyboard_shortcuts_tip": "Show the keyboard shortcut map (the ? key)",
+    "report_issue": "Report an issue",
+    "report_issue_tip": "Open the issue tracker in your browser",
+    "shortcuts_heading": "Keyboard shortcuts",
     "bundle_libraries": "libraries: {value}",
     "bundle_tools": "external tools: {value}"
   },

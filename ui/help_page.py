@@ -1,49 +1,62 @@
-"""Help pane: the two things a curator looks for mid-task (mockup B).
+"""Help pane: the things a curator looks for mid-task (mockup B).
 
 Section one, Documentation: a pointer to the published curator guide —
 the app does not keep a second, drifting copy of the guide in-process.
 Section two, Report a problem: a one-click support bundle (rebuilt at
 click time, never cached, never carrying the API token), a jump to the
-request/response log, and the keyboard-shortcut map.
+request/response log, and a link to the issue tracker. Section three,
+Keyboard shortcuts: the same grouped map the ``?`` overlay shows, built
+from the same live command registry (dv-62fo).
 
-The pane is hosted inside the Settings card. Its two commands are signals
-(``openLogRequested`` / ``showShortcutsRequested``); the host window wires
-them to the log page and the shortcut overlay it owns.
+The pane is hosted inside the Settings card. Its one command is a signal
+(``openLogRequested``); the host window wires it to the log page it owns.
+The command registry comes in through :meth:`set_command_provider` and is
+refreshed every time the pane is shown, so the map reflects the commands
+that exist right now.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
+from ui.command_palette import build_shortcut_grid
+from ui.commands import CommandRegistry
 from ui.i18n import t
-from ui.links import DOCS_URL
+from ui.links import DOCS_URL, ISSUES_URL
 from ui.support_bundle import build_support_bundle
 from ui.theme import FIELD_GAP
 from ui.widgets import (
     TimerOwnerMixin,
     make_action_button,
     make_body_label,
+    make_caption_label,
     make_icon_text_button,
     make_page_section_heading,
+    set_icon,
     set_sheet,
 )
 
 
 class HelpPane(TimerOwnerMixin, QWidget):
-    """The documentation pointer and the support-bundle action (mockup B)."""
+    """The docs pointer, the support-bundle action and the map (mockup B)."""
 
     #: The user asked to open the communication log.
     openLogRequested = Signal()
-    #: The user asked to see the keyboard shortcut map.
-    showShortcutsRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("HelpPane")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         set_sheet(self, "page_background", ("HelpPane",))
+
+        #: Builds the live command registry for the shortcut map; None until
+        #: the host window provides itself (tests and the layout probe build
+        #: the pane without one).
+        self._registry_provider: Callable[[], CommandRegistry] | None = None
 
         outer = QVBoxLayout(self)
         # No page-level inset: the host card already pads the page (dv-sf2d).
@@ -101,15 +114,59 @@ class HelpPane(TimerOwnerMixin, QWidget):
         log_btn.setAccessibleName(t("help.open_log"))
         log_btn.clicked.connect(self.openLogRequested)
         actions_row.addWidget(log_btn)
-        shortcuts_btn = make_action_button(t("help.keyboard_shortcuts"), kind="secondary")
-        shortcuts_btn.setToolTip(t("help.keyboard_shortcuts_tip"))
-        shortcuts_btn.setAccessibleName(t("help.keyboard_shortcuts"))
-        shortcuts_btn.clicked.connect(self.showShortcutsRequested)
-        actions_row.addWidget(shortcuts_btn)
+        issue_btn = make_action_button(t("help.report_issue"), kind="link")
+        set_icon(issue_btn, "open_external")
+        issue_btn.setToolTip(t("help.report_issue_tip"))
+        issue_btn.setAccessibleName(t("help.report_issue"))
+        issue_btn.clicked.connect(lambda: self._open(ISSUES_URL))
+        actions_row.addWidget(issue_btn)
         actions_row.addStretch(1)
         outer.addLayout(actions_row)
 
+        # -- Keyboard shortcuts ------------------------------------------
+        outer.addWidget(make_page_section_heading(t("help.shortcuts_heading")))
+        # The map is rebuilt live; a zero-margin holder lets the swap happen
+        # without disturbing the page rhythm (dv-62fo).
+        self._shortcuts_box = QWidget(self)
+        self._shortcuts_lay = QVBoxLayout(self._shortcuts_box)
+        self._shortcuts_lay.setContentsMargins(0, 0, 0, 0)
+        self._shortcuts_lay.setSpacing(0)
+        outer.addWidget(self._shortcuts_box)
+        outer.addWidget(make_caption_label(t("command.shortcuts.hint")))
+
         outer.addStretch(1)
+
+    # -- the live shortcut map ------------------------------------------
+
+    def set_command_provider(self, provider: Callable[[], CommandRegistry] | None) -> None:
+        """Point the map at the caller's live command registry (dv-62fo)."""
+        self._registry_provider = provider
+        self._refresh_shortcuts()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        """Re-draw the map so it reflects the commands that exist now."""
+        super().showEvent(event)
+        self._refresh_shortcuts()
+
+    def _refresh_shortcuts(self) -> None:
+        """Swap in a freshly built shortcut grid from the registry."""
+        registry = (
+            self._registry_provider() if self._registry_provider is not None else CommandRegistry()
+        )
+        while self._shortcuts_lay.count():
+            item = self._shortcuts_lay.takeAt(0)
+            if item is not None:
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+        grid = build_shortcut_grid(registry, self._shortcuts_box)
+        self._shortcuts_lay.addWidget(grid)
+        # An empty registry (a pane built without a provider, or one whose
+        # commands carry no chords) yields an empty grid box; hide it so the
+        # section keeps the shared rhythm - heading then hint at one
+        # FIELD_GAP, not a doubled gap around an empty holder (dv-62fo).
+        inner = grid.layout()
+        self._shortcuts_box.setVisible(inner is not None and inner.count() > 0)
 
     def _copy_support_bundle(self) -> None:
         """Rebuild the bundle from live state and put it on the clipboard."""

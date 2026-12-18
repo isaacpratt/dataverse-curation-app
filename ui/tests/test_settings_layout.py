@@ -25,7 +25,7 @@ def _expected_orders() -> dict[str, list[str]]:
             t("settings.extensions.libraries"),
             t("settings.extensions.external_tools"),
         ],
-        "help": [t("help.docs_heading"), t("help.problem_heading")],
+        "help": [t("help.docs_heading"), t("help.problem_heading"), t("help.shortcuts_heading")],
         "about": [t("about.updates.title"), t("about.changelog.title")],
     }
 

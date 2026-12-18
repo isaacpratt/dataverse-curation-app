@@ -52,6 +52,7 @@ from curation.config import (
     resolve_config_path,
     save_user_preset,
 )
+from ui.commands import CommandRegistry
 from ui.dialogs import (
     confirm,
     show_critical,
@@ -179,10 +180,8 @@ class SettingsPane(QWidget):
     # Emitted after any successful autosave persist.
     # MainWindow refreshes the dashboard from this without closing the pane.
     configurationChanged = Signal()
-    # The Help page asks for the two surfaces it points at: the request log
-    # and the keyboard-shortcut map. The host window owns both.
+    # The Help page asks for the request log; the host window owns it.
     open_log_requested = Signal()
-    show_shortcuts_requested = Signal()
 
     # Format-check libraries (pip name, import name, description).
     # The shipped build carries all of them; the list keeps install status
@@ -622,7 +621,6 @@ class SettingsPane(QWidget):
 
         self._help_pane = HelpPane(self)
         self._help_pane.openLogRequested.connect(self.open_log_requested)
-        self._help_pane.showShortcutsRequested.connect(self.show_shortcuts_requested)
         self._about_pane = AboutPane(self)
         help_page = QWidget()
         help_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -791,6 +789,10 @@ class SettingsPane(QWidget):
         page = self._page_for(key)
         if page is not None:
             self._tabs.setCurrentWidget(page)
+
+    def set_help_command_provider(self, provider: Callable[[], CommandRegistry] | None) -> None:
+        """Point the Help page's shortcut map at the live command registry."""
+        self._help_pane.set_command_provider(provider)
 
     def _page_for(self, key: str) -> QWidget | None:
         """Return the page widget for one navigation key."""

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from ui.commands import Command, CommandRegistry
 from ui.i18n import t
+from ui.theme import FIELD_GAP
 from ui.widgets import make_caption_label, make_list, make_search_field
 
 #: One row height, shared by the group headings and the command rows.
@@ -215,30 +216,44 @@ class ShortcutOverlay(QDialog):
         heading.setObjectName("HeadlineLG")
         outer.addWidget(heading)
 
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(4)
-        row = 0
-        for group, commands in registry.by_group():
-            chords = [c for c in commands if c.shortcut]
-            if not chords:
-                continue
-            title = QLabel(group)
-            title.setObjectName("FieldMD")
-            grid.addWidget(title, row, 0, 1, 2)
-            row += 1
-            for command in chords:
-                chord = QLabel(command.shortcut)
-                chord.setObjectName("CaptionSM")
-                chord.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                grid.addWidget(chord, row, 0)
-                label = QLabel(command.label)
-                label.setObjectName("BodySM")
-                grid.addWidget(label, row, 1)
-                row += 1
-        outer.addLayout(grid)
+        outer.addWidget(build_shortcut_grid(registry, self))
         outer.addWidget(make_caption_label(t("command.shortcuts.hint")))
+
+
+def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None) -> QWidget:
+    """Build the grouped shortcut map, one widget shared by both views.
+
+    The ``?`` overlay and the Help page both embed this grid, and the
+    palette and the map already share the one registry, so the two can
+    never drift: same groups, same chords, same FIELD_GAP rhythm. Groups
+    whose commands carry no chord are skipped. Passed a live registry
+    (the main window builds one fresh per open), the map reflects the
+    commands that exist right now.
+    """
+    grid_box = QWidget(parent)
+    grid = QGridLayout(grid_box)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(12)
+    grid.setVerticalSpacing(FIELD_GAP)
+    row = 0
+    for group, commands in registry.by_group():
+        chords = [c for c in commands if c.shortcut]
+        if not chords:
+            continue
+        title = QLabel(group)
+        title.setObjectName("FieldMD")
+        grid.addWidget(title, row, 0, 1, 2)
+        row += 1
+        for command in chords:
+            chord = QLabel(command.shortcut)
+            chord.setObjectName("CaptionSM")
+            chord.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(chord, row, 0)
+            label = QLabel(command.label)
+            label.setObjectName("BodySM")
+            grid.addWidget(label, row, 1)
+            row += 1
+    return grid_box
 
 
 def build_command_palette(

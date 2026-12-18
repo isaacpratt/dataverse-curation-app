@@ -6,13 +6,16 @@ audience: all                # curator | developer | contributor | all
 
 # Keyboard shortcuts
 
-Every action in the app has a keyboard path. Two surfaces list them, and both
+Every action in the app has a keyboard path. Three surfaces list them, and all
 are built from the same live command registry, so they cannot disagree:
 
 - **Command palette** — press <kbd>Ctrl</kbd>+<kbd>K</kbd>, type a few letters,
   press <kbd>Enter</kbd>. Every row shows the chord that action already has.
 - **Shortcut map** — press <kbd>?</kbd> (<kbd>Shift</kbd>+<kbd>/</kbd>) for the
   whole list, grouped by area.
+- **Help page** — Settings → **Help** shows the same grouped map under
+  **Keyboard shortcuts** (dv-62fo), rebuilt from the live registry every time
+  the page opens, so it never drifts from the other two.
 
 ## Application
 
