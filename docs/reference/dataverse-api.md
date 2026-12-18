@@ -29,6 +29,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | --- | --- | --- |
 | Token check | `GET /api/users/:me` | Settings' **Check connection** button and the dashboard/dataset workers validate the configured token through the client (`check_api_token`); a 401/403 answer is a rejected token, distinct from a missing token or an unreachable host. A validated token is cached per (instance, token) for the process |
 | Version check | `GET /api/info/version` | Settings' **Check connection** button displays the instance version after the token check passes; this request is made directly by the Settings pane, not through the client |
+| Collection role | `GET /api/dataverses/{alias}/assignments` | Settings' **Identity** card matches the authenticated user's `/api/users/:me` identifier against the collection's assignments to show the role(s) — "Role(s) on '{alias}': …" or "No direct role" when unassigned; 4xx and network failures report "Could not determine a role for this collection." instead of raising. Cached per (instance, token, alias) |
 | Discovery | `GET /api/search?q=*&type=dataset&per_page=1000&start=<n>&subtree=<alias>` | `start` is an offset, not a page. Empty or `:root`/`root` = whole repo (no subtree). First response carries `total_count`, so paging is total-driven; dedup by persistent ID |
 | In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`) |
 | Metadata | `GET /api/datasets/:persistentId?persistentId=<doi>` | Citation blocks; `versionState` drives the header link |
@@ -36,6 +37,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | Bundle download | `GET /api/access/dataset/:persistentId?…&version=draft` | No `Accept: application/json` (406); streamed `iter_content(1 MB)` with progress; tries draft → latest → unversioned |
 | Original format | `GET /api/access/datafile/:id?format=original` | Tabular originals (`.sav` etc.) |
 | Variable metadata | `GET /api/access/datafile/:id/metadata/ddi` | Per-file DDI: variable names, labels and types for the coverage check and the dictionary draft (`metadata.var_coverage`). Ingest state is read from the `ingestStatus` field of the version payload, not from a live endpoint |
+| Metadata field catalog | `GET /api/metadatablocks` (+ `/{block}`) | One list call for the block names/display names, then one call per block on a cache miss for its fields (`field`, `label`, parent); feeds the metadata coverage check's field library. The full catalog is cached on disk per (workspace, instance) |
 | Curation status | `GET …/curationStatus?persistentId=<doi>` (+ `includeHistory`) | Current label + `createTime` + assigner; `None` when unset (4xx tolerated) |
 | Bulk curation report | `GET /api/datasets/listCurationStates` (superuser, `text/csv`) | Must send `Accept: text/csv` (406 on JSON). 401/403/404 → per-dataset fallback |
 | Compare versions | `GET …/versions/:latest-published/compare/:draft` | Metadata/terms diffs + added/removed/replaced files; `None` when nothing comparable |
