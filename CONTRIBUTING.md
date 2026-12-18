@@ -67,14 +67,16 @@ CI runs the same gate on every pull request. A docs-only change still needs the 
 
 ## Issue tracking with bd
 
-The plan and all work items live in beads, a local Dolt-backed tracker:
+The plan and all work items live in beads (`bd`), a local Dolt-backed tracker. `bd` is a separate CLI that `uv sync` does not install; install it from the [beads repository](https://github.com/gastownhall/beads), then run the commands below from within a clone of this repository:
 
 ```powershell
-bd ready             # unblocked work
-bd list              # the full queue
-bd show <id>         # one item
+bd ready              # unblocked work
+bd list               # the full queue
+bd show <id>          # one item
 bd update <id> --claim
 bd close <id> --reason "Done"
+bd dolt pull          # update the plan from the remote
+bd dolt push          # publish your issue changes
 ```
 
 Create new items for work you discover, link them with `discovered-from` dependencies, and avoid duplicating an item that is already open or closed. Do not use markdown task lists as a second tracking system.

@@ -121,6 +121,7 @@ This project uses **bd** (beads) for issue tracking and project plan. Run `bd pr
 ## Quick Reference
 
 ```bash
+# Install bd first: https://github.com/gastownhall/beads (a separate CLI, not part of the Python toolchain)
 bd ready              # Find available work
 bd show <id>          # View issue details
 bd update <id> --claim  # Claim work atomically
