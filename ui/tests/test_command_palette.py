@@ -8,6 +8,7 @@ exercised under pytest-qt.
 from __future__ import annotations
 
 import os
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -345,3 +346,34 @@ def test_group_headings_wear_theme_ink_and_track_a_live_switch(qapp):
         theme.set_active_theme(original)
         theme.apply_theme(qapp, original, retheme=True)
     palette.close()
+
+
+def test_palette_object_names_resolve_to_sheet_rules():
+    """Every objectName the palette/overlay sets resolves to a real rule (dv-m8un).
+
+    The review (dv-yhfh) found three names with no rule anywhere in the app
+    sheet: "CommandRow" and "CommandList" (deleted — the rows are laid out by
+    their QHBoxLayout and the labels wear BodySM/CaptionSM, while the list
+    gets the base QListWidget rules) and "FieldMD" (renamed to StateMD, the
+    same group-heading step the palette's own headings wear). A name that
+    promises a style and gets default rendering is worse than none: it misleads
+    the next person who greps for the rule. This test keeps the module honest:
+    any future name must resolve to a selector in the app sheet.
+    """
+    from pathlib import Path
+
+    from ui import theme
+    from ui.command_palette import __file__ as module_path
+
+    module = Path(module_path).read_text(encoding="utf-8")
+    names = re.findall(r'setObjectName\("([^"]+)"\)', module)
+    assert names, "the module should be setting object names"
+
+    # The three review findings must stay gone.
+    assert "CommandRow" not in names
+    assert "CommandList" not in names
+    assert "FieldMD" not in names
+
+    sheet = theme.palette_qss()
+    unresolved = [name for name in sorted(set(names)) if f"#{name}" not in sheet]
+    assert not unresolved, f"object names with no sheet rule: {unresolved}"

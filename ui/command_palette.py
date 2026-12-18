@@ -40,7 +40,6 @@ _ROW_HEIGHT = 30
 def _row_widget(command: Command, parent: QWidget | None = None) -> QWidget:
     """One palette row: the action's words, its chord at the right edge."""
     row = QWidget(parent)
-    row.setObjectName("CommandRow")
     lay = QHBoxLayout(row)
     lay.setContentsMargins(10, 2, 10, 2)
     lay.setSpacing(8)
@@ -87,7 +86,6 @@ class CommandPalette(QDialog):
         outer.addWidget(self._search)
 
         self._list: QListWidget = make_list(parent=self)
-        self._list.setObjectName("CommandList")
         self._list.setMinimumHeight(220)
         outer.addWidget(self._list, 1)
 
@@ -283,7 +281,7 @@ def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None
         if not chords:
             continue
         title = QLabel(group)
-        title.setObjectName("FieldMD")
+        title.setObjectName("StateMD")
         grid.addWidget(title, row, 0, 1, 2)
         row += 1
         for command in chords:

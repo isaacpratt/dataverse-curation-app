@@ -16,7 +16,37 @@ from typing import TYPE_CHECKING
 from _common import Report, boot, save_artifact
 
 if TYPE_CHECKING:
-    from ui.command_palette import CommandPalette
+    from ui.command_palette import CommandPalette, ShortcutOverlay
+
+
+def check_map_group_titles(overlay: ShortcutOverlay, report: Report) -> None:
+    """Give the ? map's group titles the StateMD step the palette uses (dv-m8un).
+
+    The map's group titles (Application, This dataset, ...) used to set a
+    FieldMD object name with no rule in the app sheet, so they rendered with
+    default QLabel styling — off the type scale. They now wear StateMD, the
+    same muted 12px semibold tracked heading the palette's own group headings
+    use (dv-6mzn), so both views label their groups identically.
+    """
+    from PySide6.QtWidgets import QLabel as _QLabel
+
+    from ui import theme as _theme
+
+    titles = [
+        label
+        for label in overlay.findChildren(_QLabel)
+        if label.objectName() == "StateMD" and label.text()
+    ]
+    if not titles:
+        report.check(False, "the ? map has StateMD group titles")
+        return
+    small = _theme.FONT_SMALL
+    off_scale = [label.text() for label in titles if label.fontInfo().pixelSize() != small]
+    report.check(
+        not off_scale,
+        "the ? map's group titles sit on the type scale",
+        ", ".join(off_scale[:4]),
+    )
 
 
 def check_heading_ink(palette: CommandPalette, report: Report) -> None:
@@ -167,6 +197,7 @@ def main() -> int:
         app.processEvents()
     report.check(overlay.isVisible(), "the ? map opens")
     save_artifact(overlay, "shortcut_map.png")
+    check_map_group_titles(overlay, report)
     labels = [label.text() for label in overlay.findChildren(QLabel)]
     missing = [
         command.id
