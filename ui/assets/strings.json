@@ -497,7 +497,8 @@
       "url_placeholder": "https://demo.borealisdata.ca",
       "token": "API token",
       "token_placeholder": "API token (leave blank for public-only)",
-      "collection": "Collection alias, e.g. dv. Leave empty for the whole repository.",
+      "collection": "Collection alias",
+      "collection_hint": "Leave empty for the whole repository, get your collection's alias from your collection's url. Example: \"mcmaster\"",
       "collection_placeholder": "e.g. dv (empty = whole repository)",
       "workspace": "Workspace",
       "test_connection": "Test connection"

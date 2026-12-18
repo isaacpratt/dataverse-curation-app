@@ -306,7 +306,11 @@ class SettingsPane(QWidget):
         )
 
         self.subtree_edit = make_line_edit(t("settings.fields.collection_placeholder"))
-        form.addRow(make_field_label(t("settings.fields.collection")), self.subtree_edit)
+        self._collection_hint = make_caption_label(t("settings.fields.collection_hint"))
+        form.addRow(
+            make_field_label(t("settings.fields.collection")),
+            _hinted_field(self.subtree_edit, self._collection_hint),
+        )
 
         test_btn = make_action_button(
             t("settings.fields.test_connection"), kind="secondary", size="sm"
