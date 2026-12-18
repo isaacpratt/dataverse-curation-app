@@ -242,6 +242,74 @@ def test_next_unreviewed_skips_decided_datasets(win, qapp, monkeypatch):
     assert opened == ["doi:10.5072/FK2/B"], "the decided dataset is skipped"
 
 
+def test_empty_queue_note_lands_on_the_detail_page(win, qapp, monkeypatch):
+    """An empty review queue speaks on the page the curator is on (dv-biyj).
+
+    The review-loop commands only exist while a dataset page is open, so at
+    the end of a session the curator is on the detail page - the note used
+    to be written to the dashboard's status pill, on a page they were not
+    looking at. It now routes to the current page's own status chip.
+    """
+    from ui.dataset import DatasetDetailView
+    from ui.i18n import t
+
+    monkeypatch.setattr(DatasetDetailView, "_on_load_metadata", lambda self: None)
+    win._open_dataset("doi:10.5072/FK2/EMPTY", "Empty queue")
+    detail = win._detail
+    assert detail is not None
+    assert win._content_role() == "detail"
+    monkeypatch.setattr(win, "_queue_pids", lambda: [])
+    win._next_unreviewed()
+    status = getattr(detail, "_status_widget", None)
+    assert status is not None
+    assert status.isVisible(), "the note must be on screen"
+    assert status._title.text() == t("command.note.queue_empty")
+
+
+def test_no_unreviewed_note_lands_on_the_detail_page(win, qapp, monkeypatch):
+    """When every queue entry has a decision, the note shows on the detail page (dv-biyj).
+
+    Same routing as the empty-queue branch: the feedback surfaces on the
+    page the curator is reading, not hidden on the dashboard underneath.
+    """
+    from ui.dataset import DatasetDetailView
+    from ui.i18n import t
+
+    monkeypatch.setattr(DatasetDetailView, "_on_load_metadata", lambda self: None)
+    dash = win._dashboard
+    dash._all_datasets = [
+        {"persistent_id": "doi:10.5072/FK2/A", "title": "Alpha", "state": "DRAFT"},
+        {"persistent_id": "doi:10.5072/FK2/B", "title": "Beta", "state": "DRAFT"},
+    ]
+    dash._datasets = list(dash._all_datasets)
+    win._open_dataset("doi:10.5072/FK2/A", "Alpha")
+    detail = win._detail
+    assert detail is not None
+    assert win._content_role() == "detail"
+    monkeypatch.setattr(win, "_reviewed_pids", lambda: {"doi:10.5072/FK2/A", "doi:10.5072/FK2/B"})
+    win._next_unreviewed()
+    status = getattr(detail, "_status_widget", None)
+    assert status is not None
+    assert status.isVisible(), "the note must be on screen"
+    assert status._title.text() == t("command.note.nothing_unreviewed")
+
+
+def test_empty_queue_note_falls_back_to_the_dashboard(win, qapp, monkeypatch):
+    """Without a detail page the review note keeps its dashboard home (dv-biyj).
+
+    The palette commands only register while a dataset page is open, but the
+    loop is also reachable from elsewhere - the fallback still writes the
+    note to the dashboard's status pill rather than dropping it.
+    """
+    from ui.i18n import t
+
+    assert win._detail is not None, "the session window has a detail page open"
+    monkeypatch.setattr(win, "_detail", None)
+    monkeypatch.setattr(win, "_queue_pids", lambda: [])
+    win._next_unreviewed()
+    assert win._dashboard._progress.text() == t("command.note.queue_empty")
+
+
 def test_failing_handler_stays_open_and_surfaces(qapp, monkeypatch):
     """A command whose handler raises is not a silent no-op (dv-8eh9).
 

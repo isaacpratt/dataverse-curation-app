@@ -920,7 +920,7 @@ class MainWindow(QMainWindow):
         """Open the next/previous dataset in the queue without a decision."""
         pids = self._queue_pids()
         if not pids:
-            self._dashboard.show_note(t("command.note.queue_empty"))
+            self._note_unreviewed("command.note.queue_empty")
             return
         reviewed = self._reviewed_pids()
         current = ""
@@ -935,7 +935,24 @@ class MainWindow(QMainWindow):
             if pid not in reviewed:
                 self._open_dataset(pid, self._title_for(pid))
                 return
-        self._dashboard.show_note(t("command.note.nothing_unreviewed"))
+        self._note_unreviewed("command.note.nothing_unreviewed")
+
+    def _note_unreviewed(self, key: str) -> None:
+        """Surface a review-loop dead-end on the page the curator is on (dv-biyj).
+
+        The review-loop commands only exist while a dataset page is open, so
+        at the end of a review session the curator is on the detail page -
+        writing the note to the dashboard's status pill hid it on the page
+        underneath. When the detail page is the current page, route the note
+        to its header status chip; otherwise fall back to the dashboard note.
+        """
+        detail = getattr(self, "_detail", None)
+        if detail is not None and self._content_role() == "detail":
+            set_status = getattr(detail, "_set_status", None)
+            if set_status is not None:
+                set_status(t(key), tone="info")
+                return
+        self._dashboard.show_note(t(key))
 
     def _title_for(self, pid: str) -> str:
         row = None
