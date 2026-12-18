@@ -22,7 +22,7 @@ A desktop curation assistant for Alliance Dataverse instances. It pulls in datas
 
 - **Curation queue** — searches and filters datasets from the configured Dataverse, with saved column layouts and per-dataset curation labels.
 - **Approval-gated downloads** — shows file counts, sizes and access conditions first; the originals are staged locally and verified, with guestbook support and a cancellable progress view.
-- **Automated checks** — 22 format checkers (CSV/XLSX/SPSS/SAS/Stata, JSON/XML, images, PDF, tabular and geospatial formats, archives, secrets, FASTQ and more) plus dataset-level inventory/access checks. Optional libraries degrade to warnings rather than failures.
+- **Automated checks** — 20 format checkers (CSV/XLSX/SPSS/SAS/Stata, JSON/XML, images, PDF, tabular and geospatial formats, archives, secrets, FASTQ and more) plus dataset-level inventory/access checks. Optional libraries degrade to warnings rather than failures.
 - **Metadata completeness** — McMaster and Minimal profiles (and custom rulesets) with per-field required/optional rules, entry-correctness checks, and a per-dataset response draft.
 - **Dataset detail** — version diffs, a file manifest, findings by file and by dataset, a request log, and JSON/Markdown report export.
 
@@ -86,9 +86,9 @@ verified by automated checks.
 - [Tutorial: your first review](https://isaacpratt.github.io/dataverse-curation-app/tutorials/first-review/) — learn by doing, end to end.
 - [How-to guides](https://isaacpratt.github.io/dataverse-curation-app/how-to/install/) — install, configure, download, respond, run headless, add a check, build and release.
 - [Reference](https://isaacpratt.github.io/dataverse-curation-app/reference/checks/) — checks, report contract, configuration, CLI, API, glossary.
-- [Explanation](https://isaacpratt.github.io/dataverse-curation-app/explanation/architecture/) — architecture, discovery design, entry correctness, the R-to-Python port and UI conventions.
+- [Explanation](docs/internal/explanation/architecture.md) — architecture, discovery design, entry correctness, the R-to-Python port and UI conventions (an internal page, in the repo rather than on the site).
 - [Troubleshooting](https://isaacpratt.github.io/dataverse-curation-app/troubleshooting/) — symptoms and fixes.
-- [Documentation style guide](https://isaacpratt.github.io/dataverse-curation-app/style-guide/) — the rules every docs pull request follows.
+- [Documentation style guide](docs/internal/style-guide.md) — the rules every docs pull request follows (an internal page, in the repo rather than on the site).
 
 Build or preview locally with `uv run poe docs` or `uv run poe docs-serve`;
 run the full docs gate with `uv run poe docs-check`. Contributors: see

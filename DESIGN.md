@@ -24,11 +24,11 @@ colors:
   warning: "#b45309"
 typography:
   headline:
-    fontFamily: "Inter, 'Segoe UI', sans-serif"
+    fontFamily: "Fraunces, Georgia, serif"
     fontSize: "22px"
     fontWeight: 600
   title:
-    fontFamily: "Inter, 'Segoe UI', sans-serif"
+    fontFamily: "Fraunces, Georgia, serif"
     fontSize: "16px"
     fontWeight: 600
   body:
@@ -118,11 +118,11 @@ A Material-3-like ramp: brand blue and violet accents on a lavender-neutral surf
 
 ## Typography
 
-**Display Font:** Inter (with 'Segoe UI' fallback) — 700 weight, used for metric values.
+**Display / Heading Font:** Fraunces (with Georgia fallback) — the face for the 22px and 16px steps: 700 weight for metric values, 600 for page/headline and card titles.
 **Body Font:** Inter — 13px regular/medium for copy, table cells, and values.
 **Label/Mono Font:** JetBrains Mono (Consolas fallback) for the log, identifiers, and raw payloads.
 
-**Character:** A working sans with obvious weight steps: bold values, semibold labels, regular body. No display face, no italics for emphasis.
+**Character:** Fraunces carries the display and heading steps (22px and 16px); Inter carries 13px/12px body and label text. Obvious weight steps: bold values, semibold labels, regular body; no italics for emphasis.
 
 ### Hierarchy
 - **Display** (700, 22px): metric-card values only.
@@ -135,7 +135,7 @@ A Material-3-like ramp: brand blue and violet accents on a lavender-neutral surf
 - **Micro** (700, 10px): log-level badges and compact pills.
 
 ### Named Rules
-**The One Scale Rule.** All sizes come from `FONT_*` in `ui/theme.py`. No view writes a raw `font-size:` (enforced by `test_no_raw_font_sizes_outside_the_theme`).
+**The One Scale Rule.** All sizes come from `FONT_*` in `ui/theme.py`. No view writes a raw `font-size:` (enforced by `ui/tests/test_type_scale.py::test_no_raw_font_sizes_anywhere`).
 
 ## Layout
 
@@ -153,7 +153,7 @@ One radius: 8px on cards, inputs, buttons, badges, menus, and table corners. Squ
 
 ## Components
 
-Built through the kit in `ui/widgets.py`; styled through mixins in `ui/theme.py`. A view never paints for itself (enforced by `ui/tests/test_theme_conformance.py`).
+Built through the kit in `ui/widgets.py`; styled through mixins in `ui/theme.py`. A view never paints for itself (enforced by `ui/tests/test_theme_conformance.py::test_no_view_writes_its_own_stylesheet`).
 
 ### Buttons
 - **Shape:** 8px radius; heights 32 (sm), 36 (md), 40 (lg) — every target clears the 24px minimum.

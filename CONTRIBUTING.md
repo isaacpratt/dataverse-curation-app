@@ -52,7 +52,7 @@ CI runs the same gate on every pull request. A docs-only change still needs the 
 
 ## Write documentation
 
-- Follow [docs/internal/style-guide.md](docs/internal/style-guide.md) (also available on the [published documentation site](https://isaacpratt.github.io/dataverse-curation-app/style-guide/)).
+- Follow [docs/internal/style-guide.md](docs/internal/style-guide.md). It is an internal page (in the repo, not on the published site), so review it here.
 - Put one idea in one page and keep each page in one Diátaxis quadrant.
 - Use relative links between pages in `docs/`, fenced code blocks with a language, and commands copied from `pyproject.toml`.
 - Add a new page to the explicit `nav` in `zensical.toml`.
