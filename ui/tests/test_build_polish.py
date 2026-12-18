@@ -191,42 +191,42 @@ def test_extensions_wait_for_background_probe(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
         # Before the worker completes the table shows placeholders, never a
-        # synchronous metadata probe on the GUI thread.
+        # synchronous metadata probe on the GUI thread (no event loop
+        # turn has run, so the construction-time timer has not fired).
         before = pane.ext_table.item(0, 2)
         assert before is not None
-        assert before.text() == "…"
+        assert before.text() == "?"
         pane._start_probe_worker()
         assert pane._probe_worker is not None
         pane._probe_worker.wait(5000)
         _pump(qapp)
         after = pane.ext_table.item(0, 2)
         assert after is not None
-        assert after.text() != "…"
+        assert after.text() != "?"
     finally:
         pane.deleteLater()
         _pump(qapp, 10)
 
 
-def test_refresh_sizes_forces_the_worker_instead_of_recursing(monkeypatch):
+def test_start_probe_worker_starts_at_most_one(monkeypatch):
+    """The probe worker is started once; a second call while it runs is a no-op."""
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    seen: list[bool] = []
-    monkeypatch.setattr(
-        SettingsPane, "_start_size_worker", lambda self, *, force=False: seen.append(force)
-    )
     cfg = Config()
-    cfg.app.workspace = Path("C:/tmp/settings-refresh")
+    cfg.app.workspace = Path("C:/tmp/settings-probe-once")
     pane = SettingsPane(cfg)
     try:
-        pane._refresh_sizes()
-        assert seen == [True]
+        pane._start_probe_worker()
+        first = pane._probe_worker
+        assert first is not None
+        pane._start_probe_worker()
+        assert pane._probe_worker is first
     finally:
         pane.deleteLater()
 

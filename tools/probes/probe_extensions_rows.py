@@ -18,11 +18,12 @@ from PySide6.QtWidgets import QPushButton
 
 from ui.settings_dialog import SettingsPane
 
+# Avoid the probe worker touching the real environment.
+SettingsPane._start_probe_worker = lambda self, **_kwargs: None
+
 
 def main() -> int:
     app, cfg = boot()
-    # Avoid the size worker touching the real environment.
-    SettingsPane._start_size_worker = lambda self: None
 
     cfg.dataverse.base_url = "https://demo.borealisdata.ca"
     cfg.dataverse.api_token = ""
@@ -45,7 +46,7 @@ def main() -> int:
     )
 
     for row in range(table.rowCount()):
-        cell = table.cellWidget(row, 5)
+        cell = table.cellWidget(row, 4)
         buttons = cell.findChildren(QPushButton) if cell else []
         if not buttons:
             report.check(False, f"row {row} carries buttons", "cell missing")

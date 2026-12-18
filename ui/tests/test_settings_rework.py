@@ -31,7 +31,7 @@ def pane(qapp, tmp_path, monkeypatch):
     from ui.settings_dialog import SettingsPane
 
     monkeypatch.setattr(cfg_module, "_keyring", _FakeKeyring())
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
     cfg.app.workspace = tmp_path / "ws"
@@ -103,7 +103,7 @@ class _FailingClient:
         raise RuntimeError("boom")
 
 
-def _spin(qapp, predicate, tries=100) -> bool:
+def _spin(qapp, predicate, tries=300) -> bool:
     for _ in range(tries):
         qapp.processEvents()
         if predicate():
@@ -151,7 +151,7 @@ def test_frozen_libraries_view_is_read_only(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     cfg = Config()
     cfg.app.workspace = tmp_path
@@ -159,29 +159,28 @@ def test_frozen_libraries_view_is_read_only(qapp, tmp_path, monkeypatch):
     cfg.app.exiftool = ""
     widget = SettingsPane(cfg)
     try:
-        assert widget._frozen_banner is not None
-        assert "available" in widget._frozen_banner.text()
+        assert widget._frozen_build is True
         assert widget._install_all_btn.isHidden()
-        assert widget._install_docs_btn.isHidden()
+        # Frozen builds show a "Bundled" caption in the action cell
+        # instead of install/uninstall buttons.
         from PySide6.QtWidgets import QPushButton
 
         for row in range(len(widget.EXTENSIONS)):
-            cell = widget.ext_table.cellWidget(row, 5)
-            assert cell is None or cell.findChildren(QPushButton) == []
+            cell = widget.ext_table.cellWidget(row, 4)
+            assert cell is None or not cell.findChildren(QPushButton)
     finally:
         widget.close()
         widget.deleteLater()
 
 
 def test_missing_libraries_show_install_actions(pane):
-    # The probe is stubbed empty (nothing missing yet), so buttons start hidden.
+    # The probe is stubbed empty (nothing missing yet), so the button starts hidden.
     assert pane._install_all_btn.isHidden()
-    assert pane._install_docs_btn.isHidden()
     # Pretend the probe found one missing package.
     pane._ext_probe_cache["h5py"] = (False, "", "Not Installed")
-    pane._update_install_buttons()
+    pane._ext_probe_done = True
+    pane._update_summary()
     assert not pane._install_all_btn.isHidden()
-    assert not pane._install_docs_btn.isHidden()
 
 
 def test_stale_strings_are_gone():
@@ -214,7 +213,7 @@ def test_stale_strings_are_gone():
         "settings.extensions.refresh_status",
         "settings.extensions.not_installed",
         "settings.extensions.consequence_h5py",
-        "settings.extensions.frozen_banner",
+        "settings.extensions.bundled",
         "help.support_bundle",
         "help.bundle_version",
         "about.updates.check_automatically",

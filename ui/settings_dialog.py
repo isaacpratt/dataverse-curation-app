@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QShowEvent
+from PySide6.QtCore import QPoint, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QShowEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -34,8 +34,10 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidgetItem,
+    QMenu,
     QSizePolicy,
     QTableWidgetItem,
     QTabWidget,
@@ -61,14 +63,17 @@ from ui.i18n import t
 from ui.support_bundle import set_last_identity, tilde_path
 from ui.table_layout import TableLayout
 from ui.theme import (
+    FIELD_GAP,
+    FONT_SMALL,
+    HINT_GAP,
     enable_table_copy,
-    role,
     selectable_labels,
     transparent_surface_qss,
 )
 from ui.widgets import (
     AppTable,
     make_action_button,
+    make_badge,
     make_caption_label,
     make_card,
     make_combo,
@@ -77,7 +82,7 @@ from ui.widgets import (
     make_icon_text_button,
     make_line_edit,
     make_list,
-    make_section_heading,
+    make_page_section_heading,
     set_flush_table_style,
     set_sheet,
 )
@@ -94,6 +99,26 @@ def _open_path(path: Path) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
     except Exception:
         pass
+
+
+def _field_stack(*items: Any) -> QVBoxLayout:
+    """Stack a field and its hint line(s) with the shared HINT_GAP."""
+    lay = QVBoxLayout()
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(HINT_GAP)
+    for item in items:
+        if isinstance(item, QLayout):
+            lay.addLayout(item)
+        else:
+            lay.addWidget(item)
+    return lay
+
+
+def _hinted_field(*items: Any) -> QWidget:
+    """Build the cell widget for a form field that carries hint lines (dv-sf2d)."""
+    host = QWidget()
+    host.setLayout(_field_stack(*items))
+    return host
 
 
 class _ShellWorker(QThread):
@@ -120,28 +145,6 @@ class _ShellWorker(QThread):
                 t("settings.extensions.shell_failed", exc=exc),
             )
         self.done.emit(ok, title, message)
-
-
-class _SizeWorker(QThread):
-    """Compute package sizes off the GUI thread; emits dict[size-key → human size]."""
-
-    done = Signal(dict)
-
-    def __init__(
-        self,
-        func: Callable[[], dict[str, str]],
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        register_worker(self)
-        self._func = func
-
-    def run(self) -> None:
-        try:
-            result = self._func()
-        except Exception:
-            result = {}
-        self.done.emit(result if isinstance(result, dict) else {})
 
 
 class _ProbeWorker(QThread):
@@ -176,6 +179,10 @@ class SettingsPane(QWidget):
     # Emitted after any successful autosave persist.
     # MainWindow refreshes the dashboard from this without closing the pane.
     configurationChanged = Signal()
+    # The Help page asks for the two surfaces it points at: the request log
+    # and the keyboard-shortcut map. The host window owns both.
+    open_log_requested = Signal()
+    show_shortcuts_requested = Signal()
 
     # Format-check libraries (pip name, import name, description).
     # The shipped build carries all of them; the list keeps install status
@@ -195,7 +202,7 @@ class SettingsPane(QWidget):
         ("hush-scan", "hush", t("settings.extensions.used_hush")),
     ]
 
-    def __init__(self, config: Config, parent: QWidget | None = None) -> None:  # noqa: C901 - form assembly grew with the identity card
+    def __init__(self, config: Config, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._config = config
         # Scoped to self: a bare `background` rule would act subtree-wide
@@ -240,10 +247,11 @@ class SettingsPane(QWidget):
         # 1016x693 stack, clipping the table's last row).
         connection_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         form = QFormLayout(connection_page)
-        form.setContentsMargins(16, 16, 16, 16)
-        form.setSpacing(12)
+        # The card body already insets the page (16/12); the form adds none.
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(FIELD_GAP)
         form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(FIELD_GAP)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -251,10 +259,7 @@ class SettingsPane(QWidget):
 
         # Field labels wear the LabelStrongSM token: small and semibold on
         # the primary text colour, so each label scans before its field.
-        dataverse_heading = make_section_heading(t("settings.sections.dataverse"))
-        # The breathing room under the heading, as a margin rather than
-        # as padding painted into the label.
-        dataverse_heading.setContentsMargins(0, 8, 0, 0)
+        dataverse_heading = make_page_section_heading(t("settings.sections.dataverse"))
         form.addRow(dataverse_heading)
         self.preset_combo = make_combo(
             [label for label, _url in all_preset_entries()], min_width=200
@@ -282,9 +287,8 @@ class SettingsPane(QWidget):
         self._token_toggle.setCheckable(True)
         self._token_toggle.toggled.connect(self._on_toggle_token_visibility)
         token_row.addWidget(self._token_toggle)
-        form.addRow(make_field_label(t("settings.fields.token")), token_row)
-        # Token storage caption + "Where do I get a token?" link, where
-        # the storage question lives.
+        # Token storage caption + "Where do I get a token?" link, tucked
+        # under the field with the shared hint gap (dv-sf2d).
         self._token_storage_label = make_caption_label(self._token_storage_caption())
         token_info_row = QHBoxLayout()
         token_info_row.setContentsMargins(0, 0, 0, 0)
@@ -297,58 +301,12 @@ class SettingsPane(QWidget):
         )
         self._get_token_btn.clicked.connect(self._open_token_help)
         token_info_row.addWidget(self._get_token_btn)
-        form.addRow("", token_info_row)
+        form.addRow(
+            make_field_label(t("settings.fields.token")), _hinted_field(token_row, token_info_row)
+        )
 
         self.subtree_edit = make_line_edit(t("settings.fields.collection_placeholder"))
         form.addRow(make_field_label(t("settings.fields.collection")), self.subtree_edit)
-
-        ws_row = QHBoxLayout()
-        ws_row.setContentsMargins(0, 0, 0, 0)
-        ws_row.setSpacing(8)
-        self.workspace_edit = make_line_edit()
-        browse_btn = make_action_button(t("common.browse"), kind="secondary", size="sm")
-        browse_btn.clicked.connect(self._browse_workspace)
-        ws_row.addWidget(self.workspace_edit, 1)
-        ws_row.addWidget(browse_btn, 0)
-        downloads_btn = make_icon_text_button(
-            t("settings.connection.open_downloads"),
-            "folder-open",
-            kind="secondary",
-            size="sm",
-        )
-        downloads_btn.setToolTip(t("settings.connection.open_downloads_tip"))
-        downloads_btn.clicked.connect(self._open_downloads_folder)
-        ws_row.addWidget(downloads_btn, 0)
-        workspace_heading = make_section_heading(t("settings.sections.workspace"))
-        workspace_heading.setContentsMargins(0, 8, 0, 0)
-        form.addRow(workspace_heading)
-        form.addRow(make_field_label(t("settings.fields.workspace")), ws_row)
-        form.addRow("", make_caption_label(t("settings.connection.workspace_hint")))
-        # "Saved to <config path>" with the config path opening the file.
-        try:
-            cfg_path = (
-                Path(self._config.source_path)
-                if self._config.source_path is not None
-                else resolve_config_path(None)
-            )
-            self._config_path_label = make_caption_label(
-                t("settings.connection.saved_to", path=tilde_path(cfg_path))
-            )
-            self._config_path_label.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
-                | Qt.TextInteractionFlag.TextSelectableByKeyboard
-            )
-            self._config_path_btn = make_icon_button(
-                "folder-open", t("settings.connection.open_config")
-            )
-            self._config_path_btn.clicked.connect(lambda _checked=False: _open_path(cfg_path))
-            ws_info_row = QHBoxLayout()
-            ws_info_row.setContentsMargins(0, 0, 0, 0)
-            ws_info_row.addWidget(self._config_path_label, 1)
-            ws_info_row.addWidget(self._config_path_btn)
-            form.addRow("", ws_info_row)
-        except Exception:
-            pass
 
         test_btn = make_action_button(
             t("settings.fields.test_connection"), kind="secondary", size="sm"
@@ -388,8 +346,7 @@ class SettingsPane(QWidget):
         # Signed-in user (identity from GET /api/users/:me, collection
         # role by matching that identifier in the alias assignments).
         # Lives on the Connection page, directly under Test connection.
-        signed_in_heading = make_section_heading(t("settings.sections.signed_in"))
-        signed_in_heading.setContentsMargins(0, 8, 0, 0)
+        signed_in_heading = make_page_section_heading(t("settings.sections.signed_in"))
         form.addRow(signed_in_heading)
         self._user_identifier = self._make_user_value()
         form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
@@ -422,14 +379,61 @@ class SettingsPane(QWidget):
         identity_row.addWidget(self._refresh_identity_btn)
         form.addRow("", identity_row)
 
+        # Workspace section (mockup A order: Dataverse, Signed in,
+        # Workspace, Appearance). The field stacks its hint line and the
+        # "saved to" line at the shared hint gap.
+        workspace_heading = make_page_section_heading(t("settings.sections.workspace"))
+        form.addRow(workspace_heading)
+        ws_row = QHBoxLayout()
+        ws_row.setContentsMargins(0, 0, 0, 0)
+        ws_row.setSpacing(8)
+        self.workspace_edit = make_line_edit()
+        browse_btn = make_action_button(t("common.browse"), kind="secondary", size="sm")
+        browse_btn.clicked.connect(self._browse_workspace)
+        ws_row.addWidget(self.workspace_edit, 1)
+        ws_row.addWidget(browse_btn, 0)
+        downloads_btn = make_icon_text_button(
+            t("settings.connection.open_downloads"),
+            "folder-open",
+            kind="secondary",
+            size="sm",
+        )
+        downloads_btn.setToolTip(t("settings.connection.open_downloads_tip"))
+        downloads_btn.clicked.connect(self._open_downloads_folder)
+        ws_row.addWidget(downloads_btn, 0)
+        ws_items: list[Any] = [ws_row, make_caption_label(t("settings.connection.workspace_hint"))]
+        # "Saved to <config path>" with the config path opening the file.
+        try:
+            cfg_path = (
+                Path(self._config.source_path)
+                if self._config.source_path is not None
+                else resolve_config_path(None)
+            )
+            self._config_path_label = make_caption_label(
+                t("settings.connection.saved_to", path=tilde_path(cfg_path))
+            )
+            self._config_path_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+                | Qt.TextInteractionFlag.TextSelectableByKeyboard
+            )
+            self._config_path_btn = make_icon_button(
+                "folder-open", t("settings.connection.open_config")
+            )
+            self._config_path_btn.clicked.connect(lambda _checked=False: _open_path(cfg_path))
+            ws_info_row = QHBoxLayout()
+            ws_info_row.setContentsMargins(0, 0, 0, 0)
+            ws_info_row.addWidget(self._config_path_label, 1)
+            ws_info_row.addWidget(self._config_path_btn)
+            ws_items.append(ws_info_row)
+        except Exception:
+            pass
+        form.addRow(make_field_label(t("settings.fields.workspace")), _hinted_field(*ws_items))
+
         # Appearance section: a three-way segmented control (Light /
         # Dark / System). Selecting System stores "auto" (the config
         # already supports it; resolve at apply time).
-        appearance_heading = make_section_heading(t("settings.sections.appearance"))
-        appearance_heading.setContentsMargins(0, 8, 0, 0)
+        appearance_heading = make_page_section_heading(t("settings.sections.appearance"))
         form.addRow(appearance_heading)
-        theme_label = make_field_label(t("settings.appearance.theme_label"))
-        form.addRow(theme_label)
         theme_row = QHBoxLayout()
         theme_row.setContentsMargins(0, 0, 0, 0)
         theme_row.setSpacing(4)
@@ -451,51 +455,77 @@ class SettingsPane(QWidget):
             self._theme_group.addButton(btn)
             theme_row.addWidget(btn)
             self._theme_buttons[mode] = btn
-        theme_row.addStretch(1)
-        form.addRow("", theme_row)
+        # The hint rides on the same row, as in the mockup ("Theme  ⬤ ⬤ ⬤
+        # System follows your OS light/dark setting.").
+        theme_hint = make_caption_label(t("settings.appearance.theme_system_tip"))
+        theme_hint.setContentsMargins(8, 0, 0, 0)
+        theme_row.addWidget(theme_hint, 1)
+        form.addRow(make_field_label(t("settings.appearance.theme_label")), theme_row)
         # Restore the stored mode from config (called from _load_from_config).
         self._apply_theme_buttons()
 
-        # Extensions tab: optional libs + external binaries.
-        # Flush tab page (card pattern): zero layout margins; the table
-        # bleeds edge-to-edge while the hint/buttons below keep an inset.
-        # Table is first (square top meets the tab bar) but not last
-        # (square bottom meets the inset content below).
+        # Libraries page (mockup C): a summary banner that answers "am I
+        # OK?", the packages table, an "External tools" sub-table for the
+        # binaries, and a quiet footer with only Refresh status. Column
+        # reset lives on the table's header context menu, as on the
+        # Dashboard; sizes live in the support bundle, not the table.
         ext_tab = QWidget()
         ext_tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         ext_layout = QVBoxLayout(ext_tab)
         ext_layout.setContentsMargins(0, 0, 0, 0)
-        # dv-ub0: keep some air between the flush table and the hint strip.
-        ext_layout.setSpacing(12)
-        self.ext_table = AppTable(
+        ext_layout.setSpacing(FIELD_GAP)
+
+        summary_row = QHBoxLayout()
+        summary_row.setContentsMargins(12, 0, 12, 0)
+        summary_row.setSpacing(8)
+        self._summary_banner = make_caption_label("")
+        summary_row.addWidget(self._summary_banner, 1)
+        # Source builds with something missing gain an Install-all action;
+        # the frozen build never shows dead pip buttons.
+        self._install_all_btn = make_action_button(
+            t("settings.extensions.install_all"), kind="secondary", size="sm"
+        )
+        self._install_all_btn.clicked.connect(self._install_all)
+        self._install_all_btn.setVisible(False)
+        summary_row.addWidget(self._install_all_btn, 0)
+        ext_layout.addLayout(summary_row)
+
+        self._frozen_build = bool(getattr(sys, "frozen", False))
+
+        def _make_libs_table(headers: list[str]) -> AppTable:
+            table = AppTable(
+                headers,
+                widths={0: 120, 1: 110, 2: 90, 4: 200},
+                row_height=44,
+                stretch_last=False,
+                # NOTE: sorting stays OFF here on purpose — per-row action
+                # buttons are cell *widgets*, which Qt does not move when rows
+                # sort (the original dashboard-garbling bug). All item-only
+                # tables sort; this one must not.
+                sortable=False,
+            )
+            # Used-for column absorbs leftover width.
+            table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+            # Qt derives CELL-WIDGET geometry from the item content box whenever
+            # a stylesheet is active: the app's `QTableWidget::item` rule
+            # (padding 10px 12px + 1px border-bottom) shrank every action cell to
+            # 13px inside a 34px row, clipping the 28px buttons to hollow slivers
+            # that painted over the Used-for column (2026-10-02). Zeroing the
+            # vertical padding here (12px horizontal inset kept, item text stays
+            # centered at the same y) lets the cell fill the row; the row
+            # separator still comes from the app rule's border-bottom.
+            set_flush_table_style(table, last=False, item_padding="0px 12px")
+            return table
+
+        self.ext_table = _make_libs_table(
             [
                 t("settings.extensions.columns.package"),
-                t("settings.extensions.columns.installed"),
+                t("settings.extensions.columns.status"),
                 t("settings.extensions.columns.version"),
-                t("settings.extensions.columns.size"),
                 t("settings.extensions.columns.used_for"),
                 t("settings.extensions.columns.action"),
-            ],
-            widths={0: 110, 1: 80, 2: 90, 3: 90, 4: 200, 5: 300},
-            row_height=44,
-            stretch_last=False,
-            # NOTE: sorting stays OFF here on purpose — per-row action
-            # buttons are cell *widgets*, which Qt does not move when rows
-            # sort (the original dashboard-garbling bug). All item-only
-            # tables sort; this one must not.
-            sortable=False,
+            ]
         )
-        # Used-for column absorbs leftover width.
-        self.ext_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        # Qt derives CELL-WIDGET geometry from the item content box whenever
-        # a stylesheet is active: the app's `QTableWidget::item` rule
-        # (padding 10px 12px + 1px border-bottom) shrank every action cell to
-        # 13px inside a 34px row, clipping the 28px buttons to hollow slivers
-        # that painted over the Used-for column (2026-10-02). Zeroing the
-        # vertical padding here (12px horizontal inset kept, item text stays
-        # centered at the same y) lets the cell fill the row; the row
-        # separator still comes from the app rule's border-bottom.
-        set_flush_table_style(self.ext_table, last=False, item_padding="0px 12px")
         # Remember the user's column widths/order across sessions. The
         # controller owns the persistence: it saves user gestures only.
         try:
@@ -505,66 +535,55 @@ class SettingsPane(QWidget):
                 self.ext_table.horizontalHeader(),
                 view=self.ext_table,
             )
-            # The Extensions table gained a Version column at index 2
-            # (dv-bld): re-key a layout saved before that onto the new
-            # shape so it still applies; entries already in the new shape
-            # are left alone.
+            # The table gained a Version column at index 2 (dv-bld) and the
+            # Size column left at dv-sf2d: re-key a layout saved before the
+            # current shape onto it; entries already in the new shape are
+            # left alone.
             from curation.storage import remap_table_layout_entry
 
             remap_table_layout_entry(
                 self._config.app.workspace,
                 "extensions",
-                [0, 1, None, 2, 3, 4],
+                [0, 1, 2, 4, 5],
                 default_width=90,
             )
             if self._ext_layout.restore():
                 self.ext_table.disable_auto_fit()
         except Exception:
             pass
+        # Column reset moves to the header's context menu (as on the
+        # Dashboard), out of the footer.
+        ext_header = self.ext_table.horizontalHeader()
+        ext_header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        ext_header.customContextMenuRequested.connect(self._show_extensions_header_menu)
         ext_layout.addWidget(self.ext_table, 1)
-        self._frozen_build = bool(getattr(sys, "frozen", False))
-        self._frozen_banner: QLabel | None = None
-        if self._frozen_build:
-            self._frozen_banner = make_caption_label(
-                t(
-                    "settings.extensions.frozen_banner",
-                    available=len(self.EXTENSIONS),
-                    total=len(self.EXTENSIONS),
-                )
-            )
-            ext_layout.addWidget(self._frozen_banner)
-        bottom = QWidget()
-        bottom_lay = QVBoxLayout(bottom)
-        bottom_lay.setContentsMargins(12, 4, 12, 12)
-        ext_btn_row = QHBoxLayout()
+
+        ext_layout.addWidget(make_page_section_heading(t("settings.extensions.external_tools")))
+        self.tools_table = _make_libs_table(
+            [
+                t("settings.extensions.columns.tool"),
+                t("settings.extensions.columns.status"),
+                t("settings.extensions.columns.version"),
+                t("settings.extensions.columns.used_for"),
+                t("settings.extensions.columns.action"),
+            ]
+        )
+        ext_layout.addWidget(self.tools_table, 0)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(12, 0, 12, 0)
+        bottom_row.setSpacing(8)
         self.ext_status = QLabel("")
         self.ext_status.setObjectName("CaptionSM")
-        ext_btn_row.addWidget(self.ext_status, 1)
+        self.ext_status.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        bottom_row.addWidget(self.ext_status, 1)
         refresh_ext_btn = make_action_button(
             t("settings.extensions.refresh_status"), kind="secondary"
         )
         refresh_ext_btn.setToolTip(t("settings.extensions.refresh_status"))
-        refresh_ext_btn.clicked.connect(self._refresh_sizes)
-        ext_btn_row.addWidget(refresh_ext_btn)
-        # Shown only once the probe reports something missing (and never
-        # in frozen builds, which cannot pip install).
-        self._install_docs_btn = make_icon_text_button(
-            t("settings.extensions.install_docs"),
-            "open_external",
-            kind="secondary",
-        )
-        self._install_docs_btn.setToolTip(t("settings.extensions.install_docs_tip"))
-        self._install_docs_btn.clicked.connect(self._open_install_docs)
-        self._install_docs_btn.setVisible(False)
-        ext_btn_row.addWidget(self._install_docs_btn)
-        self._install_all_btn = make_action_button(
-            t("settings.extensions.install_all"), kind="secondary"
-        )
-        self._install_all_btn.clicked.connect(self._install_all)
-        self._install_all_btn.setVisible(False)
-        ext_btn_row.addWidget(self._install_all_btn)
-        bottom_lay.addLayout(ext_btn_row)
-        ext_layout.addWidget(bottom)
+        refresh_ext_btn.clicked.connect(self._refresh_status)
+        bottom_row.addWidget(refresh_ext_btn)
+        ext_layout.addLayout(bottom_row)
         tabs.addTab(connection_page, t("settings.tabs.connection"))
         self._connection_page = connection_page
         tabs.addTab(ext_tab, t("settings.tabs.libraries"))
@@ -572,18 +591,16 @@ class SettingsPane(QWidget):
 
         # Help and About are settings pages now, not separate top-level
         # destinations (dv-mqts): the same panes are hosted here. Tab order
-        # matches the nav rail: connection, libraries, help, about.
+        # matches the nav rail: connection, libraries, help, about. Their
+        # actions are wired back out through the pane's signals so the
+        # main window keeps one entry point for both.
         from ui.about_pane import AboutPane
         from ui.help_page import HelpPane
 
         self._help_pane = HelpPane(self)
+        self._help_pane.openLogRequested.connect(self.open_log_requested)
+        self._help_pane.showShortcutsRequested.connect(self.show_shortcuts_requested)
         self._about_pane = AboutPane(self)
-        # The card header already titles the page: the hosted panes' own
-        # page headings would be a second HeadlineLG on the page.
-        for hosted in (self._help_pane, self._about_pane):
-            for heading in hosted.findChildren(QLabel):
-                if heading.objectName() == "HeadlineLG":
-                    heading.setObjectName("HeadlineMD")
         help_page = QWidget()
         help_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         help_lay = QVBoxLayout(help_page)
@@ -652,28 +669,27 @@ class SettingsPane(QWidget):
         self.preset_combo.currentTextChanged.connect(self._on_preset_changed)
         self._tool_paths: dict[str, str] = {}
         self._shell_worker: _ShellWorker | None = None
-        self._size_worker: _SizeWorker | None = None
         self._probe_worker: _ProbeWorker | None = None
         # Package version probing falls back to importing libraries in a
         # frozen build, which takes >1s on first open. Cache the result and
         # compute it off the GUI thread (dv-sfkb).
         self._ext_probe_cache: dict[str, tuple[bool | None, str, str]] = {}
-        # Package-size cache: os.walk per package is seconds-slow, so sizes
-        # are computed once per pane lifetime; Refresh re-walks on demand.
-        # First paint shows "…" and fills in from a background worker so the
-        # GUI thread never blocks on importlib.metadata + os.walk.
-        self._size_cache: dict[str, str] = {}
+        self._ext_probe_done = False
+        # Resolved tool paths from the last refresh (drives the summary
+        # line and the tools table); refreshed off the GUI-critical path
+        # (a PATH lookup per tool, not a package walk).
+        self._tool_resolved: dict[str, str] = {}
         # Build the widgets now, but defer the slow first fill (package
-        # metadata + the size walk) so opening Settings is not blocked
-        # (2026-11-24). The size worker already runs off the GUI thread;
-        # this only moves its start past the first paint.
+        # metadata probing) so opening Settings is not blocked
+        # (2026-11-24). The probe runs off the GUI thread; this only
+        # moves its start past the first paint.
         self.reload()
         try:
             selectable_labels(self)
             enable_table_copy(self.ext_table)
+            enable_table_copy(self.tools_table)
         except Exception:
             pass
-        QTimer.singleShot(0, self._start_size_worker)
         QTimer.singleShot(0, self._start_probe_worker)
 
     def _build_card(self, tabs: QTabWidget) -> QFrame:
@@ -864,82 +880,11 @@ class SettingsPane(QWidget):
         if not isinstance(result, dict):
             return
         self._ext_probe_cache.update(result)
+        self._ext_probe_done = True
         self._refresh_extensions()
 
     def _clear_probe_worker(self) -> None:
         self._probe_worker = None
-
-    def _start_size_worker(self, *, force: bool = False) -> None:
-        """Compute package sizes off the GUI thread; patch rows when done."""
-        if self._size_worker is not None and self._size_worker.isRunning():
-            return
-        # The first fill already ran at construction; a refresh re-walks.
-        if getattr(self, "_sizes_started", False) and not force:
-            return
-        self._sizes_started = True
-        rows = list(self.EXTENSIONS)
-
-        # The scan is interruptible: the process may need to stop it
-        # (quit, a probe's exit), and walking every package takes
-        # seconds.
-        holder: list[_SizeWorker] = []
-
-        def _work() -> dict[str, str]:
-            out: dict[str, str] = {}
-            worker = holder[0] if holder else None
-            for pip_name, import_name, _desc in rows:
-                if worker is not None and worker.isInterruptionRequested():
-                    break
-                out[import_name or pip_name] = SettingsPane._package_size(pip_name, import_name)
-            return out
-
-        def _done(sizes: dict[str, str]) -> None:
-            self._size_cache.update(sizes)
-            try:
-                self._apply_size_cache()
-            except Exception:
-                pass
-
-        worker = _SizeWorker(_work, self)
-        holder.append(worker)
-        worker.done.connect(_done)
-        worker.finished.connect(self._clear_size_worker)
-        worker.finished.connect(worker.deleteLater)
-        self._size_worker = worker
-        worker.start()
-
-    def _clear_size_worker(self) -> None:
-        self._size_worker = None
-
-    def _apply_size_cache(self) -> None:
-        """Write cached sizes into the extensions table Size column (index 3)."""
-        for row, (pip_name, import_name, _desc) in enumerate(self.EXTENSIONS):
-            key = import_name or pip_name
-            size = self._size_cache.get(key)
-            if size:
-                item = self.ext_table.item(row, 3)
-                if item is None:
-                    item = QTableWidgetItem(size)
-                    self.ext_table.setItem(row, 3, item)
-                else:
-                    item.setText(size)
-
-    def _ext_known_missing(self) -> int:
-        """Count extensions whose probe finished with installed=False."""
-        missing = 0
-        for pip_name, _import_name, _desc in self.EXTENSIONS:
-            entry = self._ext_probe_cache.get(pip_name)
-            if entry is not None and entry[0] is False:
-                missing += 1
-        return missing
-
-    def _ext_missing(self) -> bool:
-        """Return True when any extension is known to be missing (probe done)."""
-        for pip_name, _import_name, _desc in self.EXTENSIONS:
-            entry = self._ext_probe_cache.get(pip_name)
-            if entry is not None and entry[0] is False:
-                return True
-        return False
 
     def _token_storage_caption(self) -> str:
         """Return the caption explaining where the token is stored."""
@@ -989,11 +934,12 @@ class SettingsPane(QWidget):
         self._refresh_extensions()
         self._refresh_user_info()
 
-    def _refresh_sizes(self) -> None:
-        """Clear the size cache and re-walk installed packages on demand."""
-        self._size_cache = {}
+    def _refresh_status(self) -> None:
+        """Re-check installed state and versions (the footer Refresh button)."""
+        self._ext_probe_cache.clear()
+        self._ext_probe_done = False
         self._refresh_extensions()
-        self._start_size_worker(force=True)
+        self._start_probe_worker()
 
     def _load_from_config(self) -> None:
         self._loading = True
@@ -1228,279 +1174,271 @@ class SettingsPane(QWidget):
         return ""
 
     @staticmethod
-    def _humanize_bytes(total: int) -> str:
-        from ui.widgets import human_size
+    def _status_badge_cell(state: bool | None) -> QWidget:
+        """Word + badge for the Status column (mockup C: never icon-only)."""
+        if state is True:
+            text, roles = (
+                t("settings.extensions.status_installed"),
+                (
+                    "BADGE_GREEN_SOFT_BG",
+                    "BADGE_GREEN_SOFT_TEXT",
+                    "BADGE_GREEN_SOFT_BORDER",
+                ),
+            )
+        elif state is False:
+            text, roles = (
+                t("settings.extensions.status_missing"),
+                (
+                    "BADGE_RED_SOFT_BG",
+                    "BADGE_RED_SOFT_TEXT",
+                    "BADGE_RED_SOFT_BORDER",
+                ),
+            )
+        else:
+            text, roles = (
+                t("settings.extensions.status_checking"),
+                (
+                    "BADGE_NEUTRAL_BG",
+                    "BADGE_NEUTRAL_TEXT",
+                    "BADGE_NEUTRAL_BORDER",
+                ),
+            )
+        badge = make_badge(
+            text,
+            background=roles[0],
+            foreground=roles[1],
+            border=roles[2],
+            chip=False,
+            font_size=FONT_SMALL,
+            padding="1px 8px",
+        )
+        host = QWidget()
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(6, 0, 6, 0)
+        layout.setSpacing(0)
+        layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+        return host
 
-        return human_size(total)
+    def _update_summary(self) -> None:
+        """Refresh the summary banner and the install-all action (mockup C).
 
-    @staticmethod
-    def _package_size(pip_name: str, import_name: str = "") -> str:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        """Installed size of a distribution (humanized) or '—'.
-
-        Fast path first: sum the dist RECORD via importlib.metadata (no
-        import, no package __init__ side effects). Falls back to locating
-        the top-level module with find_spec (still no import) and walking
-        only that subtree. Never imports the target package — importing
-        scipy/pandas just to stat files froze the Settings tab.
+        The banner always answers "am I OK?" in one line; the Install-all
+        action appears only in source builds when pip-installable packages
+        are missing (the frozen build cannot install packages).
         """
-        import_name = import_name or pip_name
-        try:
-            files = importlib.metadata.files(pip_name)
-        except Exception:
-            files = None
-        if files:
-            try:
-                total = 0
-                for f in files:
-                    try:
-                        loc = f.locate()
-                    except Exception:
-                        continue
-                    try:
-                        path = Path(str(loc))
-                        if path.is_file():
-                            total += path.stat().st_size
-                    except Exception:
-                        continue
-                if total:
-                    return SettingsPane._humanize_bytes(total)
-            except Exception:
-                pass
-        try:
-            import importlib.util as _util
-            import os as _os
+        frozen = bool(getattr(sys, "frozen", False))
+        total = len(self.EXTENSIONS) + len(self.TOOLS)
+        if not self._ext_probe_done:
+            self._summary_banner.setText(t("settings.extensions.summary_checking"))
+            self._install_all_btn.setVisible(False)
+            return
+        missing_names: list[str] = []
+        pip_missing = False
+        for pip_name, _import_name, _desc in self.EXTENSIONS:
+            entry = self._ext_probe_cache.get(pip_name)
+            if entry is not None and entry[0] is False:
+                missing_names.append(pip_name)
+                pip_missing = True
+        resolved = getattr(self, "_tool_resolved", {})
+        for key, label, _desc in self.TOOLS:
+            if not resolved.get(key):
+                missing_names.append(label)
+        missing = len(missing_names)
+        if missing:
+            text = t(
+                "settings.extensions.summary_some",
+                available=total - missing,
+                total=total,
+                names=", ".join(missing_names),
+            )
+            if frozen:
+                text += " " + t("settings.extensions.frozen_note")
+        else:
+            text = t("settings.extensions.summary_all", total=total)
+        self._summary_banner.setText(text)
+        # Install-all only makes sense for pip packages, and never in the
+        # frozen build (it cannot install anything).
+        self._install_all_btn.setVisible(pip_missing and not frozen)
 
-            spec = _util.find_spec(import_name)
-            roots: list[Path] = []
-            if spec is not None:
-                try:
-                    locations = list(getattr(spec, "submodule_search_locations", None) or [])
-                except Exception:
-                    locations = []
-                if locations:
-                    roots.extend(Path(p) for p in locations)
-                elif getattr(spec, "origin", None):
-                    origin = Path(str(spec.origin))
-                    roots.append(origin.parent if origin.name == "__init__.py" else origin)
-            total = 0
-            for root in roots:
-                try:
-                    if root.is_file():
-                        total += root.stat().st_size
-                    elif root.is_dir():
-                        for dirpath, _dirnames, filenames in _os.walk(root):
-                            for name in filenames:
-                                try:
-                                    total += (root.__class__(dirpath) / name).stat().st_size
-                                except Exception:
-                                    continue
-                except Exception:
-                    continue
-            if total:
-                return SettingsPane._humanize_bytes(total)
+    def _show_extensions_header_menu(self, pos: QPoint) -> None:
+        """Right-click on the packages table header: reset the column layout."""
+        menu = QMenu(self)
+        action = QAction(t("common.reset_columns_tip"), menu)
+        action.setToolTip(t("common.reset_columns_tip"))
+        try:
+            from ui.icons import icon
+
+            action.setIcon(icon("rotate-ccw"))
         except Exception:
             pass
-        return "—"
+        action.triggered.connect(self._reset_ext_columns)
+        menu.addAction(action)
+        header = self.ext_table.horizontalHeader()
+        menu.exec(header.mapToGlobal(pos))
 
-    def _update_install_buttons(self) -> None:
-        """Show Install-all / Install-docs only when something is missing.
-
-        Frozen builds cannot pip install, so both stay hidden there; the
-        banner already says so.
-        """
-        missing = self._ext_missing()
-        frozen = bool(getattr(sys, "frozen", False))
-        show = missing and not frozen
-        for name in ("_install_all_btn", "_install_docs_btn"):
-            btn = getattr(self, name, None)
-            if btn is not None:
-                btn.setVisible(show)
-        banner = getattr(self, "_frozen_banner", None)
-        if banner is not None:
-            total = len(self.EXTENSIONS)
-            available = total - self._ext_known_missing()
-            banner.setText(t("settings.extensions.frozen_banner", available=available, total=total))
-
-    def _open_install_docs(self) -> None:
-        """Open the troubleshooting page (installing the optional libraries)."""
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-
-        from ui.links import DOCS_URL
-
+    def _reset_ext_columns(self) -> None:
+        """Restore the default column layout (the footer used to offer it)."""
         try:
-            QDesktopServices.openUrl(QUrl(f"{DOCS_URL}troubleshooting/"))
+            layout = getattr(self, "_ext_layout", None)
+            if layout is not None:
+                layout.reset()
         except Exception:
             pass
 
-    def _refresh_extensions(self) -> None:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
-        from ui.icons import set_item_icon
+    def _tool_tip(self, key: str, label: str, configured: str, resolved: str) -> str:
+        if resolved:
+            return f"{t('settings.extensions.installed_lower')}: {resolved}"
+        tip = (
+            t("settings.extensions.not_installed")
+            + "\n"
+            + (
+                t("settings.extensions.configured", configured=configured)
+                if configured
+                else t("settings.extensions.add_path_tip")
+            )
+        )
+        consequence_key = (
+            "settings.extensions.consequence_tesseract"
+            if key == "tesseract"
+            else "settings.extensions.consequence_exiftool"
+        )
+        return f"{tip}\n{t(consequence_key)}"
 
+    def _package_action_cell(self, pip_name: str, is_installed: bool | None) -> QWidget:
+        # Padded container so buttons never clip ("mangled" text fix, dv-dm3).
+        cell = QWidget()
+        cell.setObjectName("ExtActionCell")
+        cell.setStyleSheet(transparent_surface_qss("ExtActionCell"))
+        # Preferred width covers Reinstall+Uninstall + cell margins;
+        # without it Qt lays the cell out at col minus item padding,
+        # clipping the buttons symmetrically (dv-dm3).
+        cell.setMinimumWidth(168)
+        cell_lay = QHBoxLayout(cell)
+        cell_lay.setContentsMargins(6, 6, 6, 6)
+        cell_lay.setSpacing(6)
+        install_label = (
+            t("settings.extensions.reinstall") if is_installed else t("settings.extensions.install")
+        )
+        install_btn = make_icon_text_button(
+            install_label,
+            "rotate-ccw" if is_installed else "plus",
+            kind="cell",
+            size="sm",
+        )
+        install_btn.clicked.connect(lambda _checked, n=pip_name: self._install_package(n))
+        uninstall_btn = make_action_button(
+            t("settings.extensions.uninstall"), kind="cell", size="sm"
+        )
+        uninstall_btn.setEnabled(bool(is_installed))
+        uninstall_btn.clicked.connect(lambda _checked, n=pip_name: self._uninstall_package(n))
+        # Buttons keep their sizeHint width: a layout-driven shrink
+        # clips their labels symmetrically (see dv-dm3).
+        install_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        uninstall_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        cell_lay.addWidget(install_btn)
+        cell_lay.addWidget(uninstall_btn)
+        cell_lay.addStretch()
+        return cell
+
+    def _tool_action_cell(self, key: str, label: str, resolved: str) -> QWidget:
+        cell = QWidget()
+        cell.setObjectName("ToolActionCell")
+        cell.setStyleSheet(transparent_surface_qss("ToolActionCell"))
+        cell.setMinimumWidth(168)
+        cell_lay = QHBoxLayout(cell)
+        cell_lay.setContentsMargins(6, 6, 6, 6)
+        cell_lay.setSpacing(6)
+        if resolved:
+            from ui.widgets import make_elided_label
+
+            path_label = make_elided_label(
+                resolved, mode=Qt.TextElideMode.ElideMiddle, object_name="CaptionSM"
+            )
+            path_label.setToolTip(resolved)
+            cell_lay.addWidget(path_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        browse_btn = make_action_button(
+            t("settings.extensions.locate_button"), kind="cell", size="sm"
+        )
+        browse_btn.setToolTip(t("settings.extensions.locate_tip", label=label))
+        browse_btn.clicked.connect(lambda _checked, k=key: self._browse_tool(k))
+        browse_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        cell_lay.addWidget(browse_btn)
+        return cell
+
+    def _refresh_extensions(self) -> None:
         frozen = bool(getattr(sys, "frozen", False))
-        self._update_install_buttons()
         # Hide the cells being replaced before repopulating: Qt only
         # deleteLater()s the old cell widgets, so without this they keep
-        # painting at their stale geometry until the next event-loop turn —
+        # painting at their stale geometry until the next event-loop turn ?
         # ghost button copies over the Used-for column in any capture (or
         # one-frame flash) taken between the replacement and that turn.
-        for _r in range(self.ext_table.rowCount()):
-            _old = self.ext_table.cellWidget(_r, 5)
-            if _old is not None:
-                _old.hide()
-        self.ext_table.setRowCount(len(self.EXTENSIONS))
-        for row, (pip_name, import_name, desc) in enumerate(self.EXTENSIONS):
-            self.ext_table.setItem(row, 0, QTableWidgetItem(pip_name))
+        for table in (self.ext_table, self.tools_table):
+            for _r in range(table.rowCount()):
+                for col in (1, 4):
+                    _old = table.cellWidget(_r, col)
+                    if _old is not None:
+                        _old.hide()
 
+        # -- packages -------------------------------------------------------
+        self.ext_table.setRowCount(len(self.EXTENSIONS))
+        for row, (pip_name, _import_name, desc) in enumerate(self.EXTENSIONS):
+            self.ext_table.setItem(row, 0, QTableWidgetItem(pip_name))
             # The probe worker owns the slow metadata/import work; until it
             # answers, show a quiet placeholder instead of blocking the UI.
             is_installed, version_text, state_tip = self._ext_probe_cache.get(
-                pip_name, (None, "…", "…")
+                pip_name, (None, "?", "?")
             )
-            # Installed column: icon only (check / X / minus); words live in
-            # the tooltip/accessible text so the state isn't colour-only.
             inst_item = QTableWidgetItem("")
-            if is_installed is False:
-                inst_item.setForeground(QColor(role("TEXT_DANGER")))
-            elif is_installed:
-                inst_item.setForeground(QColor(role("ACCENT_PRIMARY")))
-            try:
-                if is_installed is False:
-                    set_item_icon(inst_item, "x", color="STATE_ERROR_GRAPHIC")
-                elif is_installed:
-                    set_item_icon(inst_item, "check", color="ACCENT_PRIMARY")
-                else:
-                    set_item_icon(inst_item, "minus", color="TEXT_ON_TINT")
-            except Exception:
-                pass
             inst_item.setToolTip(state_tip)
             self.ext_table.setItem(row, 1, inst_item)
+            self.ext_table.setCellWidget(row, 1, self._status_badge_cell(is_installed))
             self.ext_table.setItem(row, 2, QTableWidgetItem(version_text))
-            # Sizes come from the background _SizeWorker — never walk here
-            # (importlib.metadata + os.walk on the GUI thread froze Settings).
-            size_key = import_name or pip_name
-            cached = self._size_cache.get(size_key, "…")
-            self.ext_table.setItem(row, 3, QTableWidgetItem(cached if is_installed else "—"))
             used_for_text = desc
             if is_installed is False:
                 consequence_key = self._EXT_CONSEQUENCE_KEYS.get(pip_name)
                 if consequence_key is not None:
                     used_for_text = t(consequence_key)
-            self.ext_table.setItem(row, 4, QTableWidgetItem(used_for_text))
+            self.ext_table.setItem(row, 3, QTableWidgetItem(used_for_text))
             if frozen:
-                # Read-only view in frozen builds: no install affordances.
-                self.ext_table.setCellWidget(row, 5, QWidget())
+                # Read-only view in frozen builds: the bundle is what it is.
+                bundled = QLabel(t("settings.extensions.bundled"))
+                bundled.setObjectName("CaptionSM")
+                bundled.setContentsMargins(10, 0, 0, 0)
+                self.ext_table.setCellWidget(row, 4, bundled)
                 self.ext_table.setRowHeight(row, 44)
                 continue
-            # Action cell: padded container so buttons never clip ("mangled" text fix)
-            cell = QWidget()
-            cell.setObjectName("ExtActionCell")
-            cell.setStyleSheet(transparent_surface_qss("ExtActionCell"))
-            # Preferred width covers Reinstall+Uninstall + cell margins;
-            # without it Qt lays the cell out at col minus item padding,
-            # clipping the buttons symmetrically (dv-dm3).
-            cell.setMinimumWidth(168)
-            cell_lay = QHBoxLayout(cell)
-            cell_lay.setContentsMargins(6, 6, 6, 6)
-            cell_lay.setSpacing(6)
-            install_label = (
-                t("settings.extensions.reinstall")
-                if is_installed
-                else t("settings.extensions.install")
-            )
-            install_btn = make_icon_text_button(
-                install_label,
-                "rotate-ccw" if is_installed else "plus",
-                kind="cell",
-                size="sm",
-            )
-            install_btn.clicked.connect(lambda _checked, n=pip_name: self._install_package(n))
-            uninstall_btn = make_action_button(
-                t("settings.extensions.uninstall"), kind="cell", size="sm"
-            )
-            uninstall_btn.setEnabled(bool(is_installed))
-            uninstall_btn.clicked.connect(lambda _checked, n=pip_name: self._uninstall_package(n))
-            # Buttons keep their sizeHint width: a layout-driven shrink
-            # clips their labels symmetrically (see dv-dm3).
-            install_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            uninstall_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            cell_lay.addWidget(install_btn)
-            cell_lay.addWidget(uninstall_btn)
-            cell_lay.addStretch()
-            self.ext_table.setCellWidget(row, 5, cell)
+            self.ext_table.setCellWidget(row, 4, self._package_action_cell(pip_name, is_installed))
             self.ext_table.setRowHeight(row, 44)
-        # External binaries as table rows (same columns, Browse… action)
-        base_row = len(self.EXTENSIONS)
-        self.ext_table.setRowCount(base_row + len(self.TOOLS))
-        for offset, (key, label, desc) in enumerate(self.TOOLS):
-            row = base_row + offset
+
+        # -- external binaries (Tesseract, ExifTool) ------------------------
+        resolved_map: dict[str, str] = {}
+        self.tools_table.setRowCount(len(self.TOOLS))
+        for row, (key, label, desc) in enumerate(self.TOOLS):
             configured = (self._tool_paths or {}).get(key, "")
             resolved = self._detect_tool(key, configured)
-            self.ext_table.setItem(row, 0, QTableWidgetItem(label))
-            status_item = QTableWidgetItem("")
-            status_item.setForeground(QColor(role("ACCENT_PRIMARY" if resolved else "TEXT_DANGER")))
-            try:
-                set_item_icon(
-                    status_item,
-                    "check" if resolved else "x",
-                    color="ACCENT_PRIMARY" if resolved else "STATE_ERROR_GRAPHIC",
-                )
-            except Exception:
-                pass
-            tip = (
-                f"{t('settings.extensions.installed_lower')}: {resolved}"
-                if resolved
-                else f"{t('settings.extensions.not_installed')}\n"
-                + (
-                    t("settings.extensions.configured", configured=configured)
-                    if configured
-                    else t("settings.extensions.add_path_tip")
-                )
-            )
-            if not resolved:
-                consequence_key = (
-                    "settings.extensions.consequence_tesseract"
-                    if key == "tesseract"
-                    else "settings.extensions.consequence_exiftool"
-                )
-                tip = f"{tip}\n{t(consequence_key)}"
-            status_item.setToolTip(tip)
-            self.ext_table.setItem(row, 1, status_item)
+            resolved_map[key] = resolved
+            self.tools_table.setItem(row, 0, QTableWidgetItem(label))
+            tool_item = QTableWidgetItem("")
+            tool_item.setToolTip(self._tool_tip(key, label, configured, resolved))
+            self.tools_table.setItem(row, 1, tool_item)
+            self.tools_table.setCellWidget(row, 1, self._status_badge_cell(bool(resolved)))
             # Version: external binaries have no package version.
-            self.ext_table.setItem(row, 2, QTableWidgetItem("—"))
-            if resolved:
-                try:
-                    _size = Path(resolved).stat().st_size
-                    tool_size = self._humanize_bytes(_size)
-                except Exception:
-                    tool_size = "—"
-            else:
-                tool_size = "—"
-            self.ext_table.setItem(row, 3, QTableWidgetItem(tool_size))
-            self.ext_table.setItem(row, 4, QTableWidgetItem(desc))
-            tool_cell = QWidget()
-            tool_cell.setObjectName("ToolActionCell")
-            tool_cell.setStyleSheet(transparent_surface_qss("ToolActionCell"))
-            tool_cell.setMinimumWidth(168)
-            tool_lay = QHBoxLayout(tool_cell)
-            tool_lay.setContentsMargins(6, 6, 6, 6)
-            tool_lay.setSpacing(6)
-            browse_btn = make_action_button(
-                t("settings.extensions.locate_button"), kind="cell", size="sm"
-            )
-            browse_btn.setToolTip(t("settings.extensions.locate_tip", label=label))
-            browse_btn.clicked.connect(lambda _checked, k=key: self._browse_tool(k))
-            browse_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            tool_lay.addWidget(browse_btn)
-            tool_lay.addStretch()
-            self.ext_table.setCellWidget(row, 5, tool_cell)
-            self.ext_table.setRowHeight(row, 44)
+            self.tools_table.setItem(row, 2, QTableWidgetItem("?"))
+            self.tools_table.setItem(row, 3, QTableWidgetItem(desc))
+            self.tools_table.setCellWidget(row, 4, self._tool_action_cell(key, label, resolved))
+            self.tools_table.setRowHeight(row, 44)
+        self._tool_resolved = resolved_map
+
         # Content-width columns (Used-for stays Stretch); no-op when a
         # saved view was restored or the user already resized. The action
         # column's cell forces a 168px preferred width via sizeHint, so
         # the fit never shrinks it below Reinstall+Uninstall.
         self.ext_table.fit_columns_to_content()
-        # dv-ub0: no row is clipped when the Extensions tab is open, but its
-        # content height must not dictate the pane's height on General —
+        self.tools_table.fit_columns_to_content()
+        self._update_summary()
+        # dv-ub0: no row is clipped when the Libraries tab is open, but its
+        # content height must not dictate the pane's height on other tabs ?
         # that forced a page scrollbar and a blank strip (2026-11-25).
         try:
             header_h = self.ext_table.horizontalHeader().height() or 30
@@ -1565,9 +1503,10 @@ class SettingsPane(QWidget):
             show_info(self, title, message)
         else:
             show_critical(self, title, message)
-        # A install/uninstall changes what is importable: re-probe so the
-        # Version column and the Installed glyph follow (dv-lo3l).
+        # An install/uninstall changes what is importable: re-probe so the
+        # Version column and the status badge follow (dv-lo3l).
         self._ext_probe_cache.clear()
+        self._ext_probe_done = False
         self._refresh_extensions()
         QTimer.singleShot(0, self._start_probe_worker)
 

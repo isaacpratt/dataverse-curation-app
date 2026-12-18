@@ -97,6 +97,7 @@ from ui.theme import (
     ON_SURFACE_VARIANT,
     RADIUS_LG,
     RADIUS_SM,
+    SECTION_HEADING_TOP,
     STATE_ERROR_GRAPHIC,
     STATE_SUCCESS_GRAPHIC,
     SURFACE_TINT,
@@ -658,6 +659,7 @@ __all__ = [
     "make_multiline_input",
     "make_number_field",
     "make_page_heading",
+    "make_page_section_heading",
     "make_plain_text_view",
     "make_progress_bar",
     "make_refresh_button",
@@ -2344,6 +2346,23 @@ def make_section_heading(title: str) -> QLabel:
     """Section heading inside a page or card (``HeadlineMD`` token)."""
     lbl = QLabel(title)
     lbl.setObjectName("HeadlineMD")
+    return lbl
+
+
+def make_page_section_heading(title: str) -> QLabel:
+    """Section heading for the Settings pages (dv-sf2d).
+
+    Same ``HeadlineMD`` face as :func:`make_section_heading`, plus the top
+    margin that turns the host layout's FIELD_GAP spacing into SECTION_GAP
+    of visible space above the heading — the one rhythm the four Settings
+    tabs share. Pages must lay rows out with FIELD_GAP spacing for the
+    arithmetic to hold.
+    """
+    lbl = make_section_heading(title)
+    lbl.setContentsMargins(0, SECTION_HEADING_TOP, 0, 0)
+    # Marks the label as a page section heading so the Settings rhythm
+    # probe can tell section headings apart from other HeadlineMD labels.
+    lbl.setProperty("sectionHeading", True)
     return lbl
 
 

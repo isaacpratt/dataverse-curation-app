@@ -1,8 +1,8 @@
-"""Settings → Extensions: icon-only Installed cells and the Version column (dv-bld).
+"""Settings → Extensions: status badges and the Version column (dv-bld, dv-sf2d).
 
-The Installed column shows only a check (present) or an X (absent) with the
-words in the tooltip; the Version column shows the installed version of
-detected packages.
+The Status column shows a word plus a badge for every package (never
+icon-only); the Version column shows the installed version of detected
+packages; external binaries live in their own table.
 """
 
 import json
@@ -13,13 +13,13 @@ import pytest
 
 @pytest.fixture
 def pane(qapp, tmp_path, monkeypatch):
-    from curation.config import Config
-    from ui.settings_dialog import SettingsPane
-
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
-
+    # The probe worker is NOT stubbed here: the version assertions need
+    # the real background probe (fake metadata/imports above).
     import builtins
     import importlib.metadata
+
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
 
     real_import = builtins.__import__
 
@@ -77,63 +77,61 @@ def _row(pane: Any, package: Any):
     raise AssertionError(f"row for {package!r} not found")
 
 
-def test_version_column_and_icon_only_installed_cells(pane):
-    # pyreadstat: installed (metadata reports 1.2.3) — check icon, Version 1.2.3.
+def _status_cell_text(cell: Any) -> str:
+    """Return the status text from the badge label in the status host cell."""
+    from PySide6.QtWidgets import QLabel
+
+    labels = cell.findChildren(QLabel)
+    assert len(labels) == 1, labels
+    return str(labels[0].text())
+
+
+def test_status_badges_and_version_column(pane):
+    # pyreadstat: installed (metadata reports 1.2.3) — Status "Installed", Version 1.2.3.
     row = _row(pane, "pyreadstat")
-    inst = pane.ext_table.item(row, 1)
-    assert inst is not None
-    assert inst.text() == "", "Installed column is icon-only"
-    assert not inst.icon().isNull(), "installed rows carry an icon"
-    assert inst.toolTip(), "state must not be colour-only: tooltip carries the words"
+    status_cell = pane.ext_table.cellWidget(row, 1)
+    assert status_cell is not None
+    assert _status_cell_text(status_cell) == "Installed"
     assert pane.ext_table.item(row, 2).text() == "1.2.3"
 
-    # h5py: neither metadata nor import — X icon, Version —.
+    # h5py: not installed — Status "Missing".
     row = _row(pane, "h5py")
-    inst = pane.ext_table.item(row, 1)
-    assert inst is not None
-    assert inst.text() == ""
-    assert not inst.icon().isNull()
-    assert inst.toolTip() == "Not Installed"
-    assert pane.ext_table.item(row, 2).text() == "—"
+    status_cell = pane.ext_table.cellWidget(row, 1)
+    assert status_cell is not None
+    assert _status_cell_text(status_cell) == "Missing"
 
 
 def test_installed_but_unversioned_package_reads_module_version(pane):
-    # chardet imports fine but metadata is faked away: installed (check) with
-    # the module's own __version__ instead of a bare dash (dv-lo3l).
+    # chardet imports fine but metadata is faked away: installed (check)
+    # with the module's own __version__ instead of a bare dash (dv-lo3l).
     row = _row(pane, "chardet")
-    inst = pane.ext_table.item(row, 1)
-    assert inst is not None
-    assert inst.text() == ""
-    assert not inst.icon().isNull()
-    assert inst.toolTip() == "installed"
+    status_cell = pane.ext_table.cellWidget(row, 1)
+    assert status_cell is not None
+    assert _status_cell_text(status_cell) == "Installed"
     assert pane.ext_table.item(row, 2).text() not in ("", "…")
 
 
-def test_tools_rows_show_x_and_dash_version(pane):
-    from ui.settings_dialog import SettingsPane
-
-    base = len(SettingsPane.EXTENSIONS)
-    for offset in range(len(SettingsPane.TOOLS)):
-        row = base + offset
-        inst = pane.ext_table.item(row, 1)
-        assert inst is not None
-        assert inst.text() == "", "tools rows are icon-only too"
-        assert not inst.icon().isNull()
-        assert pane.ext_table.item(row, 2).text() == "—"
+def test_tools_rows_show_status_and_dash_version(pane):
+    for row in range(pane.tools_table.rowCount()):
+        status_cell = pane.tools_table.cellWidget(row, 1)
+        assert status_cell is not None
+        assert _status_cell_text(status_cell) == "Missing"
+        assert pane.tools_table.item(row, 2).text() == "?"
 
 
 def test_reordered_saved_layout_is_remapped_onto_new_shape(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    # A layout saved before the Version column: five widths for
-    # [Package, Installed, Size, Used for, Action].
-    legacy = {"v": 1, "widths": [100, 80, 70, 150, 260], "order": [0, 1, 2, 3, 4]}
+    # A layout saved before the Status column replaced Installed and the
+    # Size column left: six widths for the old shape
+    # [Package, Installed, Version, Size, Used for, Action].
+    legacy = {"v": 1, "widths": [110, 80, 90, 90, 200, 300], "order": [0, 1, 2, 3, 4, 5]}
     (tmp_path / "table_layout.json").write_text(
         json.dumps({"extensions": legacy}), encoding="utf-8"
     )
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
     monkeypatch.setattr(SettingsPane, "_detect_tool", staticmethod(lambda key, configured: ""))
     import importlib.metadata
 
@@ -176,9 +174,11 @@ def test_reordered_saved_layout_is_remapped_onto_new_shape(qapp, tmp_path, monke
     widget = SettingsPane(cfg)
     try:
         header = widget.ext_table.horizontalHeader()
-        # Columns 0-3 and 5 honour the migrated widths. Column 4 (Used for)
-        # is the Stretch section — its width is viewport-dependent, not saved.
-        assert [header.sectionSize(i) for i in (0, 1, 2, 3, 5)] == [100, 80, 90, 70, 260]
+        # The remapped entry re-keys onto the new shape
+        # [Package, Status, Version, Used for, Action]. The Used-for
+        # column is the Stretch section, so its restored width is
+        # viewport-dependent, not the saved one.
+        assert [header.sectionSize(i) for i in (0, 1, 2, 4)] == [110, 80, 90, 300]
     finally:
         widget.deleteLater()
 
@@ -187,7 +187,7 @@ def test_extensions_header_has_version_column(pane):
     headers = [
         pane.ext_table.horizontalHeaderItem(i).text() for i in range(pane.ext_table.columnCount())
     ]
-    assert headers == ["Package", "Installed", "Version", "Size", "Used for", "Action"]
+    assert headers == ["Package", "Status", "Version", "Used for", "Action"]
 
 
 def test_every_row_fits_its_buttons(pane):
@@ -195,7 +195,7 @@ def test_every_row_fits_its_buttons(pane):
 
     table = pane.ext_table
     for row in range(table.rowCount()):
-        cell = table.cellWidget(row, 5)
+        cell = table.cellWidget(row, 4)
         assert cell is not None, f"row {row} action cell missing"
         buttons = cell.findChildren(QPushButton)
         assert buttons, f"row {row} carries no buttons"

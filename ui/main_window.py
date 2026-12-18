@@ -963,6 +963,9 @@ class MainWindow(QMainWindow):
             self._settings = SettingsPane(self._config)
             self._settings.saved.connect(self._on_settings_saved)
             self._settings.configurationChanged.connect(self._on_configuration_changed)
+            # The Help page's two actions: the request log and the shortcut map.
+            self._settings.open_log_requested.connect(self._show_log)
+            self._settings.show_shortcuts_requested.connect(self.show_shortcut_overlay)
             # Scroll-wrapped: tall panes scroll in place, never grow the window.
             self._settings_page = self._wrap_pane_page(self._settings)
             self._stack.addWidget(self._settings_page)

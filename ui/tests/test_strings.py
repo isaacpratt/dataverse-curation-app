@@ -295,6 +295,9 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
     "ui/checks_tree.py": {
         "no check": "legacy id for the status filter; the combo emits 'unchecked'",
     },
+    "ui/support_bundle.py": {
+        "not found": "status word for a missing external tool in the bundle text",
+    },
     "ui/dashboard.py": {
         "whole repository": "cache-slot token for 'no collection selected'",
         "IN REVIEW": "Dataverse state name compared against the server value",

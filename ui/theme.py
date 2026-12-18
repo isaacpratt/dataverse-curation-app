@@ -813,6 +813,18 @@ MARGIN_PAGE = 24  # outer view padding
 MARGIN_CARD_H = 16  # card header/body horizontal padding
 MARGIN_CARD_V = 12  # card header/body vertical padding
 
+# --- Settings page rhythm (dv-sf2d) ---
+# The one spacing scale the four Settings tabs share, so the pages cannot
+# drift apart. Pages lay rows out on a stack (QVBoxLayout / QFormLayout)
+# spaced FIELD_GAP apart; a section heading carries SECTION_HEADING_TOP of
+# top margin, so the visible space above a heading is exactly SECTION_GAP
+# (FIELD_GAP of layout spacing + the margin). HINT_GAP is the tighter
+# interval between a field and its hint line, set inside the field's cell.
+SECTION_GAP = SP_LG  # 16: space above a section heading
+FIELD_GAP = SP_MD  # 12: space between rows in a page stack
+HINT_GAP = SP_XS  # 4: space between a field and its hint line
+SECTION_HEADING_TOP = SECTION_GAP - FIELD_GAP  # 4: heading top margin
+
 # --- Type scale (px) ---
 FONT_HEADLINE = 22
 FONT_TITLE = 16

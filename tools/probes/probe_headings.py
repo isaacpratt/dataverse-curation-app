@@ -27,9 +27,9 @@ def main() -> int:
     from ui.main_window import MainWindow
     from ui.settings_dialog import SettingsPane
 
-    # Avoid the size worker touching the real environment and outliving
+    # Avoid the probe worker touching the real environment and outliving
     # this probe's widgets.
-    SettingsPane._start_size_worker = lambda self, **_kwargs: None
+    SettingsPane._start_probe_worker = lambda self, **_kwargs: None
 
     report = Report("page headings")
     win = MainWindow(cfg)

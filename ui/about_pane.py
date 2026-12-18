@@ -25,6 +25,7 @@ from ui.links import ISSUES_URL, RELEASES_URL, SOURCE_URL
 from ui.support_bundle import build_support_bundle, tilde_path
 from ui.theme import (
     ACTIVE_THEME,
+    FIELD_GAP,
     TEXT_SUBTLE,
     transparent_surface_qss,
 )
@@ -35,7 +36,7 @@ from ui.widgets import (
     make_body_label,
     make_caption_label,
     make_icon_button,
-    make_page_heading,
+    make_page_section_heading,
     make_progress_bar,
     set_icon,
     set_sheet,
@@ -98,21 +99,16 @@ class AboutPane(TimerOwnerMixin, QWidget):
         self._notes_worker: Any = None
         self._changelog_requested = False
 
+        # The host card already insets the page (16/12) and the pages in the
+        # Settings stack share one rhythm: rows sit FIELD_GAP apart and a
+        # section heading carries SECTION_GAP above it (dv-sf2d). No page
+        # heading here — the settings card band owns the page title.
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 24, 24, 24)
-        outer.setSpacing(16)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(FIELD_GAP)
 
-        # Shared page-heading contract (HeadlineLG theme token)
-        # same title look as Settings, Review configuration and Log.
-        heading, _subtitle = make_page_heading(t("about.heading"))
-        outer.addWidget(heading)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        set_sheet(card, "surface_frame", "SURFACE_CARD", "BORDER_SUBTLE", selector="QFrame#Card")
-        body = QVBoxLayout(card)
-        body.setContentsMargins(20, 20, 20, 20)
-        body.setSpacing(10)
+        body = QVBoxLayout()
+        body.setSpacing(FIELD_GAP)
 
         title = QLabel(
             t(
@@ -154,21 +150,43 @@ class AboutPane(TimerOwnerMixin, QWidget):
         head_row.addLayout(title_col, 1)
         body.addLayout(head_row)
 
-        body.addWidget(self._build_changelog_section(), 1)
+        body.addWidget(self._build_changelog_section(), 0)
 
-        updates = self._build_updates_section()
-        body.addWidget(updates)
+        self._build_updates_section(body)
 
         try:
             from ui.theme import selectable_labels
 
-            selectable_labels(card)
+            selectable_labels(self)
         except Exception:
             pass
-        outer.addWidget(card)
+        outer.addLayout(body)
+
+        # Licence / no-telemetry footer with the two links (mockup D):
+        # one centered line under the actions.
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(0, 0, 0, 0)
+        footer_row.setSpacing(4)
+        footer_row.addStretch(1)
         footer = make_caption_label(t("about.footer"))
-        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        outer.addWidget(footer)
+        footer_row.addWidget(footer)
+        source_btn = make_action_button(t("about.source"), kind="link")
+        set_icon(source_btn, "open_external")
+        source_btn.setAccessibleName(t("about.source"))
+        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
+        footer_row.addWidget(source_btn)
+        separator = QLabel("·")
+        separator.setObjectName("CaptionSM")
+        footer_row.addWidget(separator)
+        issue_btn = make_action_button(t("about.report_issue"), kind="link")
+        set_icon(issue_btn, "open_external")
+        issue_btn.setAccessibleName(t("about.report_issue"))
+        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
+        footer_row.addWidget(issue_btn)
+        footer_row.addStretch(1)
+        outer.addLayout(footer_row)
+        # Absorb the pane's extra height here so the page rows stay on the
+        # shared rhythm instead of spreading out to fill the tab.
         outer.addStretch(1)
 
     def _restore_bundle_button(self, text: str) -> None:
@@ -211,7 +229,7 @@ class AboutPane(TimerOwnerMixin, QWidget):
         block.setStyleSheet(transparent_surface_qss("ChangelogBlock", theme=ACTIVE_THEME))
         layout = QVBoxLayout(block)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(FIELD_GAP)
 
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -302,35 +320,22 @@ class AboutPane(TimerOwnerMixin, QWidget):
 
     # -- Updates -------------------------------------------------------
 
-    def _build_updates_section(self) -> QFrame:
-        """Build the Updates block: status, last check, one action button, a bar."""
+    def _build_updates_section(self, layout: QVBoxLayout) -> None:
+        """Build the Updates block into ``layout`` (mockup D).
+
+        One status line, one caption line (the automatic-check facts, said
+        once), the primary action with the support bundle beside it, and
+        the automatic-check toggle.
+        """
         import ui.updater as _updater
 
-        card = QFrame()
-        card.setObjectName("UpdatesCard")
-        card.setStyleSheet(transparent_surface_qss("UpdatesCard", theme=ACTIVE_THEME))
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(6)
-
-        divider = QFrame()
-        divider.setObjectName("UpdatesDivider")
-        divider.setFixedHeight(1)
-        # theme-allow: hairline divider tinted with the shared border role,
-        # nothing the kit owns (no card/badge/label mixin matches a bare rule)
-        set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
-        layout.addWidget(divider)
-
-        head = QLabel(t("about.updates.title"))
-        head.setObjectName("LabelMD")
-        layout.addWidget(head)
+        layout.addWidget(make_page_section_heading(t("about.updates.title")))
 
         self._update_status = make_body_label("")
         self._update_status.setObjectName("BodySM")
         layout.addWidget(self._update_status)
 
-        self._update_last_checked = make_body_label("")
-        self._update_last_checked.setObjectName("CaptionSM")
+        self._update_last_checked = make_caption_label("")
         layout.addWidget(self._update_last_checked)
 
         self._update_progress = make_progress_bar(height=6)
@@ -350,14 +355,6 @@ class AboutPane(TimerOwnerMixin, QWidget):
         self._bundle_button.setToolTip(t("help.support_bundle_tip"))
         self._bundle_button.clicked.connect(self._on_copy_bundle)
         row.addWidget(self._bundle_button)
-        source_btn = make_action_button(t("about.source"), kind="secondary")
-        set_icon(source_btn, "open_external")
-        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
-        row.addWidget(source_btn)
-        issue_btn = make_action_button(t("about.report_issue"), kind="secondary")
-        set_icon(issue_btn, "open_external")
-        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
-        row.addWidget(issue_btn)
         row.addStretch(1)
         layout.addLayout(row)
 
@@ -368,8 +365,6 @@ class AboutPane(TimerOwnerMixin, QWidget):
         self._auto_check.setAccessibleName(t("about.updates.check_automatically"))
         self._auto_check.setToolTip(t("about.updates.check_automatically_tip"))
         try:
-            import ui.updater as _updater
-
             self._auto_check.setChecked(_updater.auto_check_enabled())
         except Exception:
             self._auto_check.setChecked(True)
@@ -386,7 +381,6 @@ class AboutPane(TimerOwnerMixin, QWidget):
         except Exception:
             pass
         self._refresh_update_ui()
-        return card
 
     # -- Updates section -----------------------------------------------
 
@@ -412,9 +406,9 @@ class AboutPane(TimerOwnerMixin, QWidget):
 
         stamp = _updater.last_checked_at()
         if stamp is None:
-            return t("about.updates.never_checked")
+            return t("about.updates.caption_never_checked")
         shown = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stamp))
-        return t("about.updates.last_checked", when=shown)
+        return t("about.updates.caption_last_checked", when=shown)
 
     def _set_update_controls(
         self,

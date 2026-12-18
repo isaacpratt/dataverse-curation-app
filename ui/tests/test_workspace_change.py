@@ -44,7 +44,7 @@ def pane(qapp, tmp_path, monkeypatch):
     from ui.settings_dialog import SettingsPane
 
     monkeypatch.setattr(cfg_module, "_keyring", _FakeKeyring())
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
     cfg.app.workspace = tmp_path / "ws"

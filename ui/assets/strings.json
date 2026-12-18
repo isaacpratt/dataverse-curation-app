@@ -81,7 +81,6 @@
     }
   },
   "about": {
-    "heading": "About",
     "title": "Dataverse Docent <span style='color:{muted}'>v{version}</span>",
     "changelog": {
       "title": "What's new",
@@ -99,7 +98,6 @@
       "checking": "Checking for updates…",
       "checked_just_now": "Checked just now — try again in a moment.",
       "up_to_date": "You're on the latest version.",
-      "last_checked": "Last checked: {when}",
       "never_checked": "Not checked yet.",
       "unavailable": "This is a portable copy of Dataverse Docent, so updates can't install automatically. Download the new version from the GitHub releases page.",
       "failed": "Couldn't check for updates ({reason}). See the Log for details.",
@@ -115,7 +113,9 @@
       "restart_now": "Restart and install v{version}",
       "check_failed_download": "Download didn't finish — try again later.",
       "check_automatically": "Check automatically",
-      "check_automatically_tip": "Check for updates automatically once a day (network required)."
+      "check_automatically_tip": "Check for updates automatically once a day (network required).",
+      "caption_never_checked": "Checks automatically once a day; portable/source builds can't self-update.",
+      "caption_last_checked": "Last checked {when} · Checks automatically once a day; portable/source builds can't self-update."
     },
     "source": "Source",
     "report_issue": "Report an issue",
@@ -140,8 +140,6 @@
     }
   },
   "help": {
-    "heading": "Help",
-    "sub": "The curator guide — install, configure, run checks, respond, export and troubleshoot — is maintained on the project's documentation site. It is the same guide this app ships with, kept current in one place.",
     "open_docs": "Open the documentation",
     "open_docs_tip": "Open the published guide in your browser",
     "troubleshooting": "Troubleshooting",
@@ -168,7 +166,17 @@
     "bundle_source": "source checkout",
     "bundle_identity": "identity: {value}",
     "bundle_identity_missing": "identity: not checked this session",
-    "bundle_recent_log": "recent log ({count} lines):"
+    "bundle_recent_log": "recent log ({count} lines):",
+    "docs_heading": "Documentation",
+    "docs_body": "The curator guide — install, configure, run checks, respond, export and troubleshoot — lives on the documentation site.",
+    "problem_heading": "Report a problem",
+    "problem_body": "If something is wrong, copy this bundle into a support request. It includes version, environment, connection, library status and recent log lines — never your API token.",
+    "open_log": "Open the Log",
+    "open_log_tip": "Open the request/response log",
+    "keyboard_shortcuts": "Keyboard shortcuts",
+    "keyboard_shortcuts_tip": "Show the keyboard shortcut map (the ? key)",
+    "bundle_libraries": "libraries: {value}",
+    "bundle_tools": "external tools: {value}"
   },
   "log": {
     "title": "Dataverse Communication Log",
@@ -491,7 +499,7 @@
   },
   "settings": {
     "title": "Settings",
-    "subtitle": "Dataverse connection, workspace, appearance, and optional curation libraries.",
+    "subtitle": "Dataverse connection, workspace, appearance, and help.",
     "tabs": {
       "connection": "Connection",
       "libraries": "Libraries",
@@ -539,9 +547,9 @@
       "install_all": "Install all missing",
       "columns": {
         "package": "Package",
-        "installed": "Installed",
+        "tool": "Tool",
+        "status": "Status",
         "version": "Version",
-        "size": "Size",
         "used_for": "Used for",
         "action": "Action"
       },
@@ -601,9 +609,15 @@
       "consequence_hush": "Used for secret/credential scanning.",
       "consequence_tesseract": "Missing — OCR text extraction (scanned PDFs) is unavailable.",
       "consequence_exiftool": "Missing — deep file metadata extraction is unavailable.",
-      "frozen_banner": "{available} of {total} available. The frozen build cannot install packages.",
-      "install_docs": "Install docs",
-      "install_docs_tip": "Open the troubleshooting guide (installing the optional libraries)"
+      "summary_all": "All {total} libraries and tools are available.",
+      "summary_some": "{available} of {total} available. Missing: {names}.",
+      "frozen_note": "The frozen build cannot install packages.",
+      "external_tools": "External tools",
+      "status_installed": "Installed",
+      "status_missing": "Missing",
+      "status_checking": "Checking",
+      "summary_checking": "Checking installed libraries and tools…",
+      "bundled": "Bundled"
     },
     "appearance": {
       "theme_label": "Theme",

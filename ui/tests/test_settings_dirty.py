@@ -22,7 +22,7 @@ def pane(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
     # Theme application repaints every live widget; these tests are about
     # persistence, not painting.
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
@@ -165,7 +165,7 @@ def test_preset_change_autosaves_the_rewritten_url(pane, qapp, tmp_path, monkeyp
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
     cfg.dataverse.base_url = "https://example.org"
@@ -239,7 +239,7 @@ def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch)
         def delete_password(self, service: str, username: str) -> None:
             self.store.pop((service, username), None)
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
     keyring = CountingKeyring()
     monkeypatch.setattr(cfg_module, "_keyring", keyring)
     theme_mod.set_active_theme("light")
@@ -319,7 +319,7 @@ def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, m
     from ui import theme as theme_mod
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
     theme_mod.set_active_theme("light")
     theme_mod.apply_theme(qapp, "light", retheme=True)
     qapp.processEvents()

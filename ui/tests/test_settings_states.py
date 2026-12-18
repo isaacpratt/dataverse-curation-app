@@ -40,7 +40,7 @@ def test_identity_value_takes_the_form_field_width(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
@@ -164,7 +164,7 @@ def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, mo
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
@@ -198,7 +198,7 @@ def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch)
     from ui.settings_dialog import SettingsPane
     from ui.theme import role
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
@@ -217,7 +217,7 @@ def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)

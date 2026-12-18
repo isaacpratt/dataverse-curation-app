@@ -2,7 +2,8 @@
 
 The bundle is regenerated at click time (never cached): version, platform,
 paths (rendered with ``~`` for the home directory), the connection in use,
-the last known identity, and the tail of the in-memory log. The API token
+the last known identity, the bundled libraries and external tools (with the
+size on disk), and the tail of the in-memory log. The API token
 is never included - the config file's token value is scrubbed from the
 rendered text as a last line of defence, and the log buffer is redacted at
 write time (``curation.applog``).
@@ -205,6 +206,90 @@ def _identity_line(identity: dict[str, Any] | None) -> str:
     return t("help.bundle_identity", value="; ".join(parts))
 
 
+#: The bundled optional libraries, by distribution name. Kept local (not imported
+#: from ui.settings_dialog) so the bundle builder stays import-light.
+_BUNDLE_LIBRARIES = (
+    "pyreadstat",
+    "netCDF4",
+    "h5py",
+    "tifffile",
+    "Pillow",
+    "pypdf",
+    "lxml",
+    "openpyxl",
+    "chardet",
+    "piigex",
+    "hush-scan",
+)
+
+
+def _installed_size(dist_name: str) -> int | None:
+    """Sum the RECORD sizes of one distribution (None when it can't be told)."""
+    try:
+        import importlib.metadata
+
+        files = importlib.metadata.files(dist_name)
+    except Exception:
+        return None
+    total = 0
+    for entry in files or []:
+        try:
+            path = Path(entry.locate())
+        except Exception:
+            continue
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+        except Exception:
+            continue
+    return total or None
+
+
+def _human_size(size: int) -> str:
+    from ui.widgets import human_size
+
+    return human_size(size)
+
+
+def _libraries_line() -> str:
+    """One line naming every bundled library, its version and its size."""
+    import importlib.metadata
+
+    parts: list[str] = []
+    for name in _BUNDLE_LIBRARIES:
+        try:
+            version: str | None = str(importlib.metadata.version(name))
+        except Exception:
+            version = None
+        if version is None:
+            parts.append(f"{name} missing")
+            continue
+        size = _installed_size(name)
+        size_text = f" ({_human_size(size)})" if size else ""
+        parts.append(f"{name} {version}{size_text}")
+    return t("help.bundle_libraries", value=", ".join(parts))
+
+
+def _tools_line(cfg: Any) -> str:
+    """One line naming the external binaries and where they resolved to (or not)."""
+    import shutil
+
+    app = getattr(cfg, "app", None)
+    parts: list[str] = []
+    for key in ("tesseract", "exiftool"):
+        configured = str(getattr(app, key, "") or "").strip()
+        found = ""
+        if configured and Path(configured).is_file():
+            found = configured
+        else:
+            for candidate in (key, f"{key}.exe") if os.name == "nt" else (key,):
+                found = shutil.which(candidate) or ""
+                if found:
+                    break
+        parts.append(f"{key}: {found if found else 'not found'}")
+    return t("help.bundle_tools", value=", ".join(parts))
+
+
 def _log_tail_lines(log_tail: int) -> list[str]:
     try:
         import curation.applog as applog
@@ -240,6 +325,9 @@ def build_support_bundle(
     config_lines, secrets = _config_lines(cfg)
     lines.extend(config_lines)
     lines.append(_identity_line(identity))
+    lines.append(_libraries_line())
+    if cfg is not None:
+        lines.append(_tools_line(cfg))
     lines.extend(_log_tail_lines(log_tail))
 
     return _redact("\n".join(lines), secrets)

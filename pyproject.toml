@@ -538,4 +538,9 @@ ignore_imports = [
     "tools.probes.probe_ui_persistent -> ui.queue_table",
     "tools.probes.probe_ui_persistent -> ui.theme",
     "tools.probes.probe_ui_persistent -> ui.widgets",
+    "tools.probes.probe_settings_layout -> ui.about_pane",
+    "tools.probes.probe_settings_layout -> ui.i18n",
+    "tools.probes.probe_settings_layout -> ui.settings_dialog",
+    "tools.probes.probe_settings_layout -> ui.theme",
+    "tools.probes.probe_settings_layout -> ui.updater",
 ]

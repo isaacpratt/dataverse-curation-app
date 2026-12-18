@@ -84,7 +84,7 @@ def pane(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
     cfg = Config()
     cfg.dataverse.base_url = "https://demo.borealisdata.ca"
     cfg.dataverse.api_token = ""

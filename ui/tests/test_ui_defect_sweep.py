@@ -420,9 +420,12 @@ def test_settings_pane_size_hint_tracks_the_current_page(win, qapp):
         for _ in range(5):
             qapp.processEvents()
         hints[page] = win._settings.sizeHint().height()
-    assert hints["libraries"] < hints["connection"]
-    assert hints["help"] < hints["connection"]
-    assert hints["about"] < hints["connection"]
+    # The current page drives the hint: after dv-sf2d the Libraries page
+    # (summary banner + the two tables) is the tallest, so its hint is
+    # the max, while the shorter pages report their own (smaller) hint.
+    assert hints["libraries"] >= hints["connection"]
+    assert hints["libraries"] > hints["help"]
+    assert hints["libraries"] > hints["about"]
 
 
 # -- 2026-12-02 UI polish batch ------------------------------------------------
@@ -990,7 +993,7 @@ def test_settings_has_an_autosave_status_line_not_a_save_footer(qapp, tmp_path, 
     from ui.settings_dialog import SettingsPane
     from ui.widgets import PaneFooter
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
