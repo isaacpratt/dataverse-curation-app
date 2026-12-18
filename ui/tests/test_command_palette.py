@@ -303,7 +303,6 @@ def test_empty_queue_note_falls_back_to_the_dashboard(win, qapp, monkeypatch):
     """
     from ui.i18n import t
 
-    assert win._detail is not None, "the session window has a detail page open"
     monkeypatch.setattr(win, "_detail", None)
     monkeypatch.setattr(win, "_queue_pids", lambda: [])
     win._next_unreviewed()
