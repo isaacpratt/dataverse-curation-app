@@ -129,7 +129,11 @@ def test_log_highlighter_colours(qapp: Any) -> None:
 
     doc = QTextDocument()
     highlighter = LogHighlighter(doc)
-    doc.setPlainText("[12:00:00] ERROR: broken\n[12:00:01] EXPECTED: allowed\n[12:00:02] a line")
+    doc.setPlainText(
+        "[2026-12-18 | 12:00:00] ERROR: broken\n"
+        "[2026-12-18 | 12:00:01] EXPECTED: allowed\n"
+        "[2026-12-18 | 12:00:02] a line"
+    )
     highlighter.rehighlight()
     colours: set[str] = set()
     count = 0
@@ -140,6 +144,29 @@ def test_log_highlighter_colours(qapp: Any) -> None:
                 colours.add(QColor(fmt.format.foreground().color()).name())
     assert colours
     assert count >= 3
+
+
+def test_log_highlighter_paints_the_new_stamp_muted(qapp: Any) -> None:
+    from ui.log_panel import LogHighlighter
+
+    class _Recorder(LogHighlighter):
+        def __init__(self, document: QTextDocument) -> None:
+            self.calls: list[tuple[int, int, Any]] = []
+            super().__init__(document)
+
+        def setFormat(self, start: int, count: int, fmt: Any) -> None:
+            self.calls.append((start, count, fmt))
+            super().setFormat(start, count, fmt)
+
+    document = QTextDocument()
+    highlighter = _Recorder(document)
+    stamp = "[2026-12-18 | 09:58:00]"
+    document.setPlainText(stamp + " a quiet line")
+    highlighter.rehighlight()
+    assert any(
+        start == 0 and length == len(stamp) and fmt is highlighter.timestamp_format
+        for start, length, fmt in highlighter.calls
+    ), "the stamp was not painted with the muted timestamp_format"
 
 
 def test_i18n_placeholder_fallback() -> None:

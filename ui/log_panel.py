@@ -366,7 +366,12 @@ class LogHighlighter(QSyntaxHighlighter):
         import re
 
         self._regex = re
-        self._re_time = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?")
+        # The app's stamp is bracketed "[YYYY-MM-DD | hh:mm:ss]" (dv-beoe);
+        # a bare ISO timestamp at line start is still muted for compat.
+        self._re_time = re.compile(
+            r"^(?:\[\d{4}-\d{2}-\d{2} \| \d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]"
+            r"|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)"
+        )
         self._re_level = re.compile(r"\b(CRITICAL|ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE|EXPECTED)\b")
         # The severity word the app wrote for this line, right after the
         # timestamp. A server body carries its own words (Dataverse says

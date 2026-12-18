@@ -53,7 +53,7 @@ def _redact(message: str) -> str:
 def log(message: str) -> None:
     """Append one line to the in-memory request log."""
     # Local time (was UTC): curators read the strip against their clock.
-    line = f"[{datetime.now().strftime('%H:%M:%S')}] {_redact(message)}"
+    line = f"[{datetime.now().strftime('%Y-%m-%d | %H:%M:%S')}] {_redact(message)}"
     with _LOCK:
         _BUFFER.append(line)
     try:
