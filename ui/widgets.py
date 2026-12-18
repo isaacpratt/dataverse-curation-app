@@ -2411,6 +2411,51 @@ def make_text_label(
     return lbl
 
 
+class LinkLabel(QLabel):
+    """A clickable link-styled label that opens a URL in the browser (dv-winm).
+
+    Drawn with the ``AccentSM`` face and a pointing-hand cursor, with the
+    URL as the tooltip so a hover tells the curator where the link goes
+    before they click. The Qt GUI imports stay lazy so merely building a
+    view never drags the desktop-services plumbing in.
+    """
+
+    def __init__(self, text: str = "", url: str = "") -> None:
+        super().__init__(text)
+        self._url = url
+        self.setObjectName("AccentSM")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if url:
+            self.setToolTip(url)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._open_url()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _open_url(self) -> None:
+        if not self._url:
+            return
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(self._url))
+        except Exception:
+            pass
+
+
+def make_link_label(text: str, url: str) -> LinkLabel:
+    """Build a clickable accent link label for a package/tool name (dv-winm).
+
+    The visible ``text`` is the link face, ``url`` the browser target and
+    the tooltip. Used in the Settings Libraries tables' name cells.
+    """
+    return LinkLabel(text, url)
+
+
 def severity_legend_text(words: Sequence[tuple[str, str]]) -> str:
     """Build the rich-text text for a one-QLabel severity legend (dv-fzwl).
 

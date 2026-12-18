@@ -597,15 +597,15 @@
       "summary_available": "{available} of {total} available.",
       "missing_item": "{name} is missing — {consequence}.",
       "bundled_note": "Everything else is bundled with this build.",
-      "missing_tesseract_consequence": "scanned-PDF OCR is reduced",
-      "missing_exiftool_consequence": "deep file metadata extraction is unavailable",
       "used_for_tesseract_missing": "OCR text extraction (scanned PDFs) — OCR checks reduced",
       "external_tools": "External tools",
+      "libraries": "Libraries",
       "status_installed": "Installed",
-      "status_missing": "Missing",
+      "status_missing": "Not installed",
       "status_checking": "Checking",
       "summary_checking": "Checking installed libraries and tools…",
-      "bundled": "Bundled"
+      "tools_available": "{installed} of {total} external tools installed.",
+      "install_guidance": "Install missing packages with Install all, or add the binary path via Browse… for the tools above."
     },
     "appearance": {
       "theme_label": "Theme",

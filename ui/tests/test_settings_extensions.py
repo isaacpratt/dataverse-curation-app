@@ -5,7 +5,6 @@ icon-only); the Version column shows the installed version of detected
 packages; external binaries live in their own table.
 """
 
-import json
 from typing import Any
 
 import pytest
@@ -94,11 +93,11 @@ def test_status_badges_and_version_column(pane):
     assert _status_cell_text(status_cell) == "Installed"
     assert pane.ext_table.item(row, 2).text() == "1.2.3"
 
-    # h5py: not installed — Status "Missing".
+    # h5py: not installed — Status "Not installed".
     row = _row(pane, "h5py")
     status_cell = pane.ext_table.cellWidget(row, 1)
     assert status_cell is not None
-    assert _status_cell_text(status_cell) == "Missing"
+    assert _status_cell_text(status_cell) == "Not installed"
 
 
 def test_installed_but_unversioned_package_reads_module_version(pane):
@@ -115,8 +114,8 @@ def test_tools_rows_show_status_and_dash_version(pane):
     for row in range(pane.tools_table.rowCount()):
         status_cell = pane.tools_table.cellWidget(row, 1)
         assert status_cell is not None
-        assert _status_cell_text(status_cell) == "Missing"
-        assert pane.tools_table.item(row, 2).text() == "?"
+        assert _status_cell_text(status_cell) == "Not installed"
+        assert pane.tools_table.item(row, 2).text() == "—"
 
 
 def test_missing_tesseract_used_for_names_the_reduction(pane):
@@ -127,70 +126,6 @@ def test_missing_tesseract_used_for_names_the_reduction(pane):
     assert pane.tools_table.item(0, 3).text() == t("settings.extensions.used_for_tesseract_missing")
     # ExifTool's Used-for is unchanged.
     assert pane.tools_table.item(1, 3).text() == t("settings.extensions.tool_exiftool_desc")
-
-
-def test_reordered_saved_layout_is_remapped_onto_new_shape(qapp, tmp_path, monkeypatch):
-    from curation.config import Config
-    from ui.settings_dialog import SettingsPane
-
-    # A layout saved before the Status column replaced Installed and the
-    # Size column left: six widths for the old shape
-    # [Package, Installed, Version, Size, Used for, Action].
-    legacy = {"v": 1, "widths": [110, 80, 90, 90, 200, 300], "order": [0, 1, 2, 3, 4, 5]}
-    (tmp_path / "table_layout.json").write_text(
-        json.dumps({"extensions": legacy}), encoding="utf-8"
-    )
-
-    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
-    monkeypatch.setattr(SettingsPane, "_detect_tool", staticmethod(lambda key, configured: ""))
-    import importlib.metadata
-
-    monkeypatch.setattr(
-        importlib.metadata,
-        "version",
-        lambda name: (_ for _ in ()).throw(importlib.metadata.PackageNotFoundError(name)),
-    )
-    import builtins
-
-    real_import = builtins.__import__
-
-    def blocked_import(name, *args, **kwargs):
-        # Only the extension import probes may fail; pytest itself imports freely.
-        if name in {
-            "pyreadstat",
-            "netCDF4",
-            "h5py",
-            "tifffile",
-            "PIL",
-            "pypdf",
-            "lxml",
-            "openpyxl",
-            "chardet",
-            "piigex",
-            "hush",
-        }:
-            raise ImportError(name)
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
-
-    cfg = Config()
-    cfg.dataverse.base_url = "https://demo.borealisdata.ca"
-    cfg.dataverse.api_token = ""
-    cfg.dataverse.collection = "dv"
-    cfg.app.workspace = tmp_path
-    cfg.app.tesseract = ""
-    cfg.app.exiftool = ""
-    widget = SettingsPane(cfg)
-    try:
-        header = widget.ext_table.horizontalHeader()
-        # The remapped entry re-keys onto the new shape
-        # [Package, Status, Version, Used for, Action]. The Used-for
-        # column is the Stretch section, so its restored width is
-        # viewport-dependent, not the saved one.
-        assert [header.sectionSize(i) for i in (0, 1, 2, 4)] == [110, 80, 90, 300]
-    finally:
-        widget.deleteLater()
 
 
 def test_extensions_header_has_version_column(pane):
@@ -223,3 +158,75 @@ def test_last_row_is_not_clipped_by_the_table_edge(pane):
     assert bottom <= table.viewport().height() + 10, (
         f"last row bottom {bottom} exceeds viewport height {table.viewport().height()}"
     )
+
+
+def test_frozen_packages_table_drops_the_action_column(qapp, tmp_path, monkeypatch):
+    import sys
+
+    from curation.config import Config
+    from ui.settings_dialog import SettingsPane
+
+    # A frozen build cannot pip-install, so the packages table has no
+    # Action column: it ends at Used-for (dv-winm).
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    cfg = Config()
+    cfg.app.workspace = tmp_path
+    cfg.app.tesseract = ""
+    cfg.app.exiftool = ""
+    widget = SettingsPane(cfg)
+    try:
+        widget._refresh_extensions()
+        assert widget._frozen_build is True
+        headers = []
+        for i in range(widget.ext_table.columnCount()):
+            _header_item = widget.ext_table.horizontalHeaderItem(i)
+            assert _header_item is not None
+            headers.append(_header_item.text())
+        assert headers == ["Package", "Status", "Version", "Used for"]
+        assert widget.ext_table.rowCount() == len(widget.EXTENSIONS)
+        # Column 4 no longer exists for packages; the external-tools table
+        # keeps its five columns (Browse… action included).
+        for row in range(widget.ext_table.rowCount()):
+            assert widget.ext_table.cellWidget(row, 4) is None, f"row {row} has an action cell"
+        assert widget.tools_table.columnCount() == 5
+    finally:
+        widget.close()
+        widget.deleteLater()
+
+
+def test_package_and_tool_names_link_to_their_home_pages(pane):
+    from ui.widgets import LinkLabel
+
+    # dv-winm: the package-name cells are clickable accent links whose
+    # tooltip names the browser target, so a hover tells the curator where
+    # a click goes.
+    row = _row(pane, "pyreadstat")
+    pkg_link = pane.ext_table.cellWidget(row, 0)
+    assert isinstance(pkg_link, LinkLabel)
+    assert pkg_link.toolTip() == "https://pypi.org/project/pyreadstat/"
+
+    # External binaries link to their project pages.
+    tesseract_link = pane.tools_table.cellWidget(0, 0)
+    assert isinstance(tesseract_link, LinkLabel)
+    assert tesseract_link.toolTip() == "https://github.com/tesseract-ocr/tesseract"
+    exif_link = pane.tools_table.cellWidget(1, 0)
+    assert isinstance(exif_link, LinkLabel)
+    assert exif_link.toolTip() == "https://exiftool.org/"
+
+
+def test_content_fit_locks_every_non_stretch_column(pane):
+    from PySide6.QtWidgets import QHeaderView
+
+    # The first content fit locks every non-hidden, non-Stretch column to
+    # Fixed so a repaint cannot reflow the rows; the Used-for column (3)
+    # stays Stretch to absorb slack (dv-winm). The tools table locks the
+    # same way (its Action column stays fixed).
+    for table in (pane.ext_table, pane.tools_table):
+        pane._lock_content_columns(table)
+        header = table.horizontalHeader()
+        for col in range(table.columnCount()):
+            if col == 3:
+                assert header.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch, f"col {col}"
+            else:
+                assert header.sectionResizeMode(col) == QHeaderView.ResizeMode.Fixed, f"col {col}"

@@ -420,8 +420,8 @@ def test_settings_pane_size_hint_tracks_the_current_page(win, qapp):
         for _ in range(5):
             qapp.processEvents()
         hints[page] = win._settings.sizeHint().height()
-    # The current page drives the hint: after dv-sf2d the Libraries page
-    # (summary banner + the two tables) is the tallest, so its hint is
+    # The current page drives the hint: after dv-winm the Libraries page
+    # (packages line + the two tables) is the tallest, so its hint is
     # the max, while the shorter pages report their own (smaller) hint.
     assert hints["libraries"] >= hints["connection"]
     assert hints["libraries"] > hints["help"]

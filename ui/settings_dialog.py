@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from PySide6.QtCore import QPoint, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QShowEvent
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QListWidgetItem,
-    QMenu,
     QSizePolicy,
     QTableWidgetItem,
     QTabWidget,
@@ -61,7 +60,6 @@ from ui.dialogs import (
 )
 from ui.i18n import t
 from ui.support_bundle import set_last_identity, tilde_path
-from ui.table_layout import TableLayout
 from ui.theme import (
     FIELD_GAP,
     FONT_SMALL,
@@ -82,6 +80,7 @@ from ui.widgets import (
     make_icon_button,
     make_icon_text_button,
     make_line_edit,
+    make_link_label,
     make_list,
     make_page_section_heading,
     set_flush_table_style,
@@ -202,6 +201,23 @@ class SettingsPane(QWidget):
         ("piigex", "piigex", t("settings.extensions.used_piigex")),
         ("hush-scan", "hush", t("settings.extensions.used_hush")),
     ]
+
+    # Home pages for the package rows' link labels (dv-winm): a click opens
+    # the package page in the browser. Kept in one place, keyed by pip name
+    # so a missing entry simply falls back to a plain text cell.
+    EXTENSION_URLS: ClassVar[dict[str, str]] = {
+        "pyreadstat": "https://pypi.org/project/pyreadstat/",
+        "netCDF4": "https://pypi.org/project/netCDF4/",
+        "h5py": "https://pypi.org/project/h5py/",
+        "tifffile": "https://pypi.org/project/tifffile/",
+        "Pillow": "https://pypi.org/project/Pillow/",
+        "pypdf": "https://pypi.org/project/pypdf/",
+        "lxml": "https://pypi.org/project/lxml/",
+        "openpyxl": "https://pypi.org/project/openpyxl/",
+        "chardet": "https://pypi.org/project/chardet/",
+        "piigex": "https://pypi.org/project/piigex/",
+        "hush-scan": "https://pypi.org/project/hush-scan/",
+    }
 
     def __init__(self, config: Config, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -468,11 +484,13 @@ class SettingsPane(QWidget):
         # Restore the stored mode from config (called from _load_from_config).
         self._apply_theme_buttons()
 
-        # Libraries page (mockup C): a summary banner that answers "am I
-        # OK?", the packages table, an "External tools" sub-table for the
-        # binaries, and a quiet footer with only Refresh status. Column
-        # reset lives on the table's header context menu, as on the
-        # Dashboard; sizes live in the support bundle, not the table.
+        # Libraries page (mockup C): a page-section heading row that carries
+        # the Install-all action, the packages table with its own summary
+        # line, an "External tools" sub-table with a summary line and a
+        # static install hint, and a quiet footer with only Refresh status.
+        # Package/tool name cells are link labels that open the project's
+        # home page (dv-winm); column sizes are content-fit and then locked
+        # so nothing pushes rows out of line.
         ext_tab = QWidget()
         ext_tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         ext_layout = QVBoxLayout(ext_tab)
@@ -480,11 +498,13 @@ class SettingsPane(QWidget):
         ext_layout.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         ext_layout.setSpacing(FIELD_GAP)
 
-        summary_row = QHBoxLayout()
-        summary_row.setContentsMargins(12, 0, 12, 0)
-        summary_row.setSpacing(8)
-        self._summary_banner = make_caption_label("")
-        summary_row.addWidget(self._summary_banner, 1)
+        # The page heading doubles as the banner row: Install-all homes here,
+        # above the table it acts on.
+        heading_row = QHBoxLayout()
+        heading_row.setContentsMargins(12, 0, 12, 0)
+        heading_row.setSpacing(8)
+        heading_row.addWidget(make_page_section_heading(t("settings.extensions.libraries")))
+        heading_row.addStretch(1)
         # Source builds with something missing gain an Install-all action;
         # the frozen build never shows dead pip buttons.
         self._install_all_btn = make_action_button(
@@ -492,8 +512,8 @@ class SettingsPane(QWidget):
         )
         self._install_all_btn.clicked.connect(self._install_all)
         self._install_all_btn.setVisible(False)
-        summary_row.addWidget(self._install_all_btn, 0)
-        ext_layout.addLayout(summary_row)
+        heading_row.addWidget(self._install_all_btn, 0)
+        ext_layout.addLayout(heading_row)
 
         self._frozen_build = bool(getattr(sys, "frozen", False))
 
@@ -522,46 +542,32 @@ class SettingsPane(QWidget):
             set_flush_table_style(table, last=False, item_padding="0px 12px")
             return table
 
-        self.ext_table = _make_libs_table(
-            [
-                t("settings.extensions.columns.package"),
-                t("settings.extensions.columns.status"),
-                t("settings.extensions.columns.version"),
-                t("settings.extensions.columns.used_for"),
-                t("settings.extensions.columns.action"),
-            ]
+        # The packages table drops its Action column in frozen builds: the
+        # bundle is fixed, so per-row pip install/uninstall buttons would
+        # only open dead-end dialogs. The source build keeps them (dv-winm).
+        ext_headers = [
+            t("settings.extensions.columns.package"),
+            t("settings.extensions.columns.status"),
+            t("settings.extensions.columns.version"),
+            t("settings.extensions.columns.used_for"),
+        ]
+        if not self._frozen_build:
+            ext_headers.append(t("settings.extensions.columns.action"))
+        self.ext_table = _make_libs_table(ext_headers)
+        # Content-fit sizes the columns; once fitted, every non-stretch
+        # column locks to Fixed so a later repaint cannot reflow the rows.
+        # The lock cannot close before the first fit (it would freeze the
+        # default widths), so it hooks the fit's completion signal
+        # (dv-winm).
+        self.ext_table.columns_fitted.connect(
+            lambda table=self.ext_table: self._lock_content_columns(table)
         )
-        # Remember the user's column widths/order across sessions. The
-        # controller owns the persistence: it saves user gestures only.
-        try:
-            self._ext_layout = TableLayout(
-                self._config.app.workspace,
-                "extensions",
-                self.ext_table.horizontalHeader(),
-                view=self.ext_table,
-            )
-            # The table gained a Version column at index 2 (dv-bld) and the
-            # Size column left at dv-sf2d: re-key a layout saved before the
-            # current shape onto it; entries already in the new shape are
-            # left alone.
-            from curation.storage import remap_table_layout_entry
-
-            remap_table_layout_entry(
-                self._config.app.workspace,
-                "extensions",
-                [0, 1, 2, 4, 5],
-                default_width=90,
-            )
-            if self._ext_layout.restore():
-                self.ext_table.disable_auto_fit()
-        except Exception:
-            pass
-        # Column reset moves to the header's context menu (as on the
-        # Dashboard), out of the footer.
-        ext_header = self.ext_table.horizontalHeader()
-        ext_header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        ext_header.customContextMenuRequested.connect(self._show_extensions_header_menu)
         ext_layout.addWidget(self.ext_table, 1)
+        # The packages summary lives in its own caption line under the
+        # table (mockup C); _update_summary owns its text.
+        self._packages_line = make_caption_label("")
+        self._packages_line.setContentsMargins(12, 0, 12, 0)
+        ext_layout.addWidget(self._packages_line)
 
         ext_layout.addWidget(make_page_section_heading(t("settings.extensions.external_tools")))
         self.tools_table = _make_libs_table(
@@ -573,7 +579,19 @@ class SettingsPane(QWidget):
                 t("settings.extensions.columns.action"),
             ]
         )
+        self.tools_table.columns_fitted.connect(
+            lambda table=self.tools_table: self._lock_content_columns(table)
+        )
         ext_layout.addWidget(self.tools_table, 0)
+        self._tools_line = make_caption_label("")
+        self._tools_line.setContentsMargins(12, 0, 12, 0)
+        ext_layout.addWidget(self._tools_line)
+        # Static install hint under the tools, visible while an external
+        # binary is missing (mockup C).
+        self._install_guidance = make_caption_label(t("settings.extensions.install_guidance"))
+        self._install_guidance.setContentsMargins(12, 0, 12, 0)
+        self._install_guidance.setVisible(False)
+        ext_layout.addWidget(self._install_guidance)
 
         bottom_row = QHBoxLayout()
         bottom_row.setContentsMargins(12, 0, 12, 0)
@@ -1158,6 +1176,13 @@ class SettingsPane(QWidget):
         ),
     ]
 
+    # Browser target for each external binary's name cell (dv-winm): the
+    # project's home page, opened on click.
+    TOOL_URLS: ClassVar[dict[str, str]] = {
+        "tesseract": "https://github.com/tesseract-ocr/tesseract",
+        "exiftool": "https://exiftool.org/",
+    }
+
     @staticmethod
     def _detect_tool(key: str, configured: str) -> str:
         """Resolve a binary path — configured path wins, else PATH lookup ('' if missing)."""
@@ -1227,19 +1252,39 @@ class SettingsPane(QWidget):
         layout.addStretch(1)
         return host
 
-    def _update_summary(self) -> None:
-        """Refresh the summary banner and the install-all action (mockup C).
+    def _lock_content_columns(self, table: AppTable) -> None:
+        """Lock content-fitted columns to Fixed once the first fit lands.
 
-        The banner answers "am I OK?" in one line: the available count,
-        one sentence per missing item, and the bundled note. The
-        Install-all action appears only in source builds when
+        ``fit_columns_to_content`` sizes the Interactive columns to their
+        content, then emits ``columns_fitted``; from then on the fitted
+        widths are the truth and a repaint must not re-derive them. The
+        Stretch (Used-for) column is the only one left resizable, so slack
+        never piles up in a width it cannot absorb (dv-winm). Must not
+        call fit: the handler runs after the fit finished and a re-entrant
+        fit would no-op anyway.
+        """
+        header = table.horizontalHeader()
+        for col in range(table.columnCount()):
+            if header.isSectionHidden(col):
+                continue
+            if header.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch:
+                continue
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+
+    def _update_summary(self) -> None:
+        """Refresh the two summary lines and the install-all action (mockup C).
+
+        Each table reports under itself: the packages line answers "am I
+        OK?" — the package available count, one sentence per missing
+        package, and the bundled note; the tools line reports how many
+        external binaries are installed, plus a static hint while any is
+        missing. The Install-all action appears only in source builds when
         pip-installable packages are missing (the frozen build cannot
         install packages).
         """
         frozen = bool(getattr(sys, "frozen", False))
-        total = len(self.EXTENSIONS) + len(self.TOOLS)
         if not self._ext_probe_done:
-            self._summary_banner.setText(t("settings.extensions.summary_checking"))
+            self._packages_line.setText(t("settings.extensions.summary_checking"))
             self._install_all_btn.setVisible(False)
             return
         missing: list[tuple[str, str]] = []
@@ -1249,53 +1294,31 @@ class SettingsPane(QWidget):
             if entry is not None and entry[0] is False:
                 missing.append((pip_name, t(self._EXT_CONSEQUENCE_KEYS[pip_name])))
                 pip_missing = True
-        resolved = getattr(self, "_tool_resolved", {})
-        for key, label, _desc in self.TOOLS:
-            if not resolved.get(key):
-                if key == "tesseract":
-                    consequence = t("settings.extensions.missing_tesseract_consequence")
-                else:
-                    consequence = t("settings.extensions.missing_exiftool_consequence")
-                missing.append((label, consequence))
         parts = [
             t(
                 "settings.extensions.summary_available",
-                available=total - len(missing),
-                total=total,
+                available=len(self.EXTENSIONS) - len(missing),
+                total=len(self.EXTENSIONS),
             )
         ]
         for name, consequence in missing:
             parts.append(t("settings.extensions.missing_item", name=name, consequence=consequence))
         parts.append(t("settings.extensions.bundled_note"))
-        self._summary_banner.setText(" ".join(parts))
+        self._packages_line.setText(" ".join(parts))
         # Install-all only makes sense for pip packages, and never in the
         # frozen build (it cannot install anything).
         self._install_all_btn.setVisible(pip_missing and not frozen)
 
-    def _show_extensions_header_menu(self, pos: QPoint) -> None:
-        """Right-click on the packages table header: reset the column layout."""
-        menu = QMenu(self)
-        action = QAction(t("common.reset_columns_tip"), menu)
-        action.setToolTip(t("common.reset_columns_tip"))
-        try:
-            from ui.icons import icon
-
-            action.setIcon(icon("rotate-ccw"))
-        except Exception:
-            pass
-        action.triggered.connect(self._reset_ext_columns)
-        menu.addAction(action)
-        header = self.ext_table.horizontalHeader()
-        menu.exec(header.mapToGlobal(pos))
-
-    def _reset_ext_columns(self) -> None:
-        """Restore the default column layout (the footer used to offer it)."""
-        try:
-            layout = getattr(self, "_ext_layout", None)
-            if layout is not None:
-                layout.reset()
-        except Exception:
-            pass
+        resolved = getattr(self, "_tool_resolved", {})
+        installed = sum(1 for key, _label, _desc in self.TOOLS if resolved.get(key))
+        self._tools_line.setText(
+            t(
+                "settings.extensions.tools_available",
+                installed=installed,
+                total=len(self.TOOLS),
+            )
+        )
+        self._install_guidance.setVisible(installed < len(self.TOOLS))
 
     def _tool_tip(self, key: str, label: str, configured: str, resolved: str) -> str:
         if resolved:
@@ -1385,24 +1408,37 @@ class SettingsPane(QWidget):
         cell_lay.addWidget(browse_btn)
         return cell
 
-    def _refresh_extensions(self) -> None:
-        frozen = bool(getattr(sys, "frozen", False))
-        # Hide the cells being replaced before repopulating: Qt only
-        # deleteLater()s the old cell widgets, so without this they keep
-        # painting at their stale geometry until the next event-loop turn ?
-        # ghost button copies over the Used-for column in any capture (or
-        # one-frame flash) taken between the replacement and that turn.
+    def _hide_replaced_cells(self) -> None:
+        """Hide the cells being replaced before repopulating.
+
+        Qt only deleteLater()s the old cell widgets, so without this they
+        keep painting at their stale geometry until the next event-loop turn
+        — a ghost button copy over the Used-for column in any capture (or
+        one-frame flash) taken between the replacement and that turn.
+        """
         for table in (self.ext_table, self.tools_table):
             for _r in range(table.rowCount()):
-                for col in (1, 4):
+                for col in (0, 1, 4):
+                    if col >= table.columnCount():
+                        # Frozen packages table has no Action column.
+                        continue
                     _old = table.cellWidget(_r, col)
                     if _old is not None:
                         _old.hide()
+
+    def _refresh_extensions(self) -> None:
+        frozen = bool(getattr(sys, "frozen", False))
+        self._hide_replaced_cells()
 
         # -- packages -------------------------------------------------------
         self.ext_table.setRowCount(len(self.EXTENSIONS))
         for row, (pip_name, _import_name, desc) in enumerate(self.EXTENSIONS):
             self.ext_table.setItem(row, 0, QTableWidgetItem(pip_name))
+            url = self.EXTENSION_URLS.get(pip_name)
+            if url:
+                # The name is a link to the package's home page (dv-winm);
+                # keep the text item underneath so copy/selection still work.
+                self.ext_table.setCellWidget(row, 0, make_link_label(pip_name, url))
             # The probe worker owns the slow metadata/import work; until it
             # answers, show a quiet placeholder instead of blocking the UI.
             is_installed, version_text, state_tip = self._ext_probe_cache.get(
@@ -1419,15 +1455,10 @@ class SettingsPane(QWidget):
                 if consequence_key is not None:
                     used_for_text = t(consequence_key)
             self.ext_table.setItem(row, 3, QTableWidgetItem(used_for_text))
-            if frozen:
-                # Read-only view in frozen builds: the bundle is what it is.
-                bundled = QLabel(t("settings.extensions.bundled"))
-                bundled.setObjectName("CaptionSM")
-                bundled.setContentsMargins(10, 0, 0, 0)
-                self.ext_table.setCellWidget(row, 4, bundled)
-                self.ext_table.setRowHeight(row, 44)
-                continue
-            self.ext_table.setCellWidget(row, 4, self._package_action_cell(pip_name, is_installed))
+            if not frozen:
+                self.ext_table.setCellWidget(
+                    row, 4, self._package_action_cell(pip_name, is_installed)
+                )
             self.ext_table.setRowHeight(row, 44)
 
         # -- external binaries (Tesseract, ExifTool) ------------------------
@@ -1438,12 +1469,16 @@ class SettingsPane(QWidget):
             resolved = self._detect_tool(key, configured)
             resolved_map[key] = resolved
             self.tools_table.setItem(row, 0, QTableWidgetItem(label))
+            url = self.TOOL_URLS.get(key)
+            if url:
+                # The name is a link to the binary's home page (dv-winm).
+                self.tools_table.setCellWidget(row, 0, make_link_label(label, url))
             tool_item = QTableWidgetItem("")
             tool_item.setToolTip(self._tool_tip(key, label, configured, resolved))
             self.tools_table.setItem(row, 1, tool_item)
             self.tools_table.setCellWidget(row, 1, self._status_badge_cell(bool(resolved)))
             # Version: external binaries have no package version.
-            self.tools_table.setItem(row, 2, QTableWidgetItem("?"))
+            self.tools_table.setItem(row, 2, QTableWidgetItem("—"))
             used_for_text = self._tools_used_for_text(key, desc, resolved)
             self.tools_table.setItem(row, 3, QTableWidgetItem(used_for_text))
             self.tools_table.setCellWidget(row, 4, self._tool_action_cell(key, label, resolved))
@@ -1457,9 +1492,15 @@ class SettingsPane(QWidget):
         self.ext_table.fit_columns_to_content()
         self.tools_table.fit_columns_to_content()
         self._update_summary()
-        # dv-ub0: no row is clipped when the Libraries tab is open, but its
-        # content height must not dictate the pane's height on other tabs ?
-        # that forced a page scrollbar and a blank strip (2026-11-25).
+        self._sync_extension_heights()
+
+    def _sync_extension_heights(self) -> None:
+        """Size the Libraries tables so no row clips and other tabs stay compact.
+
+        dv-ub0: no row is clipped when the Libraries tab is open, but its
+        content height must not dictate the pane's height on other tabs —
+        that forced a page scrollbar and a blank strip (2026-11-25).
+        """
         try:
             header_h = self.ext_table.horizontalHeader().height() or 30
             self._ext_full_height = header_h + self.ext_table.rowCount() * 44 + 2

@@ -160,11 +160,13 @@ def test_frozen_libraries_view_is_read_only(qapp, tmp_path, monkeypatch):
     try:
         assert widget._frozen_build is True
         assert widget._install_all_btn.isHidden()
-        # Frozen builds show a "Bundled" caption in the action cell
-        # instead of install/uninstall buttons.
+        # Frozen builds drop the packages Action column entirely (no
+        # "Bundled" caption and no install/uninstall buttons anywhere).
         from PySide6.QtWidgets import QPushButton
 
+        assert widget.ext_table.columnCount() == 4
         for row in range(len(widget.EXTENSIONS)):
+            # Column 4 no longer exists; a lookup is a null cell.
             cell = widget.ext_table.cellWidget(row, 4)
             assert cell is None or not cell.findChildren(QPushButton)
     finally:
@@ -182,19 +184,21 @@ def test_missing_libraries_show_install_actions(pane):
     assert not pane._install_all_btn.isHidden()
 
 
-def test_summary_banner_names_each_missing_item(pane):
+def test_packages_line_names_each_missing_item(pane):
     from ui.i18n import t
 
+    # dv-winm: the packages line counts packages only (never tools), the
+    # tools line reports the external binaries separately.
     pane._ext_probe_cache["h5py"] = (False, "", "Not Installed")
     pane._ext_probe_done = True
     pane._tool_resolved = {"tesseract": "", "exiftool": ""}
     pane._update_summary()
-    total = len(pane.EXTENSIONS) + len(pane.TOOLS)
+    total = len(pane.EXTENSIONS)
     expected = " ".join(
         [
             t(
                 "settings.extensions.summary_available",
-                available=total - 3,
+                available=total - 1,
                 total=total,
             ),
             t(
@@ -202,29 +206,26 @@ def test_summary_banner_names_each_missing_item(pane):
                 name="h5py",
                 consequence=t("settings.extensions.consequence_h5py"),
             ),
-            t(
-                "settings.extensions.missing_item",
-                name="Tesseract",
-                consequence=t("settings.extensions.missing_tesseract_consequence"),
-            ),
-            t(
-                "settings.extensions.missing_item",
-                name="ExifTool",
-                consequence=t("settings.extensions.missing_exiftool_consequence"),
-            ),
             t("settings.extensions.bundled_note"),
         ]
     )
-    assert pane._summary_banner.text() == expected
+    assert pane._packages_line.text() == expected
+    assert pane._tools_line.text() == t(
+        "settings.extensions.tools_available",
+        installed=0,
+        total=len(pane.TOOLS),
+    )
+    # Guidance is visible only while an external tool is missing.
+    assert not pane._install_guidance.isHidden()
 
 
-def test_summary_banner_is_the_count_plus_bundled_note_when_all_available(pane):
+def test_packages_line_is_the_count_plus_bundled_note_when_all_available(pane):
     from ui.i18n import t
 
     pane._ext_probe_done = True
     pane._tool_resolved = {"tesseract": "tesseract", "exiftool": "exiftool"}
     pane._update_summary()
-    total = len(pane.EXTENSIONS) + len(pane.TOOLS)
+    total = len(pane.EXTENSIONS)
     expected = " ".join(
         [
             t(
@@ -235,7 +236,14 @@ def test_summary_banner_is_the_count_plus_bundled_note_when_all_available(pane):
             t("settings.extensions.bundled_note"),
         ]
     )
-    assert pane._summary_banner.text() == expected
+    assert pane._packages_line.text() == expected
+    assert pane._tools_line.text() == t(
+        "settings.extensions.tools_available",
+        installed=len(pane.TOOLS),
+        total=len(pane.TOOLS),
+    )
+    # No tool is missing, so the install guidance stays hidden.
+    assert pane._install_guidance.isHidden()
 
 
 def test_stale_strings_are_gone():
@@ -287,7 +295,6 @@ def test_stale_strings_are_gone():
         "settings.extensions.refresh_status",
         "settings.extensions.not_installed",
         "settings.extensions.consequence_h5py",
-        "settings.extensions.bundled",
         "help.support_bundle",
         "help.bundle_version",
         "about.updates.check_automatically",
@@ -307,8 +314,6 @@ def test_stale_strings_are_gone():
         "settings.extensions.summary_available",
         "settings.extensions.missing_item",
         "settings.extensions.bundled_note",
-        "settings.extensions.missing_tesseract_consequence",
-        "settings.extensions.missing_exiftool_consequence",
         "settings.extensions.used_for_tesseract_missing",
         "about.updates.caption_last_checked",
     ):

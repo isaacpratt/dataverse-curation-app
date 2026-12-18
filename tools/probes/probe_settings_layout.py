@@ -286,7 +286,10 @@ def main() -> int:
             t("settings.sections.workspace"),
             t("settings.sections.appearance"),
         ],
-        "libraries": [t("settings.extensions.external_tools")],
+        "libraries": [
+            t("settings.extensions.libraries"),
+            t("settings.extensions.external_tools"),
+        ],
         "help": [t("help.docs_heading"), t("help.problem_heading")],
         "about": [t("about.updates.title"), t("about.changelog.title")],
     }
