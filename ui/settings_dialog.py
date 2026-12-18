@@ -82,6 +82,7 @@ from ui.widgets import (
     set_sheet,
 )
 from ui.workers import register_worker
+from ui.workspace_change_dialog import ask_workspace_change
 
 
 def _open_path(path: Path) -> None:
@@ -1156,8 +1157,19 @@ class SettingsPane(QWidget):
 
     def _browse_workspace(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, t("settings.extensions.choose_workspace"))
-        if chosen:
-            self.workspace_edit.setText(chosen)
+        if not chosen:
+            return
+        target = Path(chosen)
+        source = Path(self._config.app.workspace)
+        try:
+            same = target.resolve() == source.resolve()
+        except OSError:
+            same = target == source
+        if not same:
+            outcome = ask_workspace_change(self, source, target)
+            if not outcome.changed:
+                return
+        self.workspace_edit.setText(chosen)
 
     def _on_toggle_token_visibility(self, shown: bool) -> None:
         self.token_edit.setEchoMode(

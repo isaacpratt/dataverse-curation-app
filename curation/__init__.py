@@ -16,6 +16,7 @@ Layout:
 - ``curation.review_rules``    - rule-driven completeness evaluation
 - ``curation.response_draft``  - depositor response assembler
 - ``curation.dashboard_cache`` - Qt-free dashboard cache helpers
+- ``curation.workspace``       - workspace relocation: assessment, plan, copy/move
 - ``curation.client``          - the Dataverse Native/Search API client
 
 ``engine/`` (the check engine) and ``ui/`` (the PySide6 views) stay at the
