@@ -861,9 +861,12 @@ class MainWindow(QMainWindow):
         """Show the searchable action list (Ctrl+K)."""
         from ui.command_palette import build_command_palette
 
-        # The palette runs each command's own handler; keep a reference so
-        # the dialog (and its registry) outlives this call.
-        palette = build_command_palette(self.command_registry(), self)
+        # Activation goes through _run_command - the one path the app and
+        # the tests share. Keep a reference so the dialog (and its registry)
+        # outlives this call.
+        palette = build_command_palette(
+            self.command_registry(), self, on_activate=self._run_command
+        )
         self._palette = palette
         palette.show()
 

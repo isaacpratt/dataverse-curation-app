@@ -13,7 +13,9 @@ and the focus ring behave like every other surface.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from collections.abc import Callable
+
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -58,12 +60,18 @@ def _row_widget(command: Command, parent: QWidget | None = None) -> QWidget:
 class CommandPalette(QDialog):
     """Searchable list of real actions; Enter runs the selected one."""
 
-    #: The id of the command that ran (the handler has already been called).
-    commandActivated = Signal(str)
-
-    def __init__(self, registry: CommandRegistry, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        registry: CommandRegistry,
+        parent: QWidget | None = None,
+        on_activate: Callable[[str], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._registry = registry
+        #: The host's runner for one command id (the app wires the main
+        #: window's ``_run_command`` here so the app and the tests share
+        #: one activation path); None keeps the command's own handler.
+        self._on_activate = on_activate
         #: One entry per list row: the command, or None for a group heading.
         self._rows: list[Command | None] = []
         self.setWindowTitle(t("command.palette.title"))
@@ -136,20 +144,23 @@ class CommandPalette(QDialog):
     # -- activation --------------------------------------------------------
 
     def _activate_current(self, _item: QListWidgetItem | None = None) -> None:
-        """Run the selected command and announce which one ran.
+        """Run the selected command through the host's single activation path.
 
-        The palette calls the command's own handler - the same callable the
-        button or the chord uses - so a palette entry can never do
-        something slightly different from the control it names.
+        The app supplies ``MainWindow._run_command`` as ``on_activate``, so
+        a palette entry runs the same registry lookup the button or the
+        chord uses — the suite covers the code the app actually runs. A
+        standalone palette (tests) falls back to the command's own handler.
         """
         command = self._current_command()
         if command is None:
             return
-        self.commandActivated.emit(command.id)
-        try:
-            command.handler()
-        except Exception:
-            pass
+        if self._on_activate is not None:
+            self._on_activate(command.id)
+        else:
+            try:
+                command.handler()
+            except Exception:
+                pass
         self.accept()
 
     def _move(self, step: int) -> None:
@@ -257,10 +268,17 @@ def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None
 
 
 def build_command_palette(
-    registry: CommandRegistry, parent: QWidget | None = None
+    registry: CommandRegistry,
+    parent: QWidget | None = None,
+    on_activate: Callable[[str], None] | None = None,
 ) -> CommandPalette:
-    """Build a palette for ``registry`` (the caller keeps it alive)."""
-    return CommandPalette(registry, parent)
+    """Build a palette for ``registry`` (the caller keeps it alive).
+
+    ``on_activate`` names the single runner for a chosen command id; the
+    main window passes ``MainWindow._run_command`` so app and tests share
+    one activation path.
+    """
+    return CommandPalette(registry, parent, on_activate)
 
 
 def build_shortcut_overlay(

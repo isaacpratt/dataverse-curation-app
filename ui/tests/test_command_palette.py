@@ -162,7 +162,12 @@ def test_every_palette_entry_is_a_real_command(win, qapp):
 
 
 def test_palette_run_checks_calls_the_page_handler(win, qapp, monkeypatch):
-    """A dataset command runs the page's own handler, not a copy."""
+    """A dataset entry activated through the palette runs the page's own handler.
+
+    The palette's activation goes through ``MainWindow._run_command`` (the
+    app's single activation path), so this drives the code the app runs -
+    filter, then Enter, exactly as a curator would (dv-6rpv).
+    """
     from ui.dataset import DatasetDetailView
 
     monkeypatch.setattr(DatasetDetailView, "_on_load_metadata", lambda self: None)
@@ -171,8 +176,15 @@ def test_palette_run_checks_calls_the_page_handler(win, qapp, monkeypatch):
     assert detail is not None
     calls: list[str] = []
     monkeypatch.setattr(detail, "_on_run_checks", lambda: calls.append("run"))
-    win._run_command("cmd.detail.run_checks")
-    assert calls == ["run"]
+    win.open_command_palette()
+    palette = win._palette
+    assert palette is not None
+    palette._search.setText("Run Automatic Checks")
+    row = [c.id for c in palette._rows if c is not None]
+    assert row == ["cmd.detail.run_checks"], row
+    QTest.keyClick(palette._search, Qt.Key.Key_Return)
+    assert calls == ["run"], "the palette must run the page's own handler"
+    palette.close()
 
 
 def test_palette_shortcut_matches_the_map(win, qapp):
