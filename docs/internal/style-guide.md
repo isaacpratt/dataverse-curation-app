@@ -6,7 +6,7 @@ audience: contributor
 
 # Documentation style guide
 
-This page is the in-repository contract for documentation authors. It applies to every page in `docs/` and to the root contributor and README files. The template shapes come from [The Good Docs Project](https://thegooddocsproject.dev) and its [template repository](https://gitlab.com/tgdp/templates).
+This page is the in-repository contract for documentation authors. It applies to every page in `docs/` and to the root contributor and README files. The template shapes come from [The Good Docs Project (TGDP)](https://thegooddocsproject.dev) and its [template repository](https://gitlab.com/tgdp/templates).
 
 ## Diátaxis quadrants
 
@@ -15,9 +15,9 @@ Four kinds of documentation exist, each with a different job. Name the job befor
 | Quadrant | Job | Typical page |
 | --- | --- | --- |
 | Tutorial | Learning-oriented: take a learner from nothing to a working result. | `tutorials/first-review.md` |
-| How-to | Goal-oriented: give a competent user a recipe for one task. | `how-to/run-the-gates.md` |
+| How-to | Goal-oriented: give a competent user a recipe for one task. | `docs/internal/how-to/run-the-gates.md` |
 | Reference | Information-oriented: describe the machinery dryly and completely. | `reference/cli.md` |
-| Explanation | Understanding-oriented: clarify why the system is the way it is. | `explanation/architecture.md` |
+| Explanation | Understanding-oriented: clarify why the system is the way it is. | `docs/internal/explanation/architecture.md` |
 
 One page serves one quadrant. A tutorial teaches; a how-to is a short recipe with numbered steps; reference is factual and neutral; explanation discusses context and trade-offs. If a page mixes two jobs, split it into two pages and link them. Governance pages (style guide, contributing guide, release notes, landing page) and troubleshooting pages are not quadrant pages; they follow their own templates.
 
@@ -41,7 +41,7 @@ Use these values:
 | `tgdp_template` | `Tutorial`, `How-to`, `Installation guide`, `Reference`, `Glossary`, `Concept`, `Explanation`, `Troubleshooting`, `Style guide`, `Release notes`, `Home` |
 | `audience` | `curator`, `developer`, `contributor`, `all` |
 
-The `page_type` matches the quadrant, or `governance` for a governance page. The `tgdp_template` names the template the page follows. Do not invent a value.
+The `page_type` matches the quadrant, or `governance` for a governance page. The `tgdp_template` names the **TGDP** page shape the page follows — a quadrant can use any of several templates, and a governance page uses a governance template. Do not invent a value.
 
 ## Voice and wording
 
@@ -60,7 +60,7 @@ The `page_type` matches the quadrant, or `governance` for a governance page. The
 - Make every command copy-pasteable and true. Use the exact poe task names in `pyproject.toml` (`uv run poe check`, not an invented alias).
 - Mark a placeholder clearly, for example `<format>` or `<staged_dir>`.
 - A shown file path must exist. A shown API field must match the report contract.
-- Do not repeat stale counts from older prose. Check the source: the engine registry currently has 24 family keys, and reports contain more specific check IDs beneath them.
+- Do not repeat stale counts from older prose. Check the source: the engine registry is authoritative and its full family/check list ships as the generated Check ID index in `docs/reference/checks.md`; reports contain more specific check IDs beneath each family.
 
 ## Layout and links
 
