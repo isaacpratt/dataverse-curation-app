@@ -183,6 +183,62 @@ def test_missing_libraries_show_install_actions(pane):
     assert not pane._install_all_btn.isHidden()
 
 
+def test_summary_banner_names_each_missing_item(pane):
+    from ui.i18n import t
+
+    pane._ext_probe_cache["h5py"] = (False, "", "Not Installed")
+    pane._ext_probe_done = True
+    pane._tool_resolved = {"tesseract": "", "exiftool": ""}
+    pane._update_summary()
+    total = len(pane.EXTENSIONS) + len(pane.TOOLS)
+    expected = " ".join(
+        [
+            t(
+                "settings.extensions.summary_available",
+                available=total - 3,
+                total=total,
+            ),
+            t(
+                "settings.extensions.missing_item",
+                name="h5py",
+                consequence=t("settings.extensions.consequence_h5py"),
+            ),
+            t(
+                "settings.extensions.missing_item",
+                name="Tesseract",
+                consequence=t("settings.extensions.missing_tesseract_consequence"),
+            ),
+            t(
+                "settings.extensions.missing_item",
+                name="ExifTool",
+                consequence=t("settings.extensions.missing_exiftool_consequence"),
+            ),
+            t("settings.extensions.bundled_note"),
+        ]
+    )
+    assert pane._summary_banner.text() == expected
+
+
+def test_summary_banner_is_the_count_plus_bundled_note_when_all_available(pane):
+    from ui.i18n import t
+
+    pane._ext_probe_done = True
+    pane._tool_resolved = {"tesseract": "tesseract", "exiftool": "exiftool"}
+    pane._update_summary()
+    total = len(pane.EXTENSIONS) + len(pane.TOOLS)
+    expected = " ".join(
+        [
+            t(
+                "settings.extensions.summary_available",
+                available=total,
+                total=total,
+            ),
+            t("settings.extensions.bundled_note"),
+        ]
+    )
+    assert pane._summary_banner.text() == expected
+
+
 def test_stale_strings_are_gone():
     from ui.i18n import has, keys
 
@@ -202,6 +258,29 @@ def test_stale_strings_are_gone():
         "help.release_notes",
         "help.release_notes_tip",
         "about.release_notes",
+        "settings.extensions.summary_all",
+        "settings.extensions.summary_some",
+        "settings.extensions.frozen_note",
+        "settings.extensions.missing_tesseract",
+        "settings.extensions.missing_exiftool",
+        "settings.extensions.used_for_exiftool_missing",
+        "about.updates.checking",
+        "about.updates.checked_just_now",
+        "about.updates.up_to_date",
+        "about.updates.never_checked",
+        "about.updates.unavailable",
+        "about.updates.failed",
+        "about.updates.available",
+        "about.updates.downloading",
+        "about.updates.ready",
+        "about.updates.check_failed_download",
+        "about.updates.status_line",
+        "about.updates.caption_never_checked",
+        "about.updates.reason_network",
+        "about.updates.reason_timeout",
+        "about.updates.reason_rate_limited",
+        "about.updates.reason_feed",
+        "about.updates.reason_unknown",
     ]
     all_keys = set(keys())
     for key in stale:
@@ -222,6 +301,13 @@ def test_stale_strings_are_gone():
         "about.footer",
         "log.copy",
         "settings.sections.signed_in",
+        "settings.extensions.summary_available",
+        "settings.extensions.missing_item",
+        "settings.extensions.bundled_note",
+        "settings.extensions.missing_tesseract_consequence",
+        "settings.extensions.missing_exiftool_consequence",
+        "settings.extensions.used_for_tesseract_missing",
+        "about.updates.caption_last_checked",
     ):
         assert has(key), f"missing catalogue key: {key}"
 

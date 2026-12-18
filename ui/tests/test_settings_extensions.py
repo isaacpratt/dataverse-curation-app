@@ -119,6 +119,16 @@ def test_tools_rows_show_status_and_dash_version(pane):
         assert pane.tools_table.item(row, 2).text() == "?"
 
 
+def test_missing_tesseract_used_for_names_the_reduction(pane):
+    from ui.i18n import t
+
+    # Both tools are missing in this fixture; the mockup C row for a
+    # missing Tesseract replaces its Used-for description.
+    assert pane.tools_table.item(0, 3).text() == t("settings.extensions.used_for_tesseract_missing")
+    # ExifTool's Used-for is unchanged.
+    assert pane.tools_table.item(1, 3).text() == t("settings.extensions.tool_exiftool_desc")
+
+
 def test_reordered_saved_layout_is_remapped_onto_new_shape(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane

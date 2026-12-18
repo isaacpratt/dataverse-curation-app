@@ -7,7 +7,7 @@ Releases feed (``ui/release_notes.py``) shows what shipped without a
 second copy of ``CHANGELOG.md`` that could drift.
 """
 
-from typing import Any, ClassVar
+from typing import Any
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QShowEvent
@@ -33,7 +33,6 @@ from ui.widgets import (
     TimerOwnerMixin,
     ToggleSwitch,
     make_action_button,
-    make_body_label,
     make_caption_label,
     make_icon_button,
     make_page_section_heading,
@@ -323,17 +322,13 @@ class AboutPane(TimerOwnerMixin, QWidget):
     def _build_updates_section(self, layout: QVBoxLayout) -> None:
         """Build the Updates block into ``layout`` (mockup D).
 
-        One status line, one caption line (the automatic-check facts, said
-        once), the primary action with the support bundle beside it, and
-        the automatic-check toggle.
+        One status line (the last-checked fact plus the automatic-check
+        facts, said once), the action row (check/download/restart plus
+        the support bundle), and the automatic-check toggle.
         """
         import ui.updater as _updater
 
         layout.addWidget(make_page_section_heading(t("about.updates.title")))
-
-        self._update_status = make_body_label("")
-        self._update_status.setObjectName("BodySM")
-        layout.addWidget(self._update_status)
 
         self._update_last_checked = make_caption_label("")
         layout.addWidget(self._update_last_checked)
@@ -384,21 +379,6 @@ class AboutPane(TimerOwnerMixin, QWidget):
 
     # -- Updates section -----------------------------------------------
 
-    _REASON_KEYS: ClassVar[dict[str, str]] = {
-        "network": "about.updates.reason_network",
-        "timeout": "about.updates.reason_timeout",
-        "rate_limited": "about.updates.reason_rate_limited",
-        "feed": "about.updates.reason_feed",
-        "unknown": "about.updates.reason_unknown",
-    }
-
-    def _reason_text(self, reason: str | None) -> str:
-        key = self._REASON_KEYS.get(reason or "unknown", self._REASON_KEYS["unknown"])
-        try:
-            return t(key)
-        except Exception:
-            return t("about.updates.reason_unknown")
-
     def _format_checked(self) -> str:
         import time as _time
 
@@ -406,20 +386,19 @@ class AboutPane(TimerOwnerMixin, QWidget):
 
         stamp = _updater.last_checked_at()
         if stamp is None:
-            return t("about.updates.caption_never_checked")
-        shown = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stamp))
-        return t("about.updates.caption_last_checked", when=shown)
+            when = "never"
+        else:
+            when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stamp))
+        return t("about.updates.caption_last_checked", when=when)
 
     def _set_update_controls(
         self,
         *,
-        status: str,
         button: str | None,
         button_enabled: bool = True,
         show_progress: bool = False,
         progress: int | None = None,
     ) -> None:
-        self._update_status.setText(status)
         self._update_last_checked.setText(self._format_checked())
         if progress is not None:
             self._update_progress.setValue(progress)
@@ -436,33 +415,31 @@ class AboutPane(TimerOwnerMixin, QWidget):
 
         if self._update_state == "downloading":
             return  # the download owns the bar until it finishes
+        if self._update_state in ("available", "ready"):
+            version = self._update_version or ""
+            if self._update_state == "available":
+                self._set_update_controls(
+                    button=t("about.updates.download", version=version),
+                )
+            else:
+                self._set_update_controls(
+                    button=t("about.updates.restart_now", version=version),
+                )
+            return
         pending = _updater.pending_version()
-        if pending or self._update_state == "ready":
-            version = pending or self._update_version or ""
+        if pending:
+            # A completed download is pending restart.
             self._update_state = "ready"
-            self._update_version = version
+            self._update_version = pending
             self._set_update_controls(
-                status=t("about.updates.ready", version=version),
-                button=t("about.updates.restart_now", version=version),
+                button=t("about.updates.restart_now", version=pending),
             )
             return
-        if self._update_state == "unavailable":
-            self._set_update_controls(status=t("about.updates.unavailable"), button=None)
+        if self._update_state in ("unavailable", "checking"):
+            self._set_update_controls(button=None)
             return
-        if self._update_state in ("failed", "cooldown"):
-            # The status line already says what happened; only refresh the clock.
-            self._update_last_checked.setText(self._format_checked())
-            return
-        if self._update_state in ("available", "checking"):
-            return
-        if self._update_state == "idle":
-            status = t("about.updates.up_to_date")
-            if _updater.last_checked_at() is None:
-                status = t("about.updates.never_checked")
-            self._set_update_controls(
-                status=status,
-                button=t("about.updates.check_now"),
-            )
+        # idle | up_to_date | failed | cooldown
+        self._set_update_controls(button=t("about.updates.check_now"))
 
     def _on_update_button(self) -> None:
         state = self._update_state
@@ -480,11 +457,7 @@ class AboutPane(TimerOwnerMixin, QWidget):
         if self._check_worker is not None and self._check_worker.isRunning():
             return
         self._update_state = "checking"
-        self._set_update_controls(
-            status=t("about.updates.checking"),
-            button=t("about.updates.checking"),
-            button_enabled=False,
-        )
+        self._set_update_controls(button=None)
         worker = _updater.UpdateCheckWorker(force=force)
         worker.finished.connect(self._on_check_finished)
         self._check_worker = worker
@@ -500,34 +473,22 @@ class AboutPane(TimerOwnerMixin, QWidget):
                 self._update_state = "available"
                 self._update_version = version
                 self._set_update_controls(
-                    status=t("about.updates.available", version=version),
                     button=t("about.updates.download", version=version),
                 )
             elif status == "unavailable":
                 self._update_state = "unavailable"
-                self._set_update_controls(status=t("about.updates.unavailable"), button=None)
+                self._set_update_controls(button=None)
             elif status == "failed":
                 self._update_state = "failed"
-                self._set_update_controls(
-                    status=t(
-                        "about.updates.failed", reason=self._reason_text(outcome.get("reason"))
-                    ),
-                    button=t("about.updates.check_now"),
-                )
+                self._set_update_controls(button=t("about.updates.check_now"))
             elif status == "cooldown":
                 # A second press inside the manual cooldown: keep the offer
                 # calm and say the check just happened, no error state.
                 self._update_state = "cooldown"
-                self._set_update_controls(
-                    status=t("about.updates.checked_just_now"),
-                    button=t("about.updates.check_now"),
-                )
+                self._set_update_controls(button=t("about.updates.check_now"))
             else:  # up_to_date | cached
                 self._update_state = "up_to_date"
-                self._set_update_controls(
-                    status=t("about.updates.up_to_date"),
-                    button=t("about.updates.check_now"),
-                )
+                self._set_update_controls(button=t("about.updates.check_now"))
         finally:
             _updater.notify_state_changed()
 
@@ -535,9 +496,7 @@ class AboutPane(TimerOwnerMixin, QWidget):
         import ui.updater as _updater
 
         self._update_state = "downloading"
-        version = self._update_version or ""
         self._set_update_controls(
-            status=t("about.updates.downloading", version=version, percent="0"),
             button=None,
             show_progress=True,
             progress=0,
@@ -549,11 +508,7 @@ class AboutPane(TimerOwnerMixin, QWidget):
         worker.start()
 
     def _on_download_progress(self, percent: int) -> None:
-        version = self._update_version or ""
         self._update_progress.setValue(percent)
-        self._update_status.setText(
-            t("about.updates.downloading", version=version, percent=percent)
-        )
 
     def _on_download_finished(self, ok: bool) -> None:
         import ui.updater as _updater
@@ -564,16 +519,12 @@ class AboutPane(TimerOwnerMixin, QWidget):
             self._update_state = "ready"
             self._update_progress.setVisible(False)
             self._set_update_controls(
-                status=t("about.updates.ready", version=version),
                 button=t("about.updates.restart_now", version=version),
             )
         else:
             self._update_state = "failed"
             self._update_progress.setVisible(False)
-            self._set_update_controls(
-                status=t("about.updates.check_failed_download"),
-                button=t("about.updates.check_now"),
-            )
+            self._set_update_controls(button=t("about.updates.check_now"))
         _updater.notify_state_changed()
 
     def _restart_and_install(self) -> None:

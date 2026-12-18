@@ -1223,9 +1223,11 @@ class SettingsPane(QWidget):
     def _update_summary(self) -> None:
         """Refresh the summary banner and the install-all action (mockup C).
 
-        The banner always answers "am I OK?" in one line; the Install-all
-        action appears only in source builds when pip-installable packages
-        are missing (the frozen build cannot install packages).
+        The banner answers "am I OK?" in one line: the available count,
+        one sentence per missing item, and the bundled note. The
+        Install-all action appears only in source builds when
+        pip-installable packages are missing (the frozen build cannot
+        install packages).
         """
         frozen = bool(getattr(sys, "frozen", False))
         total = len(self.EXTENSIONS) + len(self.TOOLS)
@@ -1233,30 +1235,32 @@ class SettingsPane(QWidget):
             self._summary_banner.setText(t("settings.extensions.summary_checking"))
             self._install_all_btn.setVisible(False)
             return
-        missing_names: list[str] = []
+        missing: list[tuple[str, str]] = []
         pip_missing = False
         for pip_name, _import_name, _desc in self.EXTENSIONS:
             entry = self._ext_probe_cache.get(pip_name)
             if entry is not None and entry[0] is False:
-                missing_names.append(pip_name)
+                missing.append((pip_name, t(self._EXT_CONSEQUENCE_KEYS[pip_name])))
                 pip_missing = True
         resolved = getattr(self, "_tool_resolved", {})
         for key, label, _desc in self.TOOLS:
             if not resolved.get(key):
-                missing_names.append(label)
-        missing = len(missing_names)
-        if missing:
-            text = t(
-                "settings.extensions.summary_some",
-                available=total - missing,
+                if key == "tesseract":
+                    consequence = t("settings.extensions.missing_tesseract_consequence")
+                else:
+                    consequence = t("settings.extensions.missing_exiftool_consequence")
+                missing.append((label, consequence))
+        parts = [
+            t(
+                "settings.extensions.summary_available",
+                available=total - len(missing),
                 total=total,
-                names=", ".join(missing_names),
             )
-            if frozen:
-                text += " " + t("settings.extensions.frozen_note")
-        else:
-            text = t("settings.extensions.summary_all", total=total)
-        self._summary_banner.setText(text)
+        ]
+        for name, consequence in missing:
+            parts.append(t("settings.extensions.missing_item", name=name, consequence=consequence))
+        parts.append(t("settings.extensions.bundled_note"))
+        self._summary_banner.setText(" ".join(parts))
         # Install-all only makes sense for pip packages, and never in the
         # frozen build (it cannot install anything).
         self._install_all_btn.setVisible(pip_missing and not frozen)
@@ -1304,6 +1308,14 @@ class SettingsPane(QWidget):
             else "settings.extensions.consequence_exiftool"
         )
         return f"{tip}\n{t(consequence_key)}"
+
+    @staticmethod
+    def _tools_used_for_text(key: str, desc: str, resolved: str) -> str:
+        if not resolved and key == "tesseract":
+            # Mockup C row: a missing Tesseract's Used-for names the
+            # reduction instead of the full description.
+            return t("settings.extensions.used_for_tesseract_missing")
+        return desc
 
     def _package_action_cell(self, pip_name: str, is_installed: bool | None) -> QWidget:
         # Padded container so buttons never clip ("mangled" text fix, dv-dm3).
@@ -1425,7 +1437,8 @@ class SettingsPane(QWidget):
             self.tools_table.setCellWidget(row, 1, self._status_badge_cell(bool(resolved)))
             # Version: external binaries have no package version.
             self.tools_table.setItem(row, 2, QTableWidgetItem("?"))
-            self.tools_table.setItem(row, 3, QTableWidgetItem(desc))
+            used_for_text = self._tools_used_for_text(key, desc, resolved)
+            self.tools_table.setItem(row, 3, QTableWidgetItem(used_for_text))
             self.tools_table.setCellWidget(row, 4, self._tool_action_cell(key, label, resolved))
             self.tools_table.setRowHeight(row, 44)
         self._tool_resolved = resolved_map

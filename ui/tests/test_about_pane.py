@@ -152,18 +152,27 @@ def test_the_check_button_is_present(qapp, monkeypatch):
     pane.deleteLater()
 
 
+def test_updates_section_has_one_status_line(qapp, monkeypatch):
+    pane = _pane_with_updater(monkeypatch, pending=None, last=None)
+    assert not hasattr(pane, "_update_status")
+    assert pane._update_last_checked.text() == t("about.updates.caption_last_checked", when="never")
+    pane.close()
+    pane.deleteLater()
+
+
 def test_up_to_date_state_when_the_feed_has_been_checked(qapp, monkeypatch):
+    import time as _time
+
     pane = _pane_with_updater(monkeypatch, pending=None, last=1_764_000_000)
-    assert pane._update_status.text() == t("about.updates.up_to_date")
+    when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(1_764_000_000))
+    assert pane._update_last_checked.text() == t("about.updates.caption_last_checked", when=when)
     assert pane._update_button.text() == t("about.updates.check_now")
-    assert pane._update_last_checked.text() != t("about.updates.never_checked")
     pane.close()
     pane.deleteLater()
 
 
 def test_update_ready_state_offers_restart(qapp, monkeypatch):
     pane = _pane_with_updater(monkeypatch, pending="9.9.9", last=1_764_000_000)
-    assert pane._update_status.text() == t("about.updates.ready", version="9.9.9")
     assert pane._update_button.text() == t("about.updates.restart_now", version="9.9.9")
     pane.close()
     pane.deleteLater()
@@ -190,7 +199,6 @@ def test_a_check_inside_the_cooldown_is_reported_calmly(qapp, monkeypatch):
     pane = _pane_with_updater(monkeypatch, pending=None, last=1_764_000_000)
     pane._on_check_finished({"status": "cooldown"})
     assert pane._update_state == "cooldown"
-    assert pane._update_status.text() == t("about.updates.checked_just_now")
     assert pane._update_button.text() == t("about.updates.check_now")
     pane.close()
     pane.deleteLater()
