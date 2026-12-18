@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
-from ui.commands import CommandRegistry
+from ui.commands import Command, CommandRegistry
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -239,3 +239,57 @@ def test_next_unreviewed_skips_decided_datasets(win, qapp, monkeypatch):
     monkeypatch.setattr(win, "_open_dataset", lambda pid, title, row=None: opened.append(pid))
     win._next_unreviewed()
     assert opened == ["doi:10.5072/FK2/B"], "the decided dataset is skipped"
+
+
+def test_failing_handler_stays_open_and_surfaces(qapp, monkeypatch):
+    """A command whose handler raises is not a silent no-op (dv-8eh9).
+
+    Driven through the Enter path, a failure is logged and shown with the
+    command's own label, and the palette stays open so the curator can retry
+    or press Esc — it must not close as if nothing happened.
+    """
+    from ui.command_palette import build_command_palette
+
+    def _boom() -> None:
+        raise RuntimeError("boom")
+
+    registry = CommandRegistry()
+    registry.add(Command("cmd.boom", "Boom", "Application", _boom))
+    logged: list[str] = []
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr("curation.applog.log", lambda msg: logged.append(msg))
+    monkeypatch.setattr(
+        "ui.dialogs.show_critical",
+        lambda parent, title, text, details="", retry=None: shown.append((title, text)),
+    )
+
+    palette = build_command_palette(registry)
+    palette.show()
+    qapp.processEvents()
+    palette._search.setText("boom")
+    QTest.keyClick(palette._search, Qt.Key.Key_Return)
+    assert palette.isVisible(), "a failing command must leave the palette open"
+    assert logged, "the failure must reach the request log"
+    assert shown and shown[0][0] == "Boom", "the dialog title is the command's label"
+    palette.close()
+
+
+def test_command_registry_keeps_app_commands_when_detail_fails(win, qapp, monkeypatch):
+    """A detail whose commands() raises leaves the app half and logs it (dv-8eh9).
+
+    The palette must not quietly lose its dataset group: the app commands
+    stay, and the failure reaches the request log where the curator can see
+    why some commands are missing.
+    """
+
+    class _BadDetail:
+        def commands(self) -> list:
+            raise RuntimeError("boom")
+
+    logged: list[str] = []
+    monkeypatch.setattr("curation.applog.log", lambda msg: logged.append(msg))
+    monkeypatch.setattr(win, "_detail", _BadDetail())
+    registry = win.command_registry()
+    ids = {command.id for command in registry.commands}
+    assert "cmd.palette" in ids, "the app commands must survive a failing detail"
+    assert any("boom" in line for line in logged), "the failure must be logged"

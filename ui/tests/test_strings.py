@@ -332,6 +332,10 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
     },
     "ui/main_window.py": {
         "Ctrl+,": "key chord shown by the command map (the catalogue spells it out in prose)",
+        "command_registry: dataset commands unavailable: ": "Log line prefix for a failed dataset-commands build",
+    },
+    "ui/command_palette.py": {
+        "palette command failed: ": "Log line prefix for a failing palette command",
     },
     "ui/gallery.py": {
         "gallery: could not persist theme view ": "Log line prefix for a failed config save",

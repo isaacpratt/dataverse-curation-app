@@ -84,6 +84,43 @@ def main() -> int:
     for _ in range(4):
         app.processEvents()
 
+    # A command whose handler raises must not be a silent no-op: it is logged
+    # and shown, and the palette stays open so the curator can retry or press
+    # Esc (dv-8eh9). The modal dialog is stubbed - the probe runs headless
+    # and the point is the palette, not the dialog itself.
+    from ui.commands import Command, CommandRegistry
+
+    def _fail() -> None:
+        raise RuntimeError("probe-injected failure")
+
+    shown: list[str] = []
+    fail_registry = CommandRegistry()
+    fail_registry.add(Command("cmd.probe.fail", "Failing probe", "Application", _fail))
+    fail_palette = build_command_palette(fail_registry, window)
+    fail_palette.show()
+    for _ in range(4):
+        app.processEvents()
+    import ui.dialogs as _dialogs
+
+    real_show_critical = _dialogs.show_critical
+    _dialogs.show_critical = lambda parent, title, text, details="", retry=None: shown.append(
+        title
+    )
+    try:
+        fail_palette._activate_current()
+    finally:
+        _dialogs.show_critical = real_show_critical
+    report.check(
+        fail_palette.isVisible(),
+        "a failing command leaves the palette open",
+    )
+    report.check(
+        bool(shown),
+        "a failing command surfaces a critical dialog",
+        f"title: {shown[0] if shown else '(none)'}",
+    )
+    fail_palette.close()
+
     # -- the shortcut map --------------------------------------------------
     overlay = build_shortcut_overlay(registry, window)
     overlay.show()

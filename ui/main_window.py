@@ -773,8 +773,10 @@ class MainWindow(QMainWindow):
         if detail is not None:
             try:
                 registry.extend(detail.commands())
-            except Exception:
-                pass
+            except Exception as exc:
+                from curation.applog import log
+
+                log(f"command_registry: dataset commands unavailable: {exc}")
         return registry
 
     def _app_commands(self) -> list[Command]:
@@ -879,14 +881,16 @@ class MainWindow(QMainWindow):
         overlay.show()
 
     def _run_command(self, command_id: str) -> None:
-        """Run one palette entry through the registry it came from."""
+        """Run one palette entry through the registry it came from.
+
+        Failures are not swallowed here: they propagate to the palette,
+        which logs them, shows them and stays open (dv-8eh9). This method
+        is the thin find-then-run half of that path.
+        """
         command = self.command_registry().find(command_id)
         if command is None:
             return
-        try:
-            command.handler()
-        except Exception:
-            pass
+        command.handler()
 
     # -- the review loop (dv-lv0m) ----------------------------------------
 

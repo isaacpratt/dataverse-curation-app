@@ -457,7 +457,8 @@
       "title": "Command palette",
       "placeholder": "Search commands…",
       "empty": "No matching commands",
-      "hint": "↑↓ to move · Enter to run · Esc to close"
+      "hint": "↑↓ to move · Enter to run · Esc to close",
+      "command_failed": "This command could not be run (see the Log page):\n{exc}"
     },
     "shortcuts": {
       "title": "Keyboard shortcuts",

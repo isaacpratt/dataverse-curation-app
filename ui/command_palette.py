@@ -150,18 +150,36 @@ class CommandPalette(QDialog):
         a palette entry runs the same registry lookup the button or the
         chord uses — the suite covers the code the app actually runs. A
         standalone palette (tests) falls back to the command's own handler.
+
+        A command whose handler raises is a real failure, not a no-op: it is
+        logged and shown, and the palette stays open so the curator can retry
+        or press Esc (dv-8eh9).
         """
         command = self._current_command()
         if command is None:
             return
-        if self._on_activate is not None:
-            self._on_activate(command.id)
-        else:
-            try:
+        try:
+            if self._on_activate is not None:
+                self._on_activate(command.id)
+            else:
                 command.handler()
-            except Exception:
-                pass
+        except Exception as exc:
+            self._surface_failure(command, exc)
+            return
         self.accept()
+
+    def _surface_failure(self, command: Command, exc: Exception) -> None:
+        """Log a handler failure and show it, leaving the palette open.
+
+        The request log (``curation/applog``) is Qt-free, so the failure is
+        on the Log page even after the dialog is dismissed; the dialog's
+        title is the command's own label — what the curator just asked for.
+        """
+        from curation.applog import log
+        from ui.dialogs import show_critical
+
+        log(f"palette command failed: {command.label} ({command.id}): {exc}")
+        show_critical(self, command.label, t("command.palette.command_failed", exc=str(exc)))
 
     def _move(self, step: int) -> None:
         """Move the selection to the next/previous command row."""
@@ -179,25 +197,31 @@ class CommandPalette(QDialog):
     # -- events ------------------------------------------------------------
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        """Up/Down walk the list, Enter runs the selection."""
-        try:
-            if (
-                obj is self._search
-                and event.type() == QEvent.Type.KeyPress
-                and isinstance(event, QKeyEvent)
-            ):
+        """Up/Down walk the list, Enter runs the selection.
+
+        Only the key lookup is guarded — a foreign or synthetic event can
+        carry no key, and that noise must not take the palette down. Handler
+        failures are the activation path's job: they surface and leave the
+        palette open, so nothing here swallows them (dv-8eh9).
+        """
+        if (
+            obj is self._search
+            and event.type() == QEvent.Type.KeyPress
+            and isinstance(event, QKeyEvent)
+        ):
+            try:
                 key = event.key()
-                if key == Qt.Key.Key_Up:
-                    self._move(-1)
-                    return True
-                if key == Qt.Key.Key_Down:
-                    self._move(1)
-                    return True
-                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                    self._activate_current()
-                    return True
-        except Exception:
-            pass
+            except Exception:
+                return False
+            if key == Qt.Key.Key_Up:
+                self._move(-1)
+                return True
+            if key == Qt.Key.Key_Down:
+                self._move(1)
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._activate_current()
+                return True
         try:
             return super().eventFilter(obj, event)
         except Exception:
