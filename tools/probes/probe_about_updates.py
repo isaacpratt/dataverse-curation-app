@@ -52,6 +52,86 @@ def _seed_pending_pref(pane, cfg, version: str) -> None:
     write_ui_pref(Path(cfg.app.workspace), "update_check_last", int(time.time()))
 
 
+def _pass_unavailable_check(app, cfg, report) -> None:
+    """Keep the Check for updates button through an unavailable check.
+
+    A real click must not make the button vanish (dv-fu4m: it used to
+    disappear on the checking/unavailable path, leaving no way to retry).
+    The stubbed manager resolves to None, so the forced check reports
+    "unavailable" before any network or cooldown logic. The pending version
+    seeded by pass 2 lives in the same throwaway workspace, so clear it first
+    or this pane would open in the "ready" state.
+    """
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QPushButton
+
+    import ui.about_pane as about_pane
+    from curation.storage import write_ui_pref
+    from ui.about_pane import AboutPane
+    from ui.i18n import t
+
+    # Pin the path labels so the Config/Workspace lines render the same on
+    # every machine (the real config.json may not carry a workspace).
+    about_pane._config_path_text = lambda: "~/app/config.json"
+    about_pane._workspace_path_text = lambda: "~/Data/workspace"
+
+    write_ui_pref(Path(cfg.app.workspace), "update_pending_version", None)
+    pane5 = AboutPane()
+    pane5.resize(960, pane5.sizeHint().height() or 700)
+    pane5.show()
+    for _ in range(10):
+        app.processEvents()
+
+    check_btn = next(
+        b for b in pane5.findChildren(QPushButton) if b.text() == t("about.updates.check_now")
+    )
+    check_btn.click()
+    # The check runs on a worker thread; pump until the outcome lands.
+    for _ in range(200):
+        app.processEvents()
+        if pane5._update_state != "checking":
+            break
+        time.sleep(0.01)
+    if pane5._update_state == "checking":
+        worker = pane5._check_worker
+        if worker is not None:
+            worker.wait(5000)
+        for _ in range(10):
+            app.processEvents()
+
+    labels5 = " ".join(_visible_labels(pane5))
+    report.check(pane5._update_state == "unavailable", "a manual check ends unavailable")
+    report.check(
+        bool(_find_button_by_text(pane5, t("about.updates.check_now"))),
+        "the Check for updates button survives an unavailable check",
+    )
+    report.check(
+        t("about.updates.unavailable") in labels5,
+        "the unavailable message replaces the status line",
+    )
+    report.check(
+        t("about.footer") in labels5, "the MIT/no-telemetry notice renders after the check"
+    )
+    report.check("Config:" in labels5, "the config path line renders after the check")
+    report.check("Workspace:" in labels5, "the workspace path line renders after the check")
+    whats_new_btns = [b.text() for b in pane5.findChildren(QPushButton)]
+    for label in (
+        t("about.changelog.all_releases"),
+        t("about.source"),
+        t("about.report_issue"),
+    ):
+        report.check(label in whats_new_btns, f"the {label!r} button sits in the What's new row")
+    edge5 = _right_most_edge(pane5)
+    report.check(
+        edge5 <= 960,
+        "nothing clipped at 960 px wide (unavailable)",
+        f"rightmost {edge5:.0f} px",
+    )
+    save_artifact(pane5, "about-updates-unavailable.png")
+    pane5.close()
+
+
 def main() -> int:
     app, cfg = boot()
     report = Report("about pane: updates section")
@@ -201,6 +281,11 @@ def main() -> int:
     )
     save_artifact(pane4, "about-support-actions.png")
     pane4.close()
+
+    # Fifth pass: a real click on Check for updates must keep the button
+    # and say a short unavailable message (dv-fu4m: the button used to
+    # vanish on the checking/unavailable path, leaving no way to retry).
+    _pass_unavailable_check(app, cfg, report)
     return report.finish()
 
 

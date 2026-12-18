@@ -89,12 +89,16 @@
       "empty": "No releases have been published yet.",
       "refresh": "Refresh release notes",
       "refresh_tip": "Fetch the release notes again",
-      "all_releases": "All releases",
+      "all_releases": "Changelog",
       "all_releases_tip": "Open the GitHub releases page in your browser"
     },
     "updates": {
       "title": "Updates",
       "check_now": "Check for updates",
+      "checking": "Checking…",
+      "unavailable": "Updates aren't available in this build.",
+      "failed": "The update check failed. Try again.",
+      "up_to_date": "Up to date",
       "download": "Download v{version}",
       "restart_now": "Restart and install v{version}",
       "check_automatically": "Check automatically",
@@ -103,9 +107,9 @@
     },
     "source": "Source",
     "report_issue": "Report an issue",
-    "footer": "Free software (MIT). No telemetry — the app contacts only your Dataverse, and GitHub for release notes and updates.",
-    "paths_both": "Config: {config}  ·  Workspace: {workspace}",
-    "paths_config_only": "Config: {config}"
+    "config_path": "Config: {config}",
+    "workspace_path": "Workspace: {workspace}",
+    "footer": "Free software (MIT). No telemetry — the app contacts only your Dataverse, and GitHub for release notes and updates."
   },
   "dialogs": {
     "technical_details": "Technical details",

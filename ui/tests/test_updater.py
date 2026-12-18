@@ -322,6 +322,34 @@ def test_the_check_worker_emits_its_outcome(
     assert outcomes == [{"status": "update_available", "version": "0.2.0"}]
 
 
+def test_the_check_worker_delivers_its_outcome_on_a_real_thread(
+    qapp, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The worker's ``finished`` carries the outcome dict on a real thread.
+
+    Calling ``start()`` runs the worker on the real QThread path, where
+    ``finished`` is the worker's own ``Signal(dict)`` — not QThread's
+    built-in no-arg signal — so the connection must receive the dict.
+    Without the shadow Qt would emit () and the connection would fail.
+    """
+    monkeypatch.setattr(updater, "make_update_manager", lambda: FakeManager(info="0.2.0"))
+    monkeypatch.setattr(updater, "is_check_due", lambda **_: True)
+    monkeypatch.setattr(updater, "_resolve_workspace", lambda ws: tmp_path)
+    outcomes: list[dict[str, Any]] = []
+
+    worker = updater.UpdateCheckWorker(force=True)
+    worker.finished.connect(lambda outcome: outcomes.append(outcome))
+    worker.start()
+    worker.wait(10_000)
+    # The signal crosses threads, so it is queued to this thread's event
+    # loop; pump it in before asserting, or the outcome never lands.
+    for _ in range(50):
+        qapp.processEvents()
+
+    assert worker.isFinished()
+    assert outcomes == [{"status": "update_available", "version": "0.2.0"}]
+
+
 def test_a_closed_about_pane_is_safe_to_finish_into(
     qapp, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

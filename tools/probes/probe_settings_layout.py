@@ -288,7 +288,7 @@ def main() -> int:
         ],
         "libraries": [t("settings.extensions.external_tools")],
         "help": [t("help.docs_heading"), t("help.problem_heading")],
-        "about": [t("about.updates.title")],
+        "about": [t("about.updates.title"), t("about.changelog.title")],
     }
     page_keys = {
         "connection": pane._tabs.widget(0),

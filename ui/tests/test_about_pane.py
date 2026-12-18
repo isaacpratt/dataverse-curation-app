@@ -202,3 +202,104 @@ def test_a_check_inside_the_cooldown_is_reported_calmly(qapp, monkeypatch):
     assert pane._update_button.text() == t("about.updates.check_now")
     pane.close()
     pane.deleteLater()
+
+
+def test_the_one_line_notice_and_paths_render(qapp, monkeypatch):
+    """The MIT/no-telemetry line and the path lines sit under the title.
+
+    The workspace line is hidden when no workspace is configured; the config
+    line always renders (dv-fu4m layout).
+    """
+    from ui import about_pane
+
+    monkeypatch.setattr(about_pane, "_config_path_text", lambda: "~/app/config.json")
+    monkeypatch.setattr(about_pane, "_workspace_path_text", lambda: "~/Data/workspace")
+    pane = about_pane.AboutPane()
+    pane.show()
+    qapp.processEvents()
+    labels = [lbl.text() for lbl in pane.findChildren(QLabel) if lbl.text()]
+    assert t("about.footer") in labels
+    assert t("about.config_path", config="~/app/config.json") in labels
+    assert t("about.workspace_path", workspace="~/Data/workspace") in labels
+    assert pane._workspace_line.isVisibleTo(pane)
+    pane.close()
+    pane.deleteLater()
+
+
+def test_the_workspace_line_hides_when_no_workspace_is_set(qapp, monkeypatch):
+    from ui import about_pane
+
+    monkeypatch.setattr(about_pane, "_config_path_text", lambda: "~/app/config.json")
+    monkeypatch.setattr(about_pane, "_workspace_path_text", lambda: "")
+    pane = about_pane.AboutPane()
+    pane.show()
+    qapp.processEvents()
+    assert not pane._workspace_line.isVisibleTo(pane)
+    pane.close()
+    pane.deleteLater()
+
+
+def test_the_whats_new_row_holds_the_changelog_and_link_buttons(qapp, monkeypatch):
+    pane = _pane_with_updater(monkeypatch, pending=None, last=None)
+    texts = {btn.text() for btn in pane.findChildren(QPushButton)}
+    assert t("about.changelog.all_releases") in texts  # the "Changelog" link
+    assert t("about.source") in texts
+    assert t("about.report_issue") in texts
+    pane.close()
+    pane.deleteLater()
+
+
+def test_a_check_in_flight_keeps_the_button_visible_and_disabled(qapp, monkeypatch):
+    """dv-fu4m: the button never disappears while a check runs."""
+    pane = _pane_with_updater(monkeypatch, pending=None, last=None)
+    pane._update_state = "checking"
+    pane._refresh_update_ui()
+    assert pane._update_button.isVisibleTo(pane)
+    assert not pane._update_button.isEnabled()
+    assert pane._update_button.text() == t("about.updates.checking")
+    assert pane._update_last_checked.text() == t("about.updates.checking")
+    pane.close()
+    pane.deleteLater()
+
+
+def test_an_unavailable_check_keeps_the_button_and_says_so(qapp, monkeypatch):
+    pane = _pane_with_updater(monkeypatch, pending=None, last=None)
+    pane._on_check_finished({"status": "unavailable"})
+    assert pane._update_state == "unavailable"
+    assert pane._update_button.isVisibleTo(pane)
+    assert pane._update_button.isEnabled()
+    assert pane._update_button.text() == t("about.updates.check_now")
+    assert pane._update_last_checked.text() == t("about.updates.unavailable")
+    pane.close()
+    pane.deleteLater()
+
+
+def test_a_failed_check_keeps_the_button_and_says_so(qapp, monkeypatch):
+    pane = _pane_with_updater(monkeypatch, pending=None, last=None)
+    pane._on_check_finished({"status": "failed"})
+    assert pane._update_state == "failed"
+    assert pane._update_button.isVisibleTo(pane)
+    assert pane._update_button.isEnabled()
+    assert pane._update_button.text() == t("about.updates.check_now")
+    assert pane._update_last_checked.text() == t("about.updates.failed")
+    pane.close()
+    pane.deleteLater()
+
+
+def test_an_up_to_date_check_folds_into_the_status_line(qapp, monkeypatch):
+    """dv-fu4m: "Up to date" reads beside the last-checked fact, one line."""
+    import time as _time
+
+    pane = _pane_with_updater(monkeypatch, pending=None, last=1_764_000_000)
+    pane._on_check_finished({"status": "up_to_date"})
+    assert pane._update_state == "up_to_date"
+    when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(1_764_000_000))
+    assert (
+        pane._update_last_checked.text()
+        == f"{t('about.updates.up_to_date')} · {t('about.updates.caption_last_checked', when=when)}"
+    )
+    assert pane._update_button.isVisibleTo(pane)
+    assert pane._update_button.isEnabled()
+    assert pane._update_button.text() == t("about.updates.check_now")
+    pane.close()
+    pane.deleteLater()

@@ -51,27 +51,34 @@ def _app_version() -> str:
         return "0.1.0"
 
 
-def _paths_caption() -> str:
-    """Return the ~-shorthand config/workspace paths shown under the title."""
-    import json
+def _config_path_text() -> str:
+    """Return the ~-shorthand path of the config file this run reads."""
     from pathlib import Path
 
     try:
         from curation.config import resolve_config_path
 
-        config_path = resolve_config_path(None)
+        config = resolve_config_path(None)
     except Exception:
-        config_path = Path("config.json")
-    workspace = ""
+        config = Path("config.json")
+    return tilde_path(config)
+
+
+def _workspace_path_text() -> str:
+    """Return the ~-shorthand workspace from the active config, or ''."""
+    from pathlib import Path
+
     try:
-        data = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        from curation.config import resolve_config_path
+
+        config = resolve_config_path(None)
+        import json
+
+        data = json.loads(Path(config).read_text(encoding="utf-8"))
         workspace = str((data.get("app") or {}).get("workspace") or "")
     except Exception:
         workspace = ""
-    config_shown = tilde_path(config_path)
-    if workspace:
-        return t("about.paths_both", config=config_shown, workspace=tilde_path(workspace))
-    return t("about.paths_config_only", config=config_shown)
+    return tilde_path(workspace) if workspace else ""
 
 
 class AboutPane(TimerOwnerMixin, QWidget):
@@ -143,15 +150,31 @@ class AboutPane(TimerOwnerMixin, QWidget):
         title_col.setSpacing(2)
         title_col.setContentsMargins(0, 0, 0, 0)
         title_col.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
-        paths_label = make_caption_label(_paths_caption())
-        paths_label.setObjectName("CaptionSM")
-        title_col.addWidget(paths_label, 0, Qt.AlignmentFlag.AlignVCenter)
         head_row.addLayout(title_col, 1)
         body.addLayout(head_row)
 
-        body.addWidget(self._build_changelog_section(), 0)
+        # Licence / no-telemetry notice (moved up from the old footer, dv-
+        # fu4m): one line under the title, then the paths this run reads —
+        # config always, workspace only when the config sets one.
+        notice = make_caption_label(t("about.footer"))
+        notice.setObjectName("CaptionSM")
+        body.addWidget(notice)
+
+        config_line = make_caption_label(t("about.config_path", config=_config_path_text()))
+        config_line.setObjectName("CaptionSM")
+        body.addWidget(config_line)
+
+        workspace_text = _workspace_path_text()
+        self._workspace_line = make_caption_label(
+            t("about.workspace_path", workspace=workspace_text or "…")
+        )
+        self._workspace_line.setObjectName("CaptionSM")
+        self._workspace_line.setVisible(bool(workspace_text))
+        body.addWidget(self._workspace_line)
 
         self._build_updates_section(body)
+
+        body.addWidget(self._build_changelog_section(), 0)
 
         try:
             from ui.theme import selectable_labels
@@ -160,30 +183,6 @@ class AboutPane(TimerOwnerMixin, QWidget):
         except Exception:
             pass
         outer.addLayout(body)
-
-        # Licence / no-telemetry footer with the two links (mockup D):
-        # one centered line under the actions.
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(0, 0, 0, 0)
-        footer_row.setSpacing(4)
-        footer_row.addStretch(1)
-        footer = make_caption_label(t("about.footer"))
-        footer_row.addWidget(footer)
-        source_btn = make_action_button(t("about.source"), kind="link")
-        set_icon(source_btn, "open_external")
-        source_btn.setAccessibleName(t("about.source"))
-        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
-        footer_row.addWidget(source_btn)
-        separator = QLabel("·")
-        separator.setObjectName("CaptionSM")
-        footer_row.addWidget(separator)
-        issue_btn = make_action_button(t("about.report_issue"), kind="link")
-        set_icon(issue_btn, "open_external")
-        issue_btn.setAccessibleName(t("about.report_issue"))
-        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
-        footer_row.addWidget(issue_btn)
-        footer_row.addStretch(1)
-        outer.addLayout(footer_row)
         # Absorb the pane's extra height here so the page rows stay on the
         # shared rhythm instead of spreading out to fill the tab.
         outer.addStretch(1)
@@ -222,7 +221,7 @@ class AboutPane(TimerOwnerMixin, QWidget):
     # -- Changelog -----------------------------------------------------
 
     def _build_changelog_section(self) -> QFrame:
-        """Build the release-notes block: heading, two actions, the notes."""
+        """Build the What's new block: heading, actions, the notes (dv-fu4m)."""
         block = QFrame()
         block.setObjectName("ChangelogBlock")
         block.setStyleSheet(transparent_surface_qss("ChangelogBlock", theme=ACTIVE_THEME))
@@ -230,19 +229,28 @@ class AboutPane(TimerOwnerMixin, QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(FIELD_GAP)
 
+        layout.addWidget(make_page_section_heading(t("about.changelog.title")))
+
         row = QHBoxLayout()
         row.setSpacing(8)
         row.setContentsMargins(0, 0, 0, 0)
-        head = QLabel(t("about.changelog.title"))
-        head.setObjectName("LabelMD")
-        row.addWidget(head)
-        row.addStretch(1)
         all_btn = make_action_button(t("about.changelog.all_releases"), kind="secondary", size="sm")
         all_btn.setToolTip(t("about.changelog.all_releases_tip"))
         all_btn.setAccessibleName(t("about.changelog.all_releases"))
         set_icon(all_btn, "open_external")
         all_btn.clicked.connect(lambda: self._open_url(RELEASES_URL))
         row.addWidget(all_btn)
+        source_btn = make_action_button(t("about.source"), kind="link")
+        set_icon(source_btn, "open_external")
+        source_btn.setAccessibleName(t("about.source"))
+        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
+        row.addWidget(source_btn)
+        issue_btn = make_action_button(t("about.report_issue"), kind="link")
+        set_icon(issue_btn, "open_external")
+        issue_btn.setAccessibleName(t("about.report_issue"))
+        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
+        row.addWidget(issue_btn)
+        row.addStretch(1)
         refresh_btn = make_icon_button(
             "refresh",
             t("about.changelog.refresh_tip"),
@@ -394,21 +402,31 @@ class AboutPane(TimerOwnerMixin, QWidget):
     def _set_update_controls(
         self,
         *,
-        button: str | None,
+        button: str | None = None,
         button_enabled: bool = True,
         show_progress: bool = False,
         progress: int | None = None,
+        status: str | None = None,
     ) -> None:
-        self._update_last_checked.setText(self._format_checked())
+        """Refresh the update action row without ever hiding the button.
+
+        ``button`` replaces the button label when given (None keeps the
+        current label); ``button_enabled`` applies in both cases. ``status``
+        when non-None replaces the status caption (checking, unavailable,
+        failed or up-to-date); None keeps the last-checked caption. The
+        progress bar is the busy signal for a download.
+        """
+        self._update_button.setVisible(True)  # dv-fu4m: never hide the action
+        if button is not None:
+            self._update_button.setText(button)
+        self._update_button.setEnabled(button_enabled)
+        if status is not None:
+            self._update_last_checked.setText(status)
+        else:
+            self._update_last_checked.setText(self._format_checked())
+        self._update_progress.setVisible(show_progress)
         if progress is not None:
             self._update_progress.setValue(progress)
-        self._update_progress.setVisible(show_progress)
-        if button is None:
-            self._update_button.setVisible(False)
-        else:
-            self._update_button.setVisible(True)
-            self._update_button.setText(button)
-            self._update_button.setEnabled(button_enabled)
 
     def _refresh_update_ui(self) -> None:
         import ui.updater as _updater
@@ -435,10 +453,34 @@ class AboutPane(TimerOwnerMixin, QWidget):
                 button=t("about.updates.restart_now", version=pending),
             )
             return
-        if self._update_state in ("unavailable", "checking"):
-            self._set_update_controls(button=None)
+        if self._update_state == "checking":
+            # dv-fu4m: the button stays put, disabled, while a check runs.
+            self._set_update_controls(
+                button=t("about.updates.checking"),
+                button_enabled=False,
+                status=t("about.updates.checking"),
+            )
             return
-        # idle | up_to_date | failed | cooldown
+        if self._update_state == "unavailable":
+            self._set_update_controls(
+                button=t("about.updates.check_now"),
+                status=t("about.updates.unavailable"),
+            )
+            return
+        if self._update_state == "failed":
+            self._set_update_controls(
+                button=t("about.updates.check_now"),
+                status=t("about.updates.failed"),
+            )
+            return
+        if self._update_state == "up_to_date":
+            # "Up to date" beside the last-checked fact, one line (dv-fu4m).
+            self._set_update_controls(
+                button=t("about.updates.check_now"),
+                status=f"{t('about.updates.up_to_date')} · {self._format_checked()}",
+            )
+            return
+        # idle | cooldown
         self._set_update_controls(button=t("about.updates.check_now"))
 
     def _on_update_button(self) -> None:
@@ -457,7 +499,11 @@ class AboutPane(TimerOwnerMixin, QWidget):
         if self._check_worker is not None and self._check_worker.isRunning():
             return
         self._update_state = "checking"
-        self._set_update_controls(button=None)
+        self._set_update_controls(
+            button=t("about.updates.checking"),
+            button_enabled=False,
+            status=t("about.updates.checking"),
+        )
         worker = _updater.UpdateCheckWorker(force=force)
         worker.finished.connect(self._on_check_finished)
         self._check_worker = worker
@@ -477,10 +523,16 @@ class AboutPane(TimerOwnerMixin, QWidget):
                 )
             elif status == "unavailable":
                 self._update_state = "unavailable"
-                self._set_update_controls(button=None)
+                self._set_update_controls(
+                    button=t("about.updates.check_now"),
+                    status=t("about.updates.unavailable"),
+                )
             elif status == "failed":
                 self._update_state = "failed"
-                self._set_update_controls(button=t("about.updates.check_now"))
+                self._set_update_controls(
+                    button=t("about.updates.check_now"),
+                    status=t("about.updates.failed"),
+                )
             elif status == "cooldown":
                 # A second press inside the manual cooldown: keep the offer
                 # calm and say the check just happened, no error state.
@@ -488,7 +540,10 @@ class AboutPane(TimerOwnerMixin, QWidget):
                 self._set_update_controls(button=t("about.updates.check_now"))
             else:  # up_to_date | cached
                 self._update_state = "up_to_date"
-                self._set_update_controls(button=t("about.updates.check_now"))
+                self._set_update_controls(
+                    button=t("about.updates.check_now"),
+                    status=f"{t('about.updates.up_to_date')} · {self._format_checked()}",
+                )
         finally:
             _updater.notify_state_changed()
 
@@ -496,8 +551,11 @@ class AboutPane(TimerOwnerMixin, QWidget):
         import ui.updater as _updater
 
         self._update_state = "downloading"
+        # The progress bar is the busy signal; the button keeps its label
+        # and is disabled so a click cannot restart the worker mid-download.
         self._set_update_controls(
             button=None,
+            button_enabled=False,
             show_progress=True,
             progress=0,
         )
