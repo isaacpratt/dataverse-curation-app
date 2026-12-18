@@ -34,15 +34,24 @@ Get the latest release from [GitHub Releases](https://github.com/isaacpratt/data
 | --- | --- |
 | `DataverseDocent-win-Setup.exe` | One-click per-user install (no admin prompt); Start menu and desktop shortcuts, uninstall via Apps & Features. |
 | `DataverseDocent-win-Portable.zip` | Unzip and run; nothing is installed. |
-| `SHA256SUMS.txt` | Verify the download before running it. |
+| `SHA256SUMS.txt` | Optional: verify the download before running it. |
 
-Verify with PowerShell:
+1. Download the release asset you want from the latest release.
+2. Run `DataverseDocent-win-Setup.exe`, or unzip `DataverseDocent-win-Portable.zip` and run `DataverseDocent.exe`.
+3. On first launch, Windows SmartScreen may show **Windows protected your PC**. The current build is unsigned, so choose **More info → Run anyway** only after you have verified the download (below). Releases will be signed once the SignPath secrets are configured; until then, Windows shows an unknown publisher.
+4. Open the app and configure your instance (see [Configure](#configure)).
+
+Updates after the first install are delta-sized (usually a few MB).
+
+### Verify the download (optional)
+
+If you want to check the installer before running it, open PowerShell in the folder that holds it and run:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
 ```
 
-Compare the hash with the corresponding line in `SHA256SUMS.txt`. The build is unsigned until signing ships, so expect the SmartScreen click-through described above; releases will be signed once the SignPath secrets are configured. Updates after the first install are delta-sized (usually a few MB).
+Compare the hash with the line for `DataverseDocent-win-Setup.exe` in `SHA256SUMS.txt` from the release. Do not run the installer if they differ.
 
 ## Develop from source
 
