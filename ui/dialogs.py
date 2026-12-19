@@ -17,7 +17,12 @@ from ui.theme import (
     STATE_ERROR_GRAPHIC,
     STATE_WARNING_GRAPHIC,
 )
-from ui.widgets import AppDialog, make_multiline_input
+from ui.widgets import (
+    AppDialog,
+    make_field_label,
+    make_line_edit,
+    make_multiline_input,
+)
 
 _ICON_COLORS = {
     "triangle-alert": STATE_WARNING_GRAPHIC,
@@ -244,3 +249,74 @@ def confirm(parent: QWidget | None, title: str, text: str, *, confirm_label: str
     dlg.add_footer_action(t("common.cancel"), kind="secondary", default=True)
     dlg.add_footer_action(confirm_label, dangerous=True)
     return dlg.exec() == QDialog.DialogCode.Accepted
+
+
+def ask_text(
+    parent: QWidget | None,
+    title: str,
+    label: str,
+    *,
+    initial: str = "",
+) -> str | None:
+    """Prompt for one line of text on the shared dialog shell (dv-exn7).
+
+    The themed answer to ``QInputDialog.getText``: a kit field label
+    over a kit line edit on the AppDialog shell, so the prompt wears the
+    active theme instead of the platform's native input dialog. Returns
+    the typed text on OK (possibly empty - call sites check
+    ``.strip()``), ``None`` on any rejection. Esc, the close mark and
+    Cancel all reject; OK is the default (Enter).
+    """
+    dlg = AppDialog(parent, title=title)
+    # The shell surface is frameless, but the window title still names
+    # the prompt for task-switching and screen readers.
+    dlg.setWindowTitle(title)
+    body = QWidget()
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(8)
+    lay.addWidget(make_field_label(label))
+    edit = make_line_edit()
+    edit.setText(initial)
+    if initial:
+        edit.selectAll()
+    lay.addWidget(edit)
+    dlg.set_body(body)
+    dlg.add_footer_action(t("common.cancel"), kind="secondary", on_click=dlg.reject)
+    ok = dlg.add_footer_action(t("dialogs.ok"), kind="primary", default=True, on_click=dlg.accept)
+    ok.setFocus()
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return edit.text()
+
+
+def ask_multiline(
+    parent: QWidget | None,
+    title: str,
+    label: str,
+    *,
+    initial: str = "",
+) -> str | None:
+    """Prompt for a block of text on the shared dialog shell (dv-exn7).
+
+    The themed answer to ``QInputDialog.getMultiLineText``: a kit field
+    label over a kit multi-line input on the AppDialog shell. Returns
+    the typed text on OK (possibly empty), ``None`` on any rejection.
+    """
+    dlg = AppDialog(parent, title=title)
+    dlg.setWindowTitle(title)
+    body = QWidget()
+    lay = QVBoxLayout(body)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(8)
+    lay.addWidget(make_field_label(label))
+    edit = make_multiline_input(fixed=False, min_height=120)
+    edit.setPlainText(initial)
+    lay.addWidget(edit)
+    dlg.set_body(body)
+    dlg.add_footer_action(t("common.cancel"), kind="secondary", on_click=dlg.reject)
+    ok = dlg.add_footer_action(t("dialogs.ok"), kind="primary", default=True, on_click=dlg.accept)
+    ok.setFocus()
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return edit.toPlainText()

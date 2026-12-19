@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLayout,
     QLineEdit,
@@ -54,6 +53,7 @@ from curation.config import (
 )
 from ui.commands import CommandRegistry
 from ui.dialogs import (
+    ask_text,
     confirm,
     show_critical,
     show_info,
@@ -1175,12 +1175,12 @@ class SettingsPane(QWidget):
             normalised = normalise_base_url(url)
         except ValueError:
             return
-        name, ok = QInputDialog.getText(
+        name = ask_text(
             self,
-            t("settings.presets.name_prompt"),
+            t("settings.presets.name_title"),
             t("settings.presets.name_prompt"),
         )
-        if not ok or not name.strip():
+        if not name or not name.strip():
             return
         name = name.strip()
         collection = self.subtree_edit.text().strip()
@@ -1206,7 +1206,11 @@ class SettingsPane(QWidget):
             pass
 
     def _browse_workspace(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, t("settings.extensions.choose_workspace"))
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            t("settings.extensions.choose_workspace"),
+            options=QFileDialog.Option.DontUseNativeDialog,
+        )
         if not chosen:
             return
         target = Path(chosen)
@@ -1613,13 +1617,12 @@ class SettingsPane(QWidget):
             table.setMinimumHeight(header_h + table.rowCount() * 44 + 2)
 
     def _browse_tool(self, key: str) -> None:
-        from PySide6.QtWidgets import QFileDialog as _QFileDialog
-
         current = (self._tool_paths or {}).get(key, "")
-        chosen, _ = _QFileDialog.getOpenFileName(
+        chosen, _ = QFileDialog.getOpenFileName(
             self,
             t("settings.extensions.locate_title", key=key),
             current or str(Path.home()),
+            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if chosen:
             if self._tool_paths is None:

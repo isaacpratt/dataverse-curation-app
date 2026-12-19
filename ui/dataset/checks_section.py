@@ -7,7 +7,6 @@ from PySide6.QtCore import QModelIndex, QPoint, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QMenu,
     QToolButton,
     QVBoxLayout,
@@ -699,13 +698,13 @@ class ChecksSection(DetailState):
             # mildest honest token is acknowledged. (storage issues a DELETE
             # for an empty token, which would silently drop the note.)
             token = "acknowledged"
-        text, ok = QInputDialog.getMultiLineText(
+        text = dialogs.ask_multiline(
             self,
             t("detail.disposition.note_title"),
             t("detail.disposition.note_label"),
-            existing,
+            initial=existing,
         )
-        if ok:
+        if text is not None:
             self._set_disposition(key, token, text, refresh=True)
 
     def _show_disposition_menu(self, key: str, global_pos: QPoint) -> None:

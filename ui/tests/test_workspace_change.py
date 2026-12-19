@@ -9,8 +9,10 @@ button wiring that requires a confirmation before anything switches.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
+from PySide6.QtWidgets import QFileDialog
 
 from curation.workspace import (
     DEFAULT_COLLISION_POLICY,
@@ -369,11 +371,59 @@ def test_dialog_cycle_leaves_no_qdialog_children(qapp, tmp_path):
 
 
 class _FakeFileDialog:
-    chosen = ""
+    chosen: ClassVar[str] = ""
+    calls: ClassVar[list[tuple[str, dict[str, object]]]] = []
+    # The call sites read QFileDialog.Option.DontUseNativeDialog off the class
+    # the module bound, so the fake must carry the same enum to resolve it.
+    Option = QFileDialog.Option
 
-    @staticmethod
-    def getExistingDirectory(*_args, **_kwargs):
-        return _FakeFileDialog.chosen
+    @classmethod
+    def reset(cls) -> None:
+        cls.calls = []
+
+    @classmethod
+    def getExistingDirectory(cls, *_args, **_kwargs):
+        cls.calls.append(("getExistingDirectory", _kwargs))
+        return cls.chosen
+
+    @classmethod
+    def getOpenFileName(cls, *_args, **_kwargs):
+        cls.calls.append(("getOpenFileName", _kwargs))
+        return (cls.chosen, "")
+
+
+def test_browse_uses_themed_file_dialog_flag(pane, tmp_path, monkeypatch):
+    """Ask for the themed dialog at both Settings browse call sites.
+
+    Neither workspace browse nor tool locate may fall back to a platform-native
+    dialog, or the themed sheet would not paint in either theme.
+    """
+    from ui.workspace_change_dialog import WorkspaceChangeOutcome
+
+    chosen = tmp_path / "picked-ws"
+    chosen.mkdir()
+    _FakeFileDialog.reset()
+    monkeypatch.setattr("ui.settings_dialog.QFileDialog", _FakeFileDialog)
+    monkeypatch.setattr(_FakeFileDialog, "chosen", str(chosen))
+    monkeypatch.setattr(
+        "ui.settings_dialog.ask_workspace_change",
+        lambda *_a, **_k: WorkspaceChangeOutcome(
+            action=RelocationAction.KEEP,
+            policy=DEFAULT_COLLISION_POLICY,
+            changed=True,
+        ),
+    )
+    pane._browse_workspace()
+    assert _FakeFileDialog.calls, "the folder browse must hit the file dialog"
+    _name, kwargs = _FakeFileDialog.calls[-1]
+    assert kwargs.get("options") == _FakeFileDialog.Option.DontUseNativeDialog, (
+        "workspace browse must opt out of the native dialog"
+    )
+    pane._browse_tool("exiftool")
+    assert _FakeFileDialog.calls[-1][0] == "getOpenFileName"
+    assert _FakeFileDialog.calls[-1][1]["options"] == _FakeFileDialog.Option.DontUseNativeDialog, (
+        "tool locate must opt out of the native dialog"
+    )
 
 
 def test_browse_shows_confirmation_and_switches_on_keep(pane, tmp_path, monkeypatch):

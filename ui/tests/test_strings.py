@@ -628,8 +628,6 @@ _TEXT_ATTRS = {
     "addTab",
     "QFileDialog.getSaveFileName",
     "QFileDialog.getOpenFileName",
-    "QInputDialog.getText",
-    "QInputDialog.getItem",
     "QMessageBox.information",
     "QMessageBox.warning",
     "QMessageBox.critical",

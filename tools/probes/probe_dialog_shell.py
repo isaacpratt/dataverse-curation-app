@@ -162,6 +162,53 @@ def main() -> int:
     host.deleteLater()
     app.processEvents()
 
+    # The themed input prompts (ask_text / ask_multiline) wear the same
+    # DIALOG_SURFACE sheet as any other dialog shell, in both themes (dv-exn7).
+    # Each prompt runs its own exec loop; the timer grabs the running modal's
+    # surface sheet, then rejects so the loop ends.
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication as QApp
+
+    from ui import dialogs
+    from ui.theme import apply_theme, role, set_active_theme
+
+    def _prompt_surface(prompt, title: str, label: str) -> str:
+        """Run a themed prompt to a painted surface and return its sheet."""
+        seen: list[str] = []
+
+        def _peek() -> None:
+            dlg = QApp.activeModalWidget()
+            if dlg is not None:
+                seen.append(dlg.surface.styleSheet())
+                dlg.reject()
+
+        QTimer.singleShot(0, _peek)
+        prompt(None, title, label)
+        return seen[-1] if seen else ""
+
+    set_active_theme("dark")
+    apply_theme(app, "dark", retheme=True)
+    dark_sheet = _prompt_surface(dialogs.ask_text, "Name this preset", "Preset name")
+    report.check(
+        role("DIALOG_SURFACE", "dark") in dark_sheet,
+        "the themed text prompt wears DIALOG_SURFACE in dark",
+        f"sheet={dark_sheet!r}",
+    )
+    dark_multi = _prompt_surface(dialogs.ask_multiline, "Disposition note", "Note")
+    report.check(
+        role("DIALOG_SURFACE", "dark") in dark_multi,
+        "the themed multi-line prompt wears DIALOG_SURFACE in dark",
+        f"sheet={dark_multi!r}",
+    )
+    set_active_theme("light")
+    apply_theme(app, "light", retheme=True)
+    light_sheet = _prompt_surface(dialogs.ask_text, "Name this preset", "Preset name")
+    report.check(
+        role("DIALOG_SURFACE", "light") in light_sheet,
+        "the themed text prompt wears DIALOG_SURFACE in light",
+        f"sheet={light_sheet!r}",
+    )
+
     return report.finish()
 
 

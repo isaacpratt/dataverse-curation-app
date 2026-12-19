@@ -182,6 +182,27 @@ def test_preset_change_autosaves_the_rewritten_url(pane, qapp, tmp_path, monkeyp
         widget.deleteLater()
 
 
+def test_save_url_as_preset_names_the_window_apart_from_the_field(pane, monkeypatch):
+    """The preset-name prompt separates window title from field label (dv-4unc)."""
+    from ui.i18n import t
+
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def _prompt(*_args: object, **_kwargs: object) -> str:
+        calls.append((_args, _kwargs))
+        return "Backup"
+
+    monkeypatch.setattr("ui.settings_dialog.ask_text", _prompt)
+    monkeypatch.setattr("ui.settings_dialog.save_user_preset", lambda *_a, **_k: None)
+    pane.url_edit.setText("https://example.org/base")
+    pane._save_url_as_preset()
+    assert calls, "the save-as-preset flow must prompt for a name"
+    (_parent, title, label), _kwargs = calls[-1]
+    assert title == t("settings.presets.name_title")
+    assert label == t("settings.presets.name_prompt")
+    assert title != label, "the prompt title must not repeat the field label"
+
+
 def test_theme_toggle_persists_immediately_and_survives_readback(pane, qapp, tmp_path):
     from curation.config import Config
 

@@ -532,6 +532,8 @@ ignore_imports = [
     "tools.probes.probe_review_params -> ui.widgets",
     "tools.probes.probe_check_sections -> ui.dataset",
     "tools.probes.probe_dataset_header -> ui.dataset",
+    "tools.probes.probe_dialog_shell -> ui.dialogs",
+    "tools.probes.probe_dialog_shell -> ui.theme",
     "tools.probes.probe_dialog_shell -> ui.widgets",
     "tools.probes.probe_text_fit -> ui.dataset",
     "tools.probes.probe_text_fit -> ui.gallery",

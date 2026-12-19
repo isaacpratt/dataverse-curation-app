@@ -55,7 +55,7 @@ try:
 except Exception:  # the built-in catalog is best-effort at import time
     FIELD_CATALOG = []
 
-from ui.dialogs import show_critical, show_info, show_warning
+from ui.dialogs import ask_text, show_critical, show_info, show_warning
 from ui.i18n import t
 from ui.theme import ACTIVE_THEME, selectable_labels, transparent_surface_qss
 from ui.widgets import (
@@ -2094,14 +2094,12 @@ class ReviewConfigView(QWidget):
         self._mark_dirty()
 
     def _on_new(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
-        name, ok = QInputDialog.getText(
+        name = ask_text(
             self,
             t("review.dialogs.new_ruleset_title"),
             t("review.dialogs.new_ruleset_label"),
         )
-        if not ok or not (name or "").strip():
+        if not name or not name.strip():
             return
         key = name.strip()
         if key in (self._rulesets or {}):
@@ -2127,15 +2125,13 @@ class ReviewConfigView(QWidget):
             )
 
     def _on_duplicate(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
-        name, ok = QInputDialog.getText(
+        name = ask_text(
             self,
             t("review.dialogs.duplicate_ruleset_title"),
             t("review.dialogs.duplicate_ruleset_label"),
-            text=f"{self._current}-copy",
+            initial=f"{self._current}-copy",
         )
-        if not ok or not (name or "").strip():
+        if not name or not name.strip():
             return
         key = name.strip()
         if key in (self._rulesets or {}):

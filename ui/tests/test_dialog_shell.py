@@ -22,7 +22,16 @@ from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 from shiboken6 import isValid
 
 from ui.widgets import AppDialog
@@ -299,3 +308,101 @@ def test_app_dialog_scoped_sheets_follow_a_live_switch(qapp):
         host.deleteLater()
         theme.set_active_theme("light")
         theme.apply_theme(qapp, "light", retheme=True)
+
+
+# --- Themed input prompts (dv-exn7) --------------------------------------
+
+
+def _footer_button(dlg, object_name: str) -> QPushButton | None:
+    """Find the running modal's footer action wearing ``object_name``."""
+    return next(
+        (b for b in dlg.findChildren(QPushButton) if b.objectName() == object_name),
+        None,
+    )
+
+
+def test_ask_text_returns_the_typed_value_and_names_the_window(qapp):
+    """The themed single-line prompt: distinct title, visible label, typed answer."""
+    from ui import dialogs
+
+    seen: dict[str, object] = {}
+    errors: list[BaseException] = []
+
+    def _answer() -> None:
+        try:
+            dlg = QApplication.activeModalWidget()
+            seen["modal"] = dlg is not None
+            if dlg is None:
+                return
+            seen["title"] = dlg.windowTitle()
+            label = dlg.findChild(QLabel, "LabelStrongSM")
+            seen["label_text"] = label.text() if label is not None else None
+            seen["label_visible"] = bool(label is not None and label.isVisible())
+            edit = dlg.findChild(QLineEdit)
+            seen["has_edit"] = edit is not None
+            if edit is not None:
+                edit.setText("Borealis back-up")
+            ok = _footer_button(dlg, "PrimaryButton")
+            seen["has_ok"] = ok is not None
+            if ok is not None:
+                ok.click()
+        except BaseException as exc:  # pragma: no cover - failure path
+            errors.append(exc)
+
+    QTimer.singleShot(0, _answer)
+    value = dialogs.ask_text(None, "Name this preset", "Preset name")
+    assert not errors, errors
+    assert seen.get("modal") is True, "the prompt must be the running modal"
+    assert seen.get("title") == "Name this preset"
+    assert seen.get("label_text") == "Preset name"
+    assert seen.get("label_visible") is True, "the field label must be on screen"
+    assert seen.get("has_edit") is True
+    assert seen.get("has_ok") is True
+    assert seen.get("title") != seen.get("label_text"), (
+        "the window title must name the prompt apart from the field (dv-4unc)"
+    )
+    assert value == "Borealis back-up"
+    _flush_deferred(qapp)
+
+
+def test_ask_text_returns_none_on_cancel(qapp):
+    """Cancel (and only OK) dismisses the themed prompt with ``None``."""
+    from ui import dialogs
+
+    cancelled: list[bool] = []
+
+    def _cancel() -> None:
+        dlg = QApplication.activeModalWidget()
+        if dlg is None:
+            return
+        cancel = _footer_button(dlg, "SecondaryButton")
+        cancelled.append(cancel is not None)
+        if cancel is not None:
+            cancel.click()
+
+    QTimer.singleShot(0, _cancel)
+    value = dialogs.ask_text(None, "Name this preset", "Preset name")
+    assert cancelled == [True], "the prompt must carry a Cancel action"
+    assert value is None, "a rejected prompt must hand back None"
+    _flush_deferred(qapp)
+
+
+def test_ask_multiline_returns_the_typed_value(qapp):
+    """The themed multi-line prompt returns the block the curator typed."""
+    from ui import dialogs
+
+    def _answer() -> None:
+        dlg = QApplication.activeModalWidget()
+        if dlg is None:
+            return
+        edit = dlg.findChild(QTextEdit)
+        if edit is not None:
+            edit.setPlainText("looks fine manually")
+        ok = _footer_button(dlg, "PrimaryButton")
+        if ok is not None:
+            ok.click()
+
+    QTimer.singleShot(0, _answer)
+    value = dialogs.ask_multiline(None, "Disposition note", "Note")
+    assert value == "looks fine manually"
+    _flush_deferred(qapp)

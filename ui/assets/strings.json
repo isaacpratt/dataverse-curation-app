@@ -686,6 +686,7 @@
     },
     "presets": {
       "save": "Save as preset",
+      "name_title": "Name this preset",
       "name_prompt": "Preset name"
     }
   },
