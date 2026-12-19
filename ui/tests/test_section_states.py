@@ -37,7 +37,6 @@ def detail(qapp: Any, tmp_path: Path, monkeypatch: Any) -> Any:
         "show_warning",
         "show_info",
         "confirm",
-        "confirm_save_discard_cancel",
     ):
         monkeypatch.setattr(dialogs, name, lambda *_a, **_k: True)
 

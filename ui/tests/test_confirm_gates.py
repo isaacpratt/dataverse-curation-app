@@ -14,7 +14,8 @@ Both ask first, and the dialog's safe answer is the default (No).
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QDialog, QDialogButtonBox
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QDialog, QPushButton, QWidget
 
 from ui.i18n import t
 
@@ -134,6 +135,7 @@ def test_a_local_only_decision_asks_nothing(detail, monkeypatch, quiet_commit):
 
 def test_confirm_dialog_defaults_to_no_and_is_themed(qapp, monkeypatch):
     """The safe answer is the default, and the buttons wear the kit's roles."""
+    from ui import theme
     from ui.dialogs import confirm
 
     captured: dict[str, Any] = {}
@@ -144,15 +146,40 @@ def test_confirm_dialog_defaults_to_no_and_is_themed(qapp, monkeypatch):
 
     monkeypatch.setattr(QDialog, "exec", _fake_exec)
     assert confirm(None, t("detail.decision.title"), "Body") is False
-    box = captured["dialog"].findChild(QDialogButtonBox)
-    assert box is not None, "the dialog must carry a button box"
-    no_btn = box.button(QDialogButtonBox.StandardButton.No)
-    assert no_btn is not None
-    assert no_btn.isDefault(), "No must be the default answer"
-    assert no_btn.objectName() == "SecondaryButton"
-    yes_btn = next(b for b in box.buttons() if b is not no_btn)
-    assert yes_btn.objectName() == "PrimaryButton", (
-        "the affirmative button must wear the brand face"
+    dlg = captured["dialog"]
+    assert dlg.high_stakes is True, "a destructive confirm is a high-stakes dialog"
+    assert dlg.close_mark is None, "high-stakes dialogs get no close mark"
+    buttons = dlg.footer.findChildren(QPushButton)
+    assert [b.text() for b in buttons] == [t("common.cancel"), t("common.delete")], (
+        "footer reads safe secondary first, destructive primary last"
+    )
+    cancel_btn, yes_btn = buttons
+    assert cancel_btn.isDefault(), "No must be the default answer"
+    assert theme.role("STATE_ERROR_BG", theme.ACTIVE_THEME) in yes_btn.styleSheet(), (
+        "the affirmative button must wear the destructive sheet"
+    )
+
+
+def test_exec_dialogs_delete_themselves(qapp, monkeypatch):
+    """Every exec'd dialog frees its native object - none linger hidden (dv-kjvj)."""
+    from ui.dialogs import confirm, show_critical, show_info, show_warning
+
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    host = QWidget()
+    host.show()
+    qapp.processEvents()
+
+    for _ in range(2):
+        assert confirm(host, "Title", "Body") is True
+        show_critical(host, "Title", "Body")
+        show_info(host, "Title", "Body")
+        show_warning(host, "Title", "Body")
+        qapp.processEvents()
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    assert host.findChildren(QDialog) == [], (
+        "a closed dialog must delete itself, never survive as a hidden child"
     )
 
 

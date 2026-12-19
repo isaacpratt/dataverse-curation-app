@@ -35,7 +35,6 @@
     "not_checked": "Not checked",
     "cancel": "Cancel",
     "save": "Save",
-    "discard": "Discard",
     "revert": "Revert",
     "delete": "Delete",
     "refresh": "Refresh",
@@ -114,6 +113,8 @@
   "dialogs": {
     "close": "Close",
     "close_tip": "Close dialog",
+    "ok": "OK",
+    "retry": "Retry",
     "technical_details": "Technical details",
     "generic_error": "Something went wrong. The technical details are below.",
     "network": {

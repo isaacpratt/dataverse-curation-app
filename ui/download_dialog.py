@@ -10,7 +10,6 @@ from typing import Any, cast
 
 from PySide6.QtWidgets import (
     QComboBox,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -25,8 +24,8 @@ from curation.download_manager import DownloadQuote
 from ui.i18n import t
 from ui.theme import TEXT_WARNING
 from ui.widgets import (
+    AppDialog,
     human_size,
-    make_action_button,
     make_combo,
     make_line_edit,
     make_multiline_input,
@@ -38,7 +37,7 @@ from ui.widgets import (
 _human_size = human_size
 
 
-class DownloadApprovalDialog(QDialog):
+class DownloadApprovalDialog(AppDialog):
     def __init__(
         self,
         quote: DownloadQuote,
@@ -46,16 +45,20 @@ class DownloadApprovalDialog(QDialog):
         guestbook: dict[str, Any] | None = None,
         account: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, title=t("download.title"))
+        # The shell surface is frameless, but the window title still names
+        # the dialog for task-switching and screen readers.
         self.setWindowTitle(t("download.title"))
-        self.setMinimumWidth(480)
         self._guestbook = guestbook if isinstance(guestbook, dict) and guestbook else None
         self._account = account if isinstance(account, dict) else {}
         self._base_inputs: dict[str, QLineEdit] = {}
         self._base_specs: list[tuple[str, str, bool]] = []
         self._question_inputs: list[tuple[dict[str, Any], QWidget]] = []
-        self._error = QLabel("")
-        layout = QVBoxLayout(self)
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         msg = QLabel(
             t(
                 "download.summary",
@@ -80,24 +83,17 @@ class DownloadApprovalDialog(QDialog):
             warn.setObjectName("WarningSM")
             warn_row.addWidget(warn, 1)
             layout.addLayout(warn_row)
+        self._error = QLabel("")
         self._error.setWordWrap(True)
         self._error.setObjectName("DangerSM")
         self._error.setVisible(False)
         layout.addWidget(self._error)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        buttons.addStretch(1)
-        # Inline faces: app-level QSS demonstrably fails to paint button
-        # backgrounds inside some QDialog subtrees, which leaves the white
-        # primary text on a white dialog (invisible Download button).
-        cancel_btn = make_action_button(t("common.cancel"), kind="secondary")
-        cancel_btn.clicked.connect(self.reject)
-        buttons.addWidget(cancel_btn)
-        download_btn = make_action_button(t("download.button"), kind="primary")
-        download_btn.setDefault(True)
-        download_btn.clicked.connect(self.accept)
-        buttons.addWidget(download_btn)
-        layout.addLayout(buttons)
+        self.set_body(body)
+
+        self.add_footer_action(t("common.cancel"), kind="secondary", on_click=self.reject)
+        download_btn = self.add_footer_action(
+            t("download.button"), kind="primary", default=True, on_click=self.accept
+        )
         download_btn.setFocus()
 
     # -- guestbook form ----------------------------------------------------
