@@ -44,9 +44,20 @@ def _flush_deferred(qapp) -> None:
 
 
 def _close(qapp, dlg) -> None:
-    """Close a still-live dialog and flush its deferred deletion."""
+    """Close a still-live dialog and flush its deferred deletion.
+
+    ``close()`` only delivers a close event while the dialog is on screen:
+    once ``done()`` has hidden a *shown* dialog (Esc, a dim click, ``accept``),
+    a later ``close()`` is a Qt no-op, so fall back to deleting the native
+    object directly. These are unit tests - nothing on screen needs a tidy
+    dismissal, and a stray dialog must not outlive the module and trip the
+    process-wide no-QDialog check in the workspace suite (dv-agxt).
+    """
     if isValid(dlg):
-        dlg.close()
+        if dlg.isVisible():
+            dlg.close()
+        if isValid(dlg):
+            dlg.deleteLater()
     _flush_deferred(qapp)
 
 
