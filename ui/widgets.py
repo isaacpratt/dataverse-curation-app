@@ -1222,15 +1222,19 @@ class AppTable(TimerOwnerMixin, QTableWidget):
             hdr.setStretchLastSection(False)
             count = self.columnCount()
             targets: dict[int, int] = {}
-            # Stretch sections are not content-sized; reserve their current
-            # width so the downscale below never crushes them to zero.
-            stretch_reserve = 0
+            # Stretch sections are not content-sized; they absorb slack, so
+            # reserve only their floor. Content columns keep their natural
+            # width for the widest real cell plus its padding, and the
+            # stretch column yields to make room (dv-p05t) — the ratio
+            # downscale below still kicks in when the content cannot fit
+            # beside the stretch floor.
+            stretch_floor = 0
             for i in range(count):
                 if hdr.isSectionHidden(i):
                     continue
                 mode = hdr.sectionResizeMode(i)
                 if mode == QHeaderView.ResizeMode.Stretch:
-                    stretch_reserve += max(min_width, min(max_width, int(hdr.sectionSize(i))))
+                    stretch_floor += min_width
                     continue
                 if mode != QHeaderView.ResizeMode.Interactive:
                     continue
@@ -1258,7 +1262,7 @@ class AppTable(TimerOwnerMixin, QTableWidget):
                 if hint <= 0:
                     continue
                 targets[i] = max(min_width, min(max_width, hint))
-            usable = self.viewport().width() - stretch_reserve
+            usable = self.viewport().width() - stretch_floor
             total = sum(targets.values())
             if usable > 0 and total > usable:
                 ratio = usable / total

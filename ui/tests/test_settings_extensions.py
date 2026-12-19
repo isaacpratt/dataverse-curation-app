@@ -73,6 +73,11 @@ def _row(pane: Any, package: Any):
         item = pane.ext_table.item(row, 0)
         if item is not None and item.text() == package:
             return row
+        # A URL row's item is an empty placeholder — the name lives in the
+        # LinkLabel cell widget, which is the only painted layer (dv-p05t).
+        cell = pane.ext_table.cellWidget(row, 0)
+        if cell is not None and getattr(cell, "text", lambda: "")() == package:
+            return row
     raise AssertionError(f"row for {package!r} not found")
 
 
@@ -213,6 +218,52 @@ def test_package_and_tool_names_link_to_their_home_pages(pane):
     exif_link = pane.tools_table.cellWidget(1, 0)
     assert isinstance(exif_link, LinkLabel)
     assert exif_link.toolTip() == "https://exiftool.org/"
+
+
+def test_name_link_labels_are_the_single_drawn_layer(pane):
+    """dv-p05t: the URL rows' name cells hold an empty item beneath the LinkLabel.
+
+    The 13px table face then never paints under the 12px AccentSM label at
+    the same origin — the double-draw that read as blurry/overlapping glyphs.
+    Non-URL names still live in the item.
+    """
+    from ui.widgets import LinkLabel
+
+    row = _row(pane, "pyreadstat")
+    label = pane.ext_table.cellWidget(row, 0)
+    assert isinstance(label, LinkLabel)
+    assert pane.ext_table.item(row, 0).text() == ""
+
+    tesseract_link = pane.tools_table.cellWidget(0, 0)
+    assert isinstance(tesseract_link, LinkLabel)
+    assert pane.tools_table.item(0, 0).text() == ""
+
+
+def test_version_column_refits_to_the_longest_real_version(pane):
+    """dv-p05t: the Version column re-fits to the widest string and re-locks Fixed.
+
+    Once the probe lands real versions, the column must not freeze at the
+    placeholder width, which clipped e.g. netCDF4's 1.7.5.1.post1.
+    """
+    from PySide6.QtWidgets import QHeaderView
+
+    long_version = "1.7.5.1.post1"
+    cache = dict(pane._ext_probe_cache)
+    cache["netCDF4"] = (True, long_version, "ok")
+    pane._on_probe_done(cache)
+
+    fm = pane.ext_table.fontMetrics()
+    # The flush-table rule pads each cell "0px 12px" (24px left + right).
+    padding = 24
+    for row in range(pane.ext_table.rowCount()):
+        text = pane.ext_table.item(row, 2).text()
+        width = pane.ext_table.columnWidth(2)
+        assert fm.horizontalAdvance(text) <= width - padding, (
+            f"Version cell {text!r} ({fm.horizontalAdvance(text)}px) "
+            f"clipped by a {width}px column (padding {padding}px)"
+        )
+    header = pane.ext_table.horizontalHeader()
+    assert header.sectionResizeMode(2) == QHeaderView.ResizeMode.Fixed
 
 
 def test_content_fit_locks_every_non_stretch_column(pane):

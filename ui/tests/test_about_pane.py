@@ -27,6 +27,24 @@ def test_about_has_no_close_button_or_diagnostics(win):
     assert not hasattr(pane, "discarded")
 
 
+def test_source_and_issue_buttons_wear_the_secondary_kind(win):
+    """dv-p05t: "Format source" and "Report an issue" wear the secondary face.
+
+    They are standard bordered, normal-height action buttons, not inline
+    link text — the link face rendered them like uncertain text, and the
+    About links should look like the actions they are.
+    """
+    from ui.theme import BUTTON_OBJECTS
+
+    pane = _pane(win)
+    by_text = {btn.text(): btn for btn in pane.findChildren(QPushButton)}
+    for key in (t("about.source"), t("about.report_issue")):
+        btn = by_text[key]
+        assert btn.objectName() == BUTTON_OBJECTS["secondary"], (
+            f"{key!r} is {btn.objectName()!r}, expected the secondary face"
+        )
+
+
 def test_about_shows_the_no_telemetry_footer(win):
     pane = _pane(win)
     labels = {lbl.text() for lbl in pane.findChildren(QLabel)}

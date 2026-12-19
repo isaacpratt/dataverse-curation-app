@@ -999,6 +999,17 @@ class SettingsPane(QWidget):
         self._ext_probe_cache.update(result)
         self._ext_probe_done = True
         self._refresh_extensions()
+        # The first content fit ran against the "?" placeholder versions
+        # and locked every content column to Fixed, so the Version column
+        # froze narrower than the longest real version and clipped it
+        # (dv-p05t). Re-fit the real strings now; columns_fitted re-locks.
+        # A saved/resized layout (``_auto_fit`` off) is never touched.
+        for table in (self.ext_table, self.tools_table):
+            if not table._auto_fit:
+                continue
+            self._unlock_content_columns(table)
+            table.refit_columns_to_content()
+            table.fit_columns_to_content()
 
     def _clear_probe_worker(self) -> None:
         self._probe_worker = None
@@ -1339,6 +1350,24 @@ class SettingsPane(QWidget):
                 continue
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
 
+    def _unlock_content_columns(self, table: AppTable) -> None:
+        """Return the content columns to Interactive for one re-fit (dv-p05t).
+
+        ``fit_columns_to_content`` only sizes Interactive sections, but the
+        post-probe re-fit has to re-measure columns a first fit already
+        locked to Fixed. Unlock the non-Stretch columns, then a fit re-sizes
+        them against the real content and ``columns_fitted`` re-locks them.
+        Callers gate on ``table._auto_fit`` first so a curator's saved or
+        hand-resized layout is never disturbed.
+        """
+        header = table.horizontalHeader()
+        for col in range(table.columnCount()):
+            if header.isSectionHidden(col):
+                continue
+            if header.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch:
+                continue
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+
     def _update_summary(self) -> None:
         """Refresh the two summary lines and the install-all action (mockup C).
 
@@ -1501,11 +1530,16 @@ class SettingsPane(QWidget):
         # -- packages -------------------------------------------------------
         self.ext_table.setRowCount(len(self.EXTENSIONS))
         for row, (pip_name, _import_name, desc) in enumerate(self.EXTENSIONS):
-            self.ext_table.setItem(row, 0, QTableWidgetItem(pip_name))
             url = self.EXTENSION_URLS.get(pip_name)
+            # The name is a link to the package's home page (dv-winm). The
+            # cell widget is the only drawn layer: keeping the text in the
+            # item too double-drew it — the table paints the item at its
+            # 13px face while the AccentSM label paints 12px over it at the
+            # same origin, which reads as blurry overlapping glyphs
+            # (dv-p05t). The item stays as an empty placeholder so
+            # selection, row fit and Ctrl+C copy still have a cell.
+            self.ext_table.setItem(row, 0, QTableWidgetItem("" if url else pip_name))
             if url:
-                # The name is a link to the package's home page (dv-winm);
-                # keep the text item underneath so copy/selection still work.
                 self.ext_table.setCellWidget(row, 0, make_link_label(pip_name, url))
             # The probe worker owns the slow metadata/import work; until it
             # answers, show a quiet placeholder instead of blocking the UI.
@@ -1536,8 +1570,11 @@ class SettingsPane(QWidget):
             configured = (self._tool_paths or {}).get(key, "")
             resolved = self._detect_tool(key, configured)
             resolved_map[key] = resolved
-            self.tools_table.setItem(row, 0, QTableWidgetItem(label))
             url = self.TOOL_URLS.get(key)
+            # Same single-drawn-layer rule as the packages table (dv-p05t):
+            # the LinkLabel paints the name, the item underneath stays an
+            # empty placeholder for selection/fit/copy.
+            self.tools_table.setItem(row, 0, QTableWidgetItem("" if url else label))
             if url:
                 # The name is a link to the binary's home page (dv-winm).
                 self.tools_table.setCellWidget(row, 0, make_link_label(label, url))

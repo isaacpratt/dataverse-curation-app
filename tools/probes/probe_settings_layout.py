@@ -19,6 +19,12 @@ on the window inset at any height, only the selected tab's content
 scrolls inside the card, and the overflow lives in that inner scroll
 area - never in a window-level scrollbar.
 
+Finally it checks the Libraries content fit (dv-p05t): after the real
+versions land (resolved synchronously, the worker is stubbed), the
+package names are single-drawn (link label alone, empty item underneath)
+and the Version column re-fits to the longest real version plus padding,
+with the Stretch Used-for column yielding the slack.
+
 A screenshot of each tab lands in ``reports/probes/`` next to the other
 probe screenshots.
 
@@ -34,6 +40,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (
     QAbstractButton,
     QComboBox,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -280,6 +287,79 @@ def _check_page(
         )
 
 
+def _check_libraries_fit(pane, app, report) -> None:
+    """Check the Libraries tables' single-drawn names and Version re-fit (dv-p05t).
+
+    The package name is drawn by the link label alone: the item underneath
+    is an empty placeholder, so the table's own 13px paint cannot
+    double-draw blurry glyphs over the 12px accent face at the same origin.
+    And the Version column re-fits to the longest real version after the
+    probe lands — the Stretch Used-for column yields instead of the Version
+    column being crushed. The fit measures the widest real cell plus
+    padding; it never papers over a clip with a bigger column.
+    """
+    from ui.settings_dialog import SettingsPane
+    from ui.widgets import LinkLabel
+
+    pane.select_page("libraries")
+    for _ in range(5):
+        app.processEvents()
+
+    # The probe worker is stubbed (no thread); resolve the real versions
+    # synchronously — the same code the worker runs — and drive
+    # _on_probe_done so the post-probe re-fit path runs end to end.
+    real = {
+        pip_name: SettingsPane._probe_extension(pip_name, import_name)
+        for pip_name, import_name, _desc in SettingsPane.EXTENSIONS
+    }
+    pane._on_probe_done(real)
+    for _ in range(10):
+        app.processEvents()
+
+    ext = pane.ext_table
+    bad_name: list[str] = []
+    for row, (pip_name, _import_name, _desc) in enumerate(SettingsPane.EXTENSIONS):
+        url = SettingsPane.EXTENSION_URLS.get(pip_name)
+        item = ext.item(row, 0)
+        widget = ext.cellWidget(row, 0)
+        if url:
+            if item is not None and item.text() != "":
+                bad_name.append(f"row {row} {pip_name}: item text {item.text()!r} double-draws")
+            if not isinstance(widget, LinkLabel):
+                bad_name.append(f"row {row} {pip_name}: no link label")
+            elif widget.width() < widget.sizeHint().width():
+                bad_name.append(
+                    f"row {row} {pip_name}: label {widget.width()}px "
+                    f"< sizeHint {widget.sizeHint().width()}px"
+                )
+        elif item is None or item.text() != pip_name or widget is not None:
+            bad_name.append(f"row {row} {pip_name}: expected plain item text")
+    report.check(
+        not bad_name,
+        "libraries: package names single-drawn (link or plain), labels fit their cells",
+        "; ".join(bad_name) or "every name cell is correct",
+    )
+
+    # Version column: the post-probe re-fit keeps the natural content width
+    # for the longest real version plus the cell padding, and re-locks the
+    # content columns to Fixed — the Stretch Used-for column takes the slack.
+    hdr = ext.horizontalHeader()
+    ver_width = hdr.sectionSize(2)
+    # The table's 13px face is what the item draws; measure with it.
+    fm = ext.fontMetrics()
+    worst = max(fm.horizontalAdvance(ext.item(r, 2).text()) for r in range(ext.rowCount()))
+    version_padding = 24  # the cell padding the focus test asserts too
+    mode = hdr.sectionResizeMode(2)
+    report.check(
+        ver_width >= worst + version_padding
+        and mode == QHeaderView.ResizeMode.Fixed
+        and hdr.sectionResizeMode(3) == QHeaderView.ResizeMode.Stretch,
+        "libraries: Version column holds the longest real version + padding, re-locked Fixed",
+        f"width {ver_width} >= {worst}+{version_padding}px, mode {mode}, "
+        f"Used-for {hdr.sectionResizeMode(3)}",
+    )
+
+
 def main() -> int:
     app, cfg = boot()
 
@@ -469,6 +549,9 @@ def main() -> int:
         f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
         f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
     )
+
+    # Libraries content fit (dv-p05t): single-drawn names + Version re-fit.
+    _check_libraries_fit(pane, app, report)
 
     pane.close()
     return report.finish()

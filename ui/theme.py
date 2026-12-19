@@ -2865,6 +2865,28 @@ def selectable_labels(root: "QWidget") -> None:
         pass
 
 
+def _visible_cell_text(table: "QTableWidget", r: int, c: int) -> str:
+    """Best-effort text of one cell: its item, then its cell widget (dv-p05t).
+
+    The Libraries name links keep an empty item underneath the AccentSM
+    label — the label is the single painted layer — so Ctrl+C falls back to
+    the cell widget's text and still copies the visible name.
+    """
+    item = table.item(r, c)
+    if item is not None and item.text():
+        return item.text()
+    cell = table.cellWidget(r, c)
+    if cell is None:
+        return ""
+    getter = getattr(cell, "text", None)
+    if not callable(getter):
+        return ""
+    try:
+        return str(getter())
+    except Exception:
+        return ""
+
+
 def enable_table_copy(table: "QTableWidget") -> None:
     """Ctrl+C support + extended selection for a QTableWidget (best-effort)."""
     try:
@@ -2890,8 +2912,7 @@ def enable_table_copy(table: "QTableWidget") -> None:
                                 for rng in ranges:
                                     if rng.topRow() <= r <= rng.bottomRow():
                                         for c in range(rng.leftColumn(), rng.rightColumn() + 1):
-                                            item = table.item(r, c)
-                                            cells.append(item.text() if item else "")
+                                            cells.append(_visible_cell_text(table, r, c))
                                 lines.append("\t".join(cells))
                             QApplication.clipboard().setText("\n".join(lines))
                             return True
