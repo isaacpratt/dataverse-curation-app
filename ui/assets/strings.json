@@ -112,6 +112,8 @@
     "footer": "Free software (MIT). No telemetry — the app contacts only your Dataverse, and GitHub for release notes and updates."
   },
   "dialogs": {
+    "close": "Close",
+    "close_tip": "Close dialog",
     "technical_details": "Technical details",
     "generic_error": "Something went wrong. The technical details are below.",
     "network": {
@@ -1484,6 +1486,23 @@
       "list_manifest": "File checks",
       "list_fields": "Metadata fields",
       "list_extensions": "Extensions"
+    },
+    "dialogs": {
+      "title": "Dialogs",
+      "subtitle": "One modal shell: a surface over a dim, with header, body and action band.",
+      "note": "The shell is a top-level window, so the gallery opens the real thing. Esc rejects either flavour; the dim dismisses the standard one; the high-stakes flavour hides the close mark and accepts only an explicit action.",
+      "standard_button": "Open standard",
+      "high_stakes_button": "Open high-stakes",
+      "standard_title": "Confirm start",
+      "standard_desc": "The dataset is ready for its first review.",
+      "standard_body": "Every dialog the app shows is this same shell: message, confirm, form, prompt and crash guard only choose the words and the actions.",
+      "hint": "This runs exactly the shell a call site uses.",
+      "cancel": "Cancel",
+      "ok": "Start review",
+      "high_stakes_title": "Delete dataset",
+      "high_stakes_desc": "This cannot be undone.",
+      "high_stakes_body": "A high-stakes confirm keeps dismissal explicit: no close mark, no dim dismissal, only the labelled actions below.",
+      "delete": "Delete permanently"
     },
     "theme": {
       "light": "Light",

@@ -1,0 +1,301 @@
+"""The shared AppDialog shell: dismissal, lifetime, footer and theme (dv-hb00).
+
+The shell carries the rules every dialog shares, so the tests pin the
+contract the dv-kjvj exec-site cleanups will re-point the existing
+dialogs at:
+
+- Esc always rejects; a dim click rejects only a dismissible,
+  non-high-stakes dialog; the close mark hides for high-stakes or
+  no-dismiss dialogs; focus returns to the trigger on close.
+- The dialog deletes itself when closed (``closeEvent``) and when
+  ``exec()`` ends, so ``AppDialog(...).exec()`` cannot leak its native
+  object. ``done()`` alone does *not* schedule the free - that is the
+  line that makes close/exec the only two lifetime ends.
+- The footer reads hint, secondary, primary (and an optional dangerous
+  destructive) left to right, and every scoped sheet follows a live
+  theme switch like any other kit widget.
+
+Run: uv run pytest ui/tests/test_dialog_shell.py -q -n 1 (offscreen)
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
+from shiboken6 import isValid
+
+from ui.widgets import AppDialog
+
+
+def _flush_deferred(qapp) -> None:
+    """Run posted DeferredDelete events (see _drain_events in conftest)."""
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+
+
+def _close(qapp, dlg) -> None:
+    """Close a still-live dialog and flush its deferred deletion."""
+    if isValid(dlg):
+        dlg.close()
+    _flush_deferred(qapp)
+
+
+def _show(qapp, host: QWidget | None = None, **kwargs) -> AppDialog:
+    """Build, show and settle an AppDialog on ``host``."""
+    dlg = AppDialog(host, **kwargs)
+    dlg.show()
+    for _ in range(3):
+        qapp.processEvents()
+    assert dlg.surface.isVisible(), "the surface must be visible after show()"
+    return dlg
+
+
+# --- Dismissal ----------------------------------------------------------
+
+
+def test_esc_rejects_every_flavour(qapp):
+    """Esc always rejects, however the dialog is staged."""
+    for high_stakes in (False, True):
+        for dismissible in (True, False):
+            dlg = _show(qapp, title="Probe", high_stakes=high_stakes, dismissible=dismissible)
+            try:
+                QTest.keyClick(dlg, Qt.Key.Key_Escape)
+                qapp.processEvents()
+                assert dlg.result() == QDialog.DialogCode.Rejected, (
+                    "Esc must reject even the high-stakes / no-dismiss dialogs"
+                )
+                assert not dlg.isVisible(), "a rejected dialog must not linger on screen"
+            finally:
+                _close(qapp, dlg)
+
+
+def test_dim_click_rejects_only_a_dismissible_non_high_stakes_dialog(qapp):
+    """A press on the dim outside the surface is not always a dismissal.
+
+    High-stakes and non-dismissible dialogs keep their decision
+    explicit: the dim press falls through to the scrim's default and
+    the dialog stays up.
+    """
+    cases = [
+        (True, False, True),
+        (True, True, False),
+        (False, False, False),
+        (False, True, False),
+    ]
+    for dismissible, high_stakes, should_reject in cases:
+        dlg = _show(qapp, title="Probe", dismissible=dismissible, high_stakes=high_stakes)
+        try:
+            scrim = dlg.scrim
+            QTest.mouseClick(
+                scrim,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+                QPoint(2, 2),
+            )
+            qapp.processEvents()
+            # ``DialogCode.Rejected`` is 0, so ``result()`` cannot tell a
+            # fresh dialog from a rejected one - visibility can, because a
+            # rejected dialog hides itself (done).
+            if should_reject:
+                assert not dlg.isVisible(), "a dismissible dialog must reject on a dim click"
+            else:
+                assert dlg.isVisible(), "a high-stakes / no-dismiss dialog must survive a dim click"
+                assert dlg._freed is False
+        finally:
+            _close(qapp, dlg)
+
+
+def test_close_mark_hides_for_high_stakes_or_no_dismiss(qapp):
+    """The quiet 28x28 close mark exists only when dismissal is on offer."""
+    standard = _show(qapp, title="Probe")
+    mark = standard.close_mark
+    assert mark is not None, "a dismissible dialog needs its close mark"
+    assert mark.isVisible()
+    assert mark.accessibleName(), "the close mark needs an accessible name"
+    assert mark.toolTip(), "the close mark needs a tooltip"
+    try:
+        QTest.mouseClick(mark, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+        assert not standard.isVisible(), "the close mark must dismiss the dialog"
+    finally:
+        _close(qapp, standard)
+
+    for high_stakes, dismissible in ((True, True), (False, False)):
+        dlg = _show(
+            qapp,
+            title="Probe",
+            high_stakes=high_stakes,
+            dismissible=dismissible,
+        )
+        try:
+            assert dlg.close_mark is None, (
+                f"no close mark for high_stakes={high_stakes}, "
+                f"dismissible={dismissible}: dismissal is kept explicit"
+            )
+        finally:
+            _close(qapp, dlg)
+
+
+def test_focus_returns_to_the_trigger_on_close(qapp):
+    """Closing the dialog hands focus back to the widget that opened it."""
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    trigger = QPushButton("trigger")
+    layout.addWidget(trigger)
+    host.show()
+    for _ in range(5):
+        qapp.processEvents()
+    QTest.mouseClick(trigger, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+    for _ in range(3):
+        qapp.processEvents()
+    try:
+        assert trigger.hasFocus(), "precondition: the trigger holds focus"
+
+        dlg = _show(qapp, host, trigger=trigger, title="Probe")
+        QTest.keyClick(dlg, Qt.Key.Key_Escape)
+        for _ in range(5):
+            qapp.processEvents()
+        # Offscreen has no window manager to re-activate the parent when the
+        # modal hides, so mirror that step before checking where focus went.
+        host.activateWindow()
+        for _ in range(5):
+            qapp.processEvents()
+        assert trigger.hasFocus(), "a rejected dialog must restore the trigger's focus"
+        _close(qapp, dlg)
+    finally:
+        host.close()
+        host.deleteLater()
+
+
+# --- Lifetime -----------------------------------------------------------
+
+
+def test_done_alone_does_not_schedule_free(qapp):
+    """``done()`` only restores focus; deleting is close()'s or exec()'s job.
+
+    The shell's lifetime contract is that a dialog frees itself on
+    ``closeEvent`` and on ``exec()`` end - not on every accepted result.
+    A call site that only rejects leaves the dialog hidden but valid, so
+    a later ``AppDialog(...).exec()`` on the same object cannot touch a
+    freed wrapper.
+    """
+    dlg = _show(qapp, title="Probe")
+    try:
+        dlg.reject()
+        qapp.processEvents()
+        assert dlg.result() == QDialog.DialogCode.Rejected
+        assert dlg._freed is False, "reject must not delete the dialog by itself"
+        assert isValid(dlg), "the dialog must stay alive after a plain reject()"
+    finally:
+        _close(qapp, dlg)
+
+
+def test_close_deletes_the_dialog(qapp):
+    """``close()`` schedules the dialog's own deletion (delete-on-close)."""
+    dlg = _show(qapp, title="Probe")
+    assert isValid(dlg)
+    dlg.close()
+    assert dlg._freed is True, "closeEvent must schedule the free"
+    _flush_deferred(qapp)
+    assert not isValid(dlg), "the closed dialog must actually be deleted"
+
+
+def test_exec_end_deletes_the_dialog(qapp):
+    """An ``exec()`` dialog frees itself when its loop ends (delete-on-exec)."""
+    from ui.widgets import AppDialog
+
+    dlg = AppDialog(title="Probe")
+    QTimer.singleShot(0, dlg.accept)
+    dlg.exec()
+    assert dlg.result() == QDialog.DialogCode.Accepted
+    assert dlg._freed is True, "exec() end must schedule the free"
+    _flush_deferred(qapp)
+    assert not isValid(dlg), "the exec'd dialog must not survive its loop"
+
+
+# --- Footer -------------------------------------------------------------
+
+
+def test_footer_reads_hint_secondary_then_primary(qapp):
+    """Actions line up left to right: hint, secondary, primary, dangerous."""
+    from ui import theme
+    from ui.widgets import AppDialog
+
+    dlg = AppDialog(title="Probe")
+    dlg.add_footer_action("Cancel", kind="secondary")
+    primary = dlg.add_footer_action("Confirm", kind="primary", default=True)
+    dangerous = dlg.add_footer_action("Delete", dangerous=True)
+    dlg.set_footer_hint("Quiet note")
+    layout = dlg._footer_layout
+    try:
+        assert dlg._hint is not None
+        assert layout.indexOf(dlg._hint) == 0, "the hint sits on the far left"
+        assert layout.indexOf(primary) >= 1
+        assert layout.indexOf(primary) < layout.indexOf(dangerous), (
+            "primary reads before an extra dangerous action"
+        )
+        assert primary.isDefault(), "the default (Enter) action is the primary one"
+        assert theme.role("STATE_ERROR_BG", theme.ACTIVE_THEME) in dangerous.styleSheet(), (
+            "a dangerous action must wear the destructive sheet"
+        )
+    finally:
+        _close(qapp, dlg)
+
+
+# --- Theme --------------------------------------------------------------
+
+
+def test_app_dialog_scoped_sheets_follow_a_live_switch(qapp):
+    """A switch repaints the shell's own sheets without a rebuild.
+
+    Scoped sheets are the kit's rule for widgets that paint their own
+    face, and the dialog is one of them: the surface, the dim, the close
+    mark, the footer band and a dangerous action all live in their own
+    sheets, so ``apply_theme(..., retheme=True)`` must follow them the
+    same way it follows a card or a button.
+    """
+    from ui import theme
+    from ui.widgets import AppDialog
+
+    theme.set_active_theme("light")
+    theme.apply_theme(qapp, "light", retheme=True)
+    host = QWidget()
+    host.resize(300, 200)
+    host.show()
+    qapp.processEvents()
+    dlg = AppDialog(host, title="Probe", desc="Desc")
+    primary = dlg.add_footer_action("Confirm", kind="primary")
+    dangerous = dlg.add_footer_action("Delete", dangerous=True)
+    dlg.show()
+    qapp.processEvents()
+    mark = dlg.close_mark
+    assert mark is not None, "a standard dialog needs its close mark"
+    try:
+        surface_light = dlg.surface.styleSheet()
+        footer_light = dlg.footer.styleSheet()
+        closes_light = mark.styleSheet()
+        assert theme.role("DIALOG_SURFACE", "light") in surface_light
+
+        theme.set_active_theme("dark")
+        theme.apply_theme(qapp, "dark", retheme=True)
+
+        assert dlg.surface.styleSheet() != surface_light
+        assert theme.role("DIALOG_SURFACE", "dark") in dlg.surface.styleSheet()
+        assert theme.role("DIALOG_FOOTER", "dark") in dlg.footer.styleSheet()
+        assert footer_light != dlg.footer.styleSheet()
+        assert mark.styleSheet() != closes_light
+        assert theme.role("DIALOG_HOVER", "dark") in mark.styleSheet()
+        assert theme.role("STATE_ERROR_BG", "dark") in dangerous.styleSheet()
+        assert theme.role("ACCENT_PRIMARY", "dark") in primary.styleSheet()
+
+        theme.set_active_theme("light")
+        theme.apply_theme(qapp, "light", retheme=True)
+        assert theme.role("DIALOG_SURFACE", "light") in dlg.surface.styleSheet()
+        assert theme.role("STATE_ERROR_BG", "light") in dangerous.styleSheet()
+    finally:
+        _close(qapp, dlg)
+        host.close()
+        host.deleteLater()
+        theme.set_active_theme("light")
+        theme.apply_theme(qapp, "light", retheme=True)

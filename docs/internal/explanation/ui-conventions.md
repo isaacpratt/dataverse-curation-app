@@ -29,6 +29,16 @@ User-visible copy lives in `ui/assets/strings.json` and is rendered through `ui/
 
 Only user gestures are persisted, in versioned `workspace/table_layout.json` entries. An entry written for a different column shape, or a newer schema than the app understands, is ignored rather than half-applied.
 
+## Every modal shares one shell
+
+A dialog is just a widget with its own face, so the same "one kit" argument applies to the modal layer. `AppDialog` in the kit is the shell every dialog is staged on: a dim (`dialog_overlay`) covering the trigger's screen, a centred `DialogSurface` card (`DIALOG_SURFACE`/`DIALOG_BORDER`, `RADIUS_XL`, the stack's strongest elevation) with a 19px Fraunces title over a muted description, a padded body that is the dialog's only scrolling window, and a tinted `DialogFooter` band with a top hairline holding the actions — secondary first, primary last, with an optional quiet `HintSM` note on the far left. A call site composes the shell; it does not assemble a `QDialog`, a scrim and a button row by hand, which is how the first dialogs each drifted into their own face.
+
+The geometry is constants, not view guesses. `AppDialog.SIZES` (`small`/`standard`/`wide` = 420/500/560) is clamped to viewport minus 40 and centred on the trigger's screen, the body scrolls instead of growing the surface, and the close mark is a fixed 28×28 ghost (`dialog_close`). The 28px is a deliberate exception to the 32px hit-target floor, pinned by the approved shell mockup and made in the kit so it cannot drift into a call site — the mark is quiet chrome, not a primary target.
+
+Dismissal is one formula so every dialog rejects the same way. Esc always rejects; a press on the dim outside the surface rejects only a dialog that is dismissible and not high-stakes, because a high-stakes confirm keeps its decision explicit. High-stakes and non-dismissible dialogs also hide the close mark, and focus returns to the trigger widget on close so a keyboard user is not dumped on a stale focus anchor.
+
+The lifetime rule is why the shell exists. `exec()` deletes the dialog when its loop ends and closing one schedules its own `deleteLater`, so `AppDialog(...).exec()` cannot leak its native object — a hidden `QDialog` that survives as a top-level window is exactly the leak the draft exec sites showed, and nothing is left to a call site's memory. The shell is the base the dv-kjvj exec-site cleanups re-point the existing dialogs at.
+
 ## Qt pitfalls as hard-won rationale
 
 Most of the rules above exist because of a specific Qt behaviour. Each paragraph below pairs what Qt does with what the app does instead.

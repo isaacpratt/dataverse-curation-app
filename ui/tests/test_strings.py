@@ -447,6 +447,13 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "lime badge": "the contrast contract names the pair it checks",
         "sky badge": "the contrast contract names the pair it checks",
         "sand badge": "the contrast contract names the pair it checks",
+        "body text on a dialog": "the contrast contract names the pair it checks",
+        "muted text on a dialog": "the contrast contract names the pair it checks",
+        "body text on a dialog footer": "the contrast contract names the pair it checks",
+        "muted text on a dialog footer": "the contrast contract names the pair it checks",
+        "muted text on a dialog hover": "the contrast contract names the pair it checks",
+        "subtle hint text on a dialog hover": "the contrast contract names the pair it checks",
+        "focus ring on a dialog": "the contrast contract names the pair it checks",
     },
     "main.py": {
         "main.py imported": "startup-probe label (opt-in temp file)",

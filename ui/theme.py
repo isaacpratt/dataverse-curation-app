@@ -221,6 +221,18 @@ BADGE_SAND_BG = "#f5efe6"
 BADGE_SAND_TEXT = "#713f12"
 BADGE_SAND_BORDER = "#e7d5b7"
 
+# --- Dialog shell (dv-hb00) ---------------------------------------------
+# The four surfaces a dialog is made of: the surface holds the whole
+# dialog, the border frames it, the footer band carries the actions, and
+# hover is the subtle face under the close mark. All four pair to
+# existing palette hits, so a theme switch needs no new colours:
+#   light: #ffffff / #c3c6d8 / #eaedff / raised #e2e7ff
+#   dark:  #191c25 / #343a4b / #232735 / raised #2a3040
+DIALOG_SURFACE = SURFACE_CONTAINER_LOWEST
+DIALOG_BORDER = OUTLINE_VARIANT
+DIALOG_FOOTER = SURFACE_CONTAINER
+DIALOG_HOVER = SURFACE_RAISED
+
 # --- Role tables: one mapping per theme ---------------------------------
 # The role layer is data. A role name maps to the colour that role
 # wears *in a theme*, so switching theme is a table swap: the palette
@@ -336,6 +348,10 @@ _ROLE_NAMES: tuple[str, ...] = (
     "BADGE_SAND_BG",
     "BADGE_SAND_TEXT",
     "BADGE_SAND_BORDER",
+    "DIALOG_SURFACE",
+    "DIALOG_BORDER",
+    "DIALOG_FOOTER",
+    "DIALOG_HOVER",
 )
 
 # The light table: today's colours, read from the aliases above so
@@ -441,6 +457,10 @@ DARK_ROLE_TABLE: dict[str, str] = {
     "BADGE_SAND_BG": "#3d2f1c",
     "BADGE_SAND_TEXT": "#e7d5b7",
     "BADGE_SAND_BORDER": "#713f12",
+    "DIALOG_SURFACE": "#191c25",
+    "DIALOG_BORDER": "#343a4b",
+    "DIALOG_FOOTER": "#232735",
+    "DIALOG_HOVER": "#2a3040",
 }
 
 # Every theme the app can select.
@@ -833,6 +853,10 @@ FONT_HEADLINE = 22
 FONT_TITLE = 16
 FONT_BODY = 13
 FONT_SMALL = 12
+# The dialog title (dv-hb00) sits between HeadlineMD and CardTitle: a
+# modal reads as a step above a card, so its title carries the same
+# Fraunces voice at a size that fits a 420–560px surface.
+FONT_DIALOG_TITLE = 19
 
 # --- Shadows (simulated via border) ---
 CARD_BORDER = f"1px solid {OUTLINE_VARIANT}"
@@ -938,6 +962,13 @@ CONTRAST_PAIRS: tuple[tuple[str, str, str, str, float], ...] = (
     ("control edge on the page", BORDER_CONTROL, SURFACE_PAGE, "graphic", 3.0),
     ("placeholder text on a field", TEXT_PLACEHOLDER, SURFACE_CONTAINER_LOWEST, "text", 4.5),
     ("focus ring on a card", ACCENT_FOCUS_RING, SURFACE_CARD, "graphic", 3.0),
+    ("body text on a dialog", TEXT_PRIMARY, DIALOG_SURFACE, "text", 4.5),
+    ("muted text on a dialog", TEXT_MUTED, DIALOG_SURFACE, "text", 4.5),
+    ("body text on a dialog footer", TEXT_PRIMARY, DIALOG_FOOTER, "text", 4.5),
+    ("muted text on a dialog footer", TEXT_MUTED, DIALOG_FOOTER, "text", 4.5),
+    ("muted text on a dialog hover", TEXT_MUTED, DIALOG_HOVER, "text", 4.5),
+    ("subtle hint text on a dialog hover", TEXT_SUBTLE, DIALOG_HOVER, "text", 4.5),
+    ("focus ring on a dialog", ACCENT_FOCUS_RING, DIALOG_SURFACE, "graphic", 3.0),
 )
 
 # Dark theme contrast pairs: same semantic pairings, dark role table.
@@ -996,6 +1027,13 @@ CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str, str, float], ...] = (
     ("control edge on the page", "BORDER_CONTROL", "SURFACE_PAGE", "graphic", 3.0),
     ("placeholder text on a field", "TEXT_PLACEHOLDER", "SURFACE_CARD", "text", 4.5),
     ("focus ring on a card", "ACCENT_FOCUS_RING", "SURFACE_CARD", "graphic", 3.0),
+    ("body text on a dialog", "TEXT_PRIMARY", "DIALOG_SURFACE", "text", 4.5),
+    ("muted text on a dialog", "TEXT_MUTED", "DIALOG_SURFACE", "text", 4.5),
+    ("body text on a dialog footer", "TEXT_PRIMARY", "DIALOG_FOOTER", "text", 4.5),
+    ("muted text on a dialog footer", "TEXT_MUTED", "DIALOG_FOOTER", "text", 4.5),
+    ("muted text on a dialog hover", "TEXT_MUTED", "DIALOG_HOVER", "text", 4.5),
+    ("subtle hint text on a dialog hover", "TEXT_SUBTLE", "DIALOG_HOVER", "text", 4.5),
+    ("focus ring on a dialog", "ACCENT_FOCUS_RING", "DIALOG_SURFACE", "graphic", 3.0),
 )
 
 BADGE_CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str], ...] = (
@@ -1614,6 +1652,83 @@ def status_strip_qss(
     )
 
 
+def dialog_overlay_qss(*, theme: str | None = None) -> str:
+    """Build the modal scrim that dims the page behind a dialog (dv-hb00).
+
+    The scrim is a full-rect child frame under the surface (its only
+    backdrop click surface). It is deliberately *not* a role-table colour:
+    the role layer holds ink/fill pairs of #rrggbb literals, and the
+    scrim is a translucency over the page, painted with a per-theme rgba.
+    The branches stay in sync with the palette: a light page dims with a
+    cool navy at 46% (the dark-blue page already carries the shadow
+    depth, so dark needs less - 62% of a near-black).
+    """
+    theme = theme or ACTIVE_THEME
+    if theme == "dark":
+        return "QFrame#DialogOverlay { background: rgba(3, 5, 10, 0.62); }"
+    return "QFrame#DialogOverlay { background: rgba(15, 20, 35, 0.46); }"
+
+
+def dialog_frame_qss(*, theme: str | None = None) -> str:
+    """Build the dialog surface: fill, hairline and rounded corners.
+
+    A dialog is the tallest elevation in the app, so it gets the XL radius
+    and the softest two-layer-to-one-elevation shadow the stack has. The
+    frame's own QSS cannot carry a drop shadow (QSS has none), so
+    apply_elevation paints it separately on the same widget.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"QFrame#DialogSurface {{ background: {colour('DIALOG_SURFACE', theme)}; "
+        f"border: 1px solid {colour('DIALOG_BORDER', theme)}; "
+        f"border-radius: {RADIUS_XL}; }}"
+    )
+
+
+def dialog_close_qss(*, theme: str | None = None) -> str:
+    """Build the dialog close-mark face (a ghost icon button, dv-hb00).
+
+    The close affordance stays quiet until asked: muted ink at rest, a
+    soft hover tint under the mark, and the shared focus ring for
+    keyboard users - the same grammar as the caption buttons, in the
+    dialog's own colours.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"QPushButton#DialogClose {{ background: transparent; "
+        f"color: {role('TEXT_MUTED', theme)}; border: none; "
+        f"border-radius: 7px; }}"
+        f"QPushButton#DialogClose:hover {{ "
+        f"background: {role('DIALOG_HOVER', theme)}; }}"
+        f'QPushButton#DialogClose[focusVisible="true"] {{ '
+        f"border: 2px solid {role('ACCENT_FOCUS_RING', theme)}; }}"
+    )
+
+
+def danger_button_qss(*, selector: str = "QPushButton", theme: str | None = None) -> str:
+    """Build a destructive primary button's face (dialog footer, dv-hb00).
+
+    The same primary grammar as :func:`button_qss` but on the error
+    palette, so a high-stakes confirm reads as irreversible. It is not a
+    kind in ``BUTTON_OBJECTS``: the kit's kinds describe actions, and
+    destruction is a colour a single action wears, so the sheet lives
+    with the dialog shell that uses it.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"{selector} {{ background: {role('STATE_ERROR_BG', theme)}; "
+        f"color: {role('STATE_ERROR_TEXT', theme)}; border: 1px solid transparent; "
+        f"border-radius: {RADIUS_LG}; padding: 7px 15px; font-weight: 600; "
+        f"font-size: {FONT_SMALL}px; }} "
+        f"{selector}:hover {{ background: {role('STATE_ERROR_SURFACE', theme)}; "
+        f"border: 1px solid {role('STATE_ERROR_BORDER', theme)}; }} "
+        f"{selector}:pressed {{ background: {role('STATE_ERROR_TEXT', theme)}; "
+        f"color: {role('STATE_ERROR_BG', theme)}; }} "
+        f'{selector}[focusVisible="true"] {{ '
+        f"border: 2px solid {role('ACCENT_FOCUS_RING', theme)}; }}"
+    )
+
+
 def workflow_step_qss(
     state: str = "todo", *, active: bool = False, theme: str | None = None
 ) -> str:
@@ -2065,6 +2180,15 @@ QLabel#LabelMD {{
 QLabel#CardTitle {{
     font-family: {HEADING_FAMILY};
     font-size: {FONT_TITLE}px;
+    font-weight: 600;
+    color: {role("TEXT_PRIMARY", theme)};
+}}
+/* A modal dialog's title (dv-hb00): one size up from a card title, so
+   the modal reads as a step above the card it interrupts, in the same
+   Fraunces voice. */
+QLabel#DialogTitle {{
+    font-family: {HEADING_FAMILY};
+    font-size: {FONT_DIALOG_TITLE}px;
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
 }}

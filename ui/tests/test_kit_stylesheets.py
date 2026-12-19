@@ -80,6 +80,14 @@ def _builders() -> list[tuple[str, Callable[[], str]]]:
                 weight=600,
             ),
         ),
+        ("dialog_overlay_qss", theme.dialog_overlay_qss),
+        (
+            "dialog_overlay_qss dark",
+            lambda: theme.dialog_overlay_qss(theme="dark"),
+        ),
+        ("dialog_frame_qss", theme.dialog_frame_qss),
+        ("dialog_close_qss", theme.dialog_close_qss),
+        ("danger_button_qss", theme.danger_button_qss),
         ("input_qss", lambda: theme.input_qss("QLineEdit")),
         (
             "input_qss mono",

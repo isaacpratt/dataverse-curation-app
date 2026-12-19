@@ -56,6 +56,7 @@ from ui.theme import (
     transparent_surface_qss,
 )
 from ui.widgets import (
+    AppDialog,
     AppTable,
     AppTreeWidget,
     add_card_footer,
@@ -536,6 +537,54 @@ def _table_item(text: str) -> QTableWidgetItem:
     return QTableWidgetItem(text)
 
 
+def _preview_dialog(host: QWidget, *, high_stakes: bool) -> None:
+    """Pop the real modal shell from the gallery page.
+
+    The dialog is a top-level window, so the gallery cannot host it
+    inline; it opens the actual component instead, with the two reuse
+    shapes the kit supports: a standard confirm and a high-stakes
+    destructive confirm.
+    """
+    parent = host.window()
+    if high_stakes:
+        dlg = AppDialog(
+            parent,
+            title=t("gallery.dialogs.high_stakes_title"),
+            desc=t("gallery.dialogs.high_stakes_desc"),
+            high_stakes=True,
+        )
+        dlg.set_body(make_body_label(t("gallery.dialogs.high_stakes_body")))
+        dlg.add_footer_action(t("gallery.dialogs.cancel"), kind="secondary")
+        dlg.add_footer_action(t("gallery.dialogs.delete"), dangerous=True)
+    else:
+        dlg = AppDialog(
+            parent,
+            title=t("gallery.dialogs.standard_title"),
+            desc=t("gallery.dialogs.standard_desc"),
+        )
+        dlg.set_body(make_body_label(t("gallery.dialogs.standard_body")))
+        dlg.add_footer_action(t("gallery.dialogs.cancel"), kind="secondary")
+        dlg.add_footer_action(t("gallery.dialogs.ok"), kind="primary", default=True)
+        dlg.set_footer_hint(t("gallery.dialogs.hint"))
+    dlg.exec()
+
+
+def _dialog_section() -> QWidget:
+    """Show the dialog shell: standard and high-stakes flavours."""
+    host, lay = _section(
+        t("gallery.dialogs.title"),
+        t("gallery.dialogs.subtitle"),
+    )
+    lay.addWidget(make_caption_label(t("gallery.dialogs.note"), wrap=True))
+
+    standard_btn = make_action_button(t("gallery.dialogs.standard_button"), kind="primary")
+    standard_btn.clicked.connect(lambda: _preview_dialog(host, high_stakes=False))
+    high_btn = make_action_button(t("gallery.dialogs.high_stakes_button"))
+    high_btn.clicked.connect(lambda: _preview_dialog(host, high_stakes=True))
+    lay.addLayout(_row(standard_btn, high_btn))
+    return host
+
+
 def _tree_item(label: str) -> QTreeWidgetItem:
     """Build a tree item (the tree owns the item, the gallery owns the text)."""
     return QTreeWidgetItem([label])
@@ -703,6 +752,7 @@ class GalleryWindow(QWidget):
             _container_section(),
             _icons_section(),
             _data_section(),
+            _dialog_section(),
         )
 
     def _single_theme(self, theme_name: str) -> QWidget:

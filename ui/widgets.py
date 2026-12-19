@@ -19,7 +19,7 @@ import re
 import textwrap
 import weakref
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -46,6 +46,7 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QResizeEvent,
+    QScreen,
     QShowEvent,
     QWheelEvent,
 )
@@ -54,6 +55,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -64,6 +66,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpacerItem,
     QSpinBox,
@@ -107,6 +110,10 @@ from ui.theme import (
     button_qss,
     caption_button_qss,
     colour,
+    danger_button_qss,
+    dialog_close_qss,
+    dialog_frame_qss,
+    dialog_overlay_qss,
     enable_table_copy,
     header_section_qss,
     input_qss,
@@ -382,6 +389,13 @@ _REBUILDERS: dict[str, Any] = {
     "rule": lambda w, selector, background: w.setStyleSheet(
         rule_qss(selector, background, theme=_active_theme())
     ),
+    # --- Dialog shell (dv-hb00) -----------------------------------------
+    # The scrim, the surface and the close mark each carry one scoped
+    # sheet, so a live theme switch repaints a dialog in place.
+    "dialog_overlay": lambda w: w.setStyleSheet(dialog_overlay_qss(theme=_active_theme())),
+    "dialog_frame": lambda w: w.setStyleSheet(dialog_frame_qss(theme=_active_theme())),
+    "dialog_close": lambda w: w.setStyleSheet(dialog_close_qss(theme=_active_theme())),
+    "danger_button": lambda w: w.setStyleSheet(danger_button_qss(theme=_active_theme())),
     # A scroll area's lane takes the colour of the surface behind it: page,
     # card or tinted panel (dv-nvt4). The sheet stays in step with a live
     # theme switch.
@@ -621,6 +635,7 @@ __all__ = [
     "SEARCH_DEBOUNCE_MS",
     "AppButton",
     "AppCheckBox",
+    "AppDialog",
     "AppTable",
     "AppTree",
     "AppTreeWidget",
@@ -649,6 +664,9 @@ __all__ = [
     "make_cell_control",
     "make_checkbox",
     "make_combo",
+    "make_dialog_close_mark",
+    "make_dialog_desc",
+    "make_dialog_title",
     "make_elided_label",
     "make_field_label",
     "make_icon_button",
@@ -2936,6 +2954,388 @@ def make_empty_state(
 ) -> EmptyStateCard:
     """Build the shared empty/error block (see :class:`EmptyStateCard`)."""
     return EmptyStateCard(icon, title, body, action_label, action, parent)
+
+
+def make_dialog_title(
+    text: str = "", *, wrap: bool = True, parent: QWidget | None = None
+) -> QLabel:
+    """Build a modal dialog's heading (``DialogTitle`` token, dv-hb00).
+
+    One step up from a card title in the same Fraunces voice, so a modal
+    reads as the next level of the app's hierarchy. The face comes from
+    the app-level ``QLabel#DialogTitle`` rule: the header never sits
+    under a widget-styled container that would mask it, so the label
+    carries no scoped sheet of its own.
+    """
+    lbl = QLabel(text, parent)
+    lbl.setObjectName("DialogTitle")
+    lbl.setWordWrap(wrap)
+    return lbl
+
+
+def make_dialog_desc(text: str = "", *, wrap: bool = True, parent: QWidget | None = None) -> QLabel:
+    """Build a modal dialog's description line (``CaptionSM``, muted).
+
+    Quieter than the title it sits under; the caption token already
+    carries that voice, so the label just wears the object name.
+    """
+    lbl = make_caption_label(text, wrap=wrap)
+    if parent is not None:
+        lbl.setParent(parent)
+    return lbl
+
+
+def make_dialog_close_mark(
+    *,
+    accessible_name: str = "Close",
+    tip: str = "",
+    parent: QWidget | None = None,
+) -> AppButton:
+    """Build the dialog's close mark: a quiet 28x28 ghost button.
+
+    28px is a deliberate exception to the 32px hit-target floor: the
+    approved shell mockup pins the mark to 28x28, so the exception is
+    made here, in the kit, instead of drifting into a call site. The
+    face is the ``dialog_close`` sheet: transparent, muted ink, a soft
+    hover tint and the shared focus ring.
+    """
+    btn = AppButton("", kind="ghost", size=None, parent=parent)
+    btn.setObjectName("DialogClose")
+    btn.setFixedSize(28, 28)
+    btn.setAccessibleName(accessible_name)
+    set_icon(btn, "close")
+    if tip:
+        btn.setToolTip(tip)
+    set_sheet(btn, "dialog_close")
+    return btn
+
+
+class _DialogScrim(QFrame):
+    """The full-rect dim layer behind a dialog, and its backdrop clicks.
+
+    The scrim is the stage's first child, painted under the surface, so
+    a press on it is a press outside the surface. Only a dismissible,
+    non-high-stakes dialog lets a backdrop click reject it: a high
+    stakes dialog keeps dismissal explicit (dv-hb00).
+    """
+
+    def __init__(self, dialog: "AppDialog") -> None:
+        super().__init__(dialog)
+        self._dialog = dialog
+        self.setObjectName("DialogOverlay")
+        set_sheet(self, "dialog_overlay")
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        dialog = self._dialog
+        surface = dialog.surface
+        if surface.isVisible():
+            point = surface.mapFromGlobal(event.globalPosition().toPoint())
+            if surface.rect().contains(point):
+                event.ignore()
+                super().mousePressEvent(event)
+                return
+        if dialog.dismissible and not dialog.high_stakes:
+            dialog.reject()
+            event.accept()
+            return
+        event.ignore()
+        super().mousePressEvent(event)
+
+
+class AppDialog(QDialog):
+    """The kit's shared modal-dialog shell (dv-hb00).
+
+    One bottomless surface for every dialog the app shows - message,
+    confirm, form, prompt, crash guard - so no call site composes a
+    dialog from scratch. Three parts float over a dim:
+
+    - header: a 19px Fraunces title over a muted description;
+    - body: the only scrolling window, padded 14 top / 24 sides / 20
+      bottom;
+    - footer: a tinted band with a top hairline, right-aligned actions
+      (secondary first, primary last) and an optional quiet hint.
+
+    Geometry (approved shell mockup): the surface is 420/500/560px wide
+    (``small``/``standard``/``wide``), clamped to the viewport minus 40,
+    centred on the screen that owns the trigger, and capped at viewport
+    height minus 40 with the body scrolling beyond that.
+
+    Dismissal: Esc rejects always; a click on the dim outside the
+    surface rejects a dismissible, non-high-stakes dialog; the close
+    mark hides for high-stakes or no-dismiss dialogs. Focus returns to
+    the trigger widget on close.
+
+    Lifetime: the dialog deletes itself when closed and when ``exec()``
+    ends, so ``AppDialog(...).exec()`` cannot leak its native object -
+    the foundation the dv-kjvj exec-site cleanups build on.
+    """
+
+    SIZES: ClassVar[dict[str, int]] = {"small": 420, "standard": 500, "wide": 560}
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        title: str = "",
+        desc: str = "",
+        high_stakes: bool = False,
+        dismissible: bool = True,
+        width: str = "standard",
+        trigger: QWidget | None = None,
+        modal: bool = True,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("AppDialog")
+        self.high_stakes = high_stakes
+        self.dismissible = dismissible
+        self._trigger = trigger if trigger is not None else parent
+        self._width_name = width if width in self.SIZES else "standard"
+        self._freed = False
+
+        # A frameless, translucent stage: the dim and the surface are
+        # children, so the dialog itself never paints a face.
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        if modal:
+            self.setWindowModality(Qt.WindowModality.ApplicationModal)
+
+        stack = QVBoxLayout(self)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(0)
+        self.scrim = _DialogScrim(self)
+        stack.addWidget(self.scrim)
+
+        # ---- the surface: rounded fill, hairline and elevation ----
+        self.surface = QFrame(self.scrim)
+        self.surface.setObjectName("DialogSurface")
+        set_sheet(self.surface, "dialog_frame")
+        apply_elevation(self.surface)
+        surface_layout = QVBoxLayout(self.surface)
+        surface_layout.setContentsMargins(0, 0, 0, 0)
+        surface_layout.setSpacing(0)
+
+        # ---- header: title over description; the right gutter gives the
+        #      close mark 24px of room, or shrinks to the body margin ----
+        right = 24 if (high_stakes or not dismissible) else 56
+        self._header = QWidget(self.surface)
+        self.title_label = make_dialog_title(title, parent=self._header)
+        self.desc_label = make_dialog_desc(desc, parent=self._header)
+        self.desc_label.setVisible(bool(desc))
+        header_layout = QVBoxLayout(self._header)
+        header_layout.setContentsMargins(24, 22, right, 6)
+        header_layout.setSpacing(6)
+        header_layout.addWidget(self.title_label)
+        header_layout.addWidget(self.desc_label)
+        surface_layout.addWidget(self._header)
+
+        # ---- body: the only scrolling window ----
+        self.body = QScrollArea(self.surface)
+        self.body.setWidgetResizable(True)
+        self.body.setFrameShape(QFrame.Shape.NoFrame)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        set_scroll_lane(self.body, "DialogBody")
+        self._body_widget: QWidget | None = None
+        self._body_container: QWidget | None = None
+        surface_layout.addWidget(self.body, 1)
+
+        # ---- footer: tinted band with a top hairline ----
+        self.footer = QFrame(self.surface)
+        self.footer.setObjectName("DialogFooter")
+        set_sheet(
+            self.footer,
+            "band",
+            "DIALOG_FOOTER",
+            "DIALOG_BORDER",
+            edge="top",
+            selector="#DialogFooter",
+        )
+        self._footer_layout = QHBoxLayout(self.footer)
+        self._footer_layout.setContentsMargins(16, 12, 16, 12)
+        self._footer_layout.setSpacing(8)
+        self._footer_layout.addStretch(1)
+        self._hint: QLabel | None = None
+        surface_layout.addWidget(self.footer)
+
+        # ---- the close mark floats in the header's top-right corner ----
+        self.close_mark: AppButton | None = None
+        if not high_stakes and dismissible:
+            self.close_mark = make_dialog_close_mark(
+                accessible_name=t("dialogs.close"),
+                tip=t("dialogs.close_tip"),
+                parent=self.surface,
+            )
+            self.close_mark.clicked.connect(self.reject)
+
+    # ---- body ---------------------------------------------------------
+
+    def set_body(self, widget: QWidget | None) -> None:
+        """Put ``widget`` in the dialog's body window.
+
+        Padded 14 top / 24 sides / 20 bottom (approved shell mockup).
+        The body is the dialog's only scrolling region; tall content
+        scrolls inside it instead of growing the surface.
+        """
+        self._body_widget = widget
+        container = QWidget(self.body)
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(24, 14, 24, 20)
+        lay.setSpacing(0)
+        if widget is not None:
+            widget.setParent(container)
+            lay.addWidget(widget)
+            lay.addStretch(1)
+        self._body_container = container
+        self.body.setWidget(container)
+
+    def body_margins(self) -> int:
+        """Return the height this body adds over its content.
+
+        That is the vertical padding (top 14 + bottom 20), which the
+        geometry pass accounts for when it sizes the surface.
+        """
+        return 34
+
+    # ---- footer -------------------------------------------------------
+
+    def add_footer_action(
+        self,
+        text: str,
+        *,
+        kind: str = "secondary",
+        dangerous: bool = False,
+        on_click: Callable[[], None] | None = None,
+        default: bool = False,
+    ) -> AppButton:
+        """Append a right-aligned action to the footer band.
+
+        Actions read secondary first, primary last, in call order.
+        ``dangerous`` paints a destructive primary (a high-stakes
+        confirm), overriding ``kind``; ``default`` makes the action the
+        dialog's default (Enter). ``on_click`` is connected but does not
+        close the dialog - a call site that wants click-to-close
+        connects ``lambda: (hook(), dialog.accept())`` itself, so the
+        shell never assumes an action ends the dialog.
+        """
+        if dangerous:
+            kind = "primary"
+        btn = make_action_button(text, kind=kind, size="md", parent=self.footer)
+        if dangerous:
+            btn.setStyleSheet(danger_button_qss(selector="QPushButton", theme=_active_theme()))
+            _register(btn, "danger_button")
+        if on_click is not None:
+            btn.clicked.connect(on_click)
+        if default:
+            btn.setDefault(True)
+        self._footer_layout.insertWidget(self._footer_layout.count() - 1, btn)
+        return btn
+
+    def set_footer_hint(self, text: str) -> None:
+        """Show a quiet note on the left of the actions (``HintSM`` voice).
+
+        The approved mockup asked for 11.5px faint ink; the kit has no
+        11.5px token, so the hint wears the nearest existing face
+        (``HintSM``, muted) instead of raw styling.
+        """
+        label = make_text_label(str(text), object_name="HintSM", wrap=True)
+        self._hint = label
+        self._footer_layout.insertWidget(0, label)
+
+    def set_text(self, title: str, desc: str = "") -> None:
+        """Replace the header words, keeping layout and focus intact."""
+        self.title_label.setText(str(title or ""))
+        self.desc_label.setText(str(desc or ""))
+        self.desc_label.setVisible(bool(desc))
+
+    # ---- geometry -----------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._freed:
+            self._restyle_geometry()
+
+    def relayout(self) -> None:
+        """Recompute the shell geometry after body content changes."""
+        if not self._freed and self.isVisible():
+            self._restyle_geometry()
+
+    def _restyle_geometry(self) -> None:
+        """Place the stage, dim and surface on the trigger's screen.
+
+        The dialog spans the screen's available geometry, the dim fills
+        it (the dim + backdrop surface), and the surface sits centred on
+        it: min(420/500/560, viewport - 40) wide, capped at viewport -
+        40 tall, with the body taking whatever the header and footer
+        leave and scrolling beyond it.
+        """
+        from PySide6.QtWidgets import QApplication
+
+        screen: QScreen | None = None
+        candidate = self._trigger or self.parentWidget()
+        if candidate is not None and candidate.screen() is not None:
+            screen = candidate.screen()
+        if screen is None:
+            screen = self.screen() or QApplication.primaryScreen()
+        avail = screen.availableGeometry()
+
+        self.setGeometry(avail)
+        self.scrim.setGeometry(self.rect())
+
+        width = min(self.SIZES[self._width_name], avail.width() - 40)
+        width = int(max(200, width))
+
+        header_h = self._header.sizeHint().height()
+        footer_h = self.footer.sizeHint().height()
+        content_h = self._body_widget.sizeHint().height() if self._body_widget is not None else 0
+        max_h = max(avail.height() - 40, 40)
+        body_max = int(max(0, max_h - header_h - footer_h))
+        body_h = int(min(content_h + self.body_margins(), body_max))
+        self.body.setFixedHeight(body_h)
+
+        height = int(header_h + body_h + footer_h)
+        self.surface.setFixedSize(width, height)
+        self.surface.move(
+            (self.scrim.width() - width) // 2,
+            (self.scrim.height() - height) // 2,
+        )
+        self.surface.raise_()
+        mark = self.close_mark
+        if mark is not None:
+            mark.move(width - 28 - 14, 14)
+            mark.raise_()
+
+    # ---- dismissal and lifetime ---------------------------------------
+
+    def done(self, r: int) -> None:
+        super().done(r)
+        self._restore_focus()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        super().closeEvent(event)
+        self._restore_focus()
+        self._schedule_free()
+
+    def _restore_focus(self) -> None:
+        trigger = self._trigger
+        if trigger is not None:
+            trigger.setFocus()
+
+    def _schedule_free(self) -> None:
+        """Delete this dialog on a later event-loop turn (once).
+
+        ``deleteLater`` is idempotent while the native object lives, so
+        this is safe whether close or ``exec()`` end was reached first.
+        """
+        if self._freed:
+            return
+        self._freed = True
+        self.deleteLater()
+
+    def exec(self) -> int:
+        """Run the dialog modally and free it when the loop ends."""
+        try:
+            return QDialog.exec(self)
+        finally:
+            self._schedule_free()
 
 
 def _wrap_tip(*paragraphs: str, width: int = 76) -> str:

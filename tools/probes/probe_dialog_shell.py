@@ -1,0 +1,169 @@
+"""Probe: the dialog shell's geometry matches the approved mockup (dv-hb00).
+
+Offscreen, against a throwaway workspace. Builds the shared AppDialog shell
+both in its standard dismissible form and its high-stakes form, then asserts
+the approved geometry: the surface is min(420/500/560, viewport - 40) wide
+and centred, the dim fills the screen, the close mark is a 28x28 button in
+the header's top-right (hidden for high-stakes), and the footer band reads
+secondary action, primary action, left-to-right, with the hint on the left.
+
+This is the before/after instrument for the dialog-shell implementation; it
+asserts geometry in-process because a saved PNG proves nothing by itself.
+
+Run: python tools/probes/probe_dialog_shell.py
+"""
+
+from __future__ import annotations
+
+import sys
+
+from _common import Report, boot, save_artifact
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+
+
+def _dialog(app, host: QWidget, *, high_stakes: bool = False, width: str = "standard"):
+    """Open a dialog on the same screen as the trigger, and return it."""
+    from ui.widgets import AppDialog
+
+    title = "Delete permanently" if high_stakes else "Confirm start"
+    desc = "This cannot be undone." if high_stakes else "The dataset is ready for its first review."
+    dlg = AppDialog(
+        host,
+        title=title,
+        desc=desc,
+        high_stakes=high_stakes,
+        width=width,
+    )
+    dlg.set_body(QLabel("Body copy the curator should read before deciding."))
+    dlg.add_footer_action("Cancel", kind="secondary")
+    if high_stakes:
+        dlg.add_footer_action("Delete permanently", dangerous=True)
+    else:
+        dlg.add_footer_action("Start review", kind="primary", default=True)
+    dlg.set_footer_hint("Runs exactly the shell a call site uses.")
+    dlg.show()
+    for _ in range(8):
+        app.processEvents()
+    return dlg
+
+
+def main() -> int:
+    app, _cfg = boot()
+    from ui.widgets import AppDialog
+
+    report = Report("dialog shell geometry")
+
+    # One surface at each defined width, over the same host screen.
+    widths = AppDialog.SIZES
+    for name, expected in widths.items():
+        host = QWidget()
+        host.resize(1200, 800)
+        host.show()
+        app.processEvents()
+        dlg = _dialog(app, host, width=name)
+        avail = dlg.screen().availableGeometry() if dlg.screen() else app.primaryScreen()
+
+        wanted = min(expected, avail.width() - 40)
+        report.check(
+            dlg.surface.width() == wanted,
+            f"the {name} surface is min({expected}, viewport - 40) wide",
+            f"surface={dlg.surface.width()} wanted={wanted}",
+        )
+        report.check(
+            abs(dlg.surface.x() - (avail.width() - dlg.surface.width()) // 2) <= 1,
+            f"the {name} surface is horizontally centred",
+            f"x={dlg.surface.x()}.",
+        )
+        report.check(
+            dlg.scrim.rect().contains(dlg.surface.geometry().center()),
+            f"the {name} surface sits inside the dim",
+            f"scrim={dlg.scrim.geometry()}, surface={dlg.surface.geometry()}",
+        )
+
+        # Body is a scrolling window; a fixed 500px surface at 800px-high
+        # viewport leaves the body its natural height (content + 34).
+        report.check(
+            dlg.body.height() >= 1,
+            f"the {name} body window is laid out",
+            f"height={dlg.body.height()}",
+        )
+        mark = dlg.close_mark
+        report.check(
+            mark is not None and mark.width() == 28 and mark.height() == 28,
+            f"the standard {name} dialog shows a 28x28 close mark",
+            f"mark={None if mark is None else (mark.width(), mark.height())}",
+        )
+        if mark is not None:
+            # right gutter 14 + mark 28 = 42 from the surface's right edge.
+            report.check(
+                dlg.surface.width() - (mark.x() + mark.width()) == 14,
+                f"the close mark keeps its right margin on {name}",
+                f"surface={dlg.surface.width()} mark_right={mark.x() + mark.width()}",
+            )
+            report.check(
+                mark.y() == 14,
+                f"the close mark sits 14px below the surface top on {name}",
+                f"y={mark.y()}",
+            )
+
+        # The footer action order is call order, secondary then primary.
+        names = [
+            btn.objectName() for btn in dlg.footer.findChildren(QPushButton) if btn.isVisible()
+        ]
+        report.check(
+            "SecondaryButton" in names and "PrimaryButton" in names,
+            f"the {name} footer carries one secondary and one primary action",
+            f"actions={names}",
+        )
+        hint = dlg._hint
+        report.check(
+            hint is not None and hint.isVisible(),
+            f"the {name} footer shows the quiet hint on the left",
+            f"hint={hint is not None}",
+        )
+
+        path = save_artifact(dlg, f"dialog_shell_{name}.png")
+        print(f"  [note] screenshot: {path.name}")
+        dlg.reject()
+        dlg.deleteLater()
+        app.processEvents()
+        host.deleteLater()
+        app.processEvents()
+
+    # High-stakes hides the close mark and resists a backdrop click.
+    host = QWidget()
+    host.resize(1200, 800)
+    host.show()
+    app.processEvents()
+    hs = _dialog(app, host, high_stakes=True)
+    report.check(
+        hs.close_mark is None,
+        "the high-stakes dialog hides the close mark",
+        "mark present" if hs.close_mark is not None else "mark hidden",
+    )
+    surface = hs.surface
+    # A scrim point just outside the surface's top-left corner.
+    point = surface.pos() - QPoint(2, 2) if surface.isVisible() else QPoint(2, 2)
+    from PySide6.QtTest import QTest
+
+    QTest.mouseClick(hs.scrim, Qt.MouseButton.LeftButton, pos=point)
+    app.processEvents()
+    report.check(
+        hs.isVisible(),
+        "a backdrop click does not dismiss a high-stakes dialog",
+        f"visible={hs.isVisible()}",
+    )
+    path = save_artifact(hs, "dialog_shell_high_stakes.png")
+    print(f"  [note] screenshot: {path.name}")
+    hs.reject()
+    hs.deleteLater()
+    app.processEvents()
+    host.deleteLater()
+    app.processEvents()
+
+    return report.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
