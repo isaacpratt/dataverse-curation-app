@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -144,6 +145,11 @@ class RelocationResult:
     verified: bool = False
     source_removed: bool = False
     fatal: str = ""
+    #: True when the run was stopped partway (the caller asked for
+    #: cancellation). Nothing destructive follows a cancellation: a move
+    #: keeps the old folder and only the files already copied land in
+    #: ``files``.
+    cancelled: bool = False
 
     def _count(self, outcome: FileOutcome) -> int:
         return sum(1 for item in self.files if item.outcome is outcome)
@@ -178,7 +184,9 @@ class RelocationResult:
 
     @property
     def ok(self) -> bool:
-        return not self.has_failures
+        # A cancelled run did not complete: never reports ok, so a caller
+        # cannot treat a stopped transfer as a switched workspace.
+        return not self.cancelled and not self.has_failures
 
 
 def _resolved(path: Path) -> Path:
@@ -465,8 +473,15 @@ def _copy_one(plan: RelocationPlan, item: PlannedFile, dest: Path) -> FileResult
     return FileResult(item.relative, item.outcome, dest)
 
 
-def execute_plan(plan: RelocationPlan) -> RelocationResult:
-    """Carry out ``plan``; per-file errors are collected, never raised."""
+def execute_plan(
+    plan: RelocationPlan, *, is_cancelled: Callable[[], bool] | None = None
+) -> RelocationResult:
+    """Carry out ``plan``; per-file errors are collected, never raised.
+
+    ``is_cancelled`` is polled between files (and before the destination
+    is touched); once truthy the run stops copying, marks the result
+    ``cancelled`` and never removes the source.
+    """
     result = RelocationResult(
         action=plan.action,
         source=plan.source,
@@ -475,7 +490,7 @@ def execute_plan(plan: RelocationPlan) -> RelocationResult:
         excluded=plan.excluded,
     )
     try:
-        return _execute_inner(plan, result)
+        return _execute_inner(plan, result, is_cancelled)
     except Exception as exc:
         return RelocationResult(
             action=result.action,
@@ -487,7 +502,33 @@ def execute_plan(plan: RelocationPlan) -> RelocationResult:
         )
 
 
-def _execute_inner(plan: RelocationPlan, result: RelocationResult) -> RelocationResult:
+def _cancelled(is_cancelled: Callable[[], bool] | None) -> bool:
+    """Return True when the caller asked to stop and cancellation was signalled."""
+    return is_cancelled is not None and is_cancelled()
+
+
+def _copy_files(
+    plan: RelocationPlan, is_cancelled: Callable[[], bool] | None
+) -> tuple[list[FileResult], bool]:
+    """Copy every planned file; return ``(results, cancelled)``.
+
+    Stops at the next planned file once ``is_cancelled`` turns truthy, so
+    a quitting app can cut a long transfer short (dv-mffl).
+    """
+    results: list[FileResult] = []
+    for item in plan.files:
+        if _cancelled(is_cancelled):
+            return results, True
+        dest_dir = plan.target / item.relative.parent
+        results.append(_copy_one(plan, item, dest_dir / item.destination_name))
+    return results, False
+
+
+def _execute_inner(
+    plan: RelocationPlan,
+    result: RelocationResult,
+    is_cancelled: Callable[[], bool] | None,
+) -> RelocationResult:
     errors: list[str] = []
     try:
         plan.target.mkdir(parents=True, exist_ok=True)
@@ -505,10 +546,19 @@ def _execute_inner(plan: RelocationPlan, result: RelocationResult) -> Relocation
             (plan.target / rel_dir).mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             errors.append(f"{rel_dir}: could not create folder ({exc})")
-    results: list[FileResult] = []
-    for item in plan.files:
-        dest_dir = plan.target / item.relative.parent
-        results.append(_copy_one(plan, item, dest_dir / item.destination_name))
+    results, cancelled = _copy_files(plan, is_cancelled)
+    if cancelled:
+        # Stopped mid-run (app teardown): report the files copied so
+        # far and never reach the move/removal step below.
+        return RelocationResult(
+            action=plan.action,
+            source=plan.source,
+            target=plan.target,
+            policy=plan.policy,
+            files=tuple(results),
+            excluded=plan.excluded,
+            cancelled=True,
+        )
     # Preserve folder mtimes best-effort (files already carry theirs via copy2).
     for rel_dir in plan.directories:
         try:
@@ -551,8 +601,14 @@ def run_relocation(
     target: Path,
     action: RelocationAction,
     policy: CollisionPolicy = DEFAULT_COLLISION_POLICY,
+    *,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> RelocationResult:
-    """Plan then execute; any unexpected error lands in the returned summary."""
+    """Plan then execute; any unexpected error lands in the returned summary.
+
+    ``is_cancelled`` is passed through to :func:`execute_plan` so a worker
+    can stop a long copy/move at teardown (see :class:`RelocationResult.cancelled`).
+    """
     try:
         plan = plan_relocation(source, target, action, policy)
     except Exception as exc:
@@ -563,4 +619,4 @@ def run_relocation(
             policy=policy,
             fatal=f"{type(exc).__name__}: {exc}",
         )
-    return execute_plan(plan)
+    return execute_plan(plan, is_cancelled=is_cancelled)

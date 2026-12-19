@@ -292,6 +292,49 @@ def test_move_keeps_old_tree_when_verification_fails(tmp_path, monkeypatch):
     assert any("size differs" in error for error in result.errors)
 
 
+# ------------------------------------------------------ cancellation (dv-mffl)
+
+
+def test_cancelled_run_stops_between_files_and_reports_cancelled(tmp_path):
+    """A copy cancelled partway stops, keeps the source, marks cancelled."""
+    src = _workspace(tmp_path)
+    target = tmp_path / "new-ws"
+    calls = {"n": 0}
+
+    def cancel_after_first():
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    result = run_relocation(src, target, RelocationAction.COPY, is_cancelled=cancel_after_first)
+    assert result.cancelled
+    assert not result.ok
+    assert result.copied == 1  # the first file landed; the second poll stopped the run
+    assert src.exists()  # copy never touches the source anyway
+    assert target.is_dir()
+
+
+def test_cancelled_before_any_file_copies_nothing(tmp_path):
+    src = _workspace(tmp_path)
+    result = run_relocation(
+        src, tmp_path / "new-ws", RelocationAction.COPY, is_cancelled=lambda: True
+    )
+    assert result.cancelled
+    assert not result.ok
+    assert result.copied == 0
+    assert src.exists()
+
+
+def test_cancelled_move_never_removes_old_workspace(tmp_path):
+    src = _workspace(tmp_path)
+    result = run_relocation(
+        src, tmp_path / "new-ws", RelocationAction.MOVE, is_cancelled=lambda: True
+    )
+    assert result.cancelled
+    assert not result.ok
+    assert not result.source_removed
+    assert src.exists()
+
+
 def test_execute_plan_reports_fatal_when_target_is_a_file(tmp_path):
     src = _workspace(tmp_path)
     target = tmp_path / "blocked"

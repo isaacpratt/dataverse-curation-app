@@ -122,7 +122,9 @@ class RelocationWorker(QThread):
 
     Follows ``DownloadWorker``: registered with ``ui.workers`` so the
     process can stop it at teardown, and ``run`` calls the module-level
-    ``run_relocation`` (the hook the tests monkeypatch).  The transfer
+    ``run_relocation`` (the hook the tests monkeypatch) with its
+    ``isInterruptionRequested`` so a quitting app stops a long copy/move
+    between files instead of destroying a live thread.  The transfer
     core lives in Qt-free ``curation.workspace``, so nothing here leans
     on the GUI thread.
     """
@@ -146,7 +148,13 @@ class RelocationWorker(QThread):
 
     def run(self) -> None:
         try:
-            result = run_relocation(self._source, self._target, self._action, self._policy)
+            result = run_relocation(
+                self._source,
+                self._target,
+                self._action,
+                self._policy,
+                is_cancelled=self.isInterruptionRequested,
+            )
         except Exception as exc:
             result = RelocationResult(
                 action=self._action,
@@ -384,6 +392,11 @@ class WorkspaceRelocationDialog(AppDialog):
             changed=result.ok,
         )
         self.outcome = outcome
+        if result.cancelled:
+            # App teardown stopped the transfer mid-run (stop_all_workers):
+            # nothing switched and nothing failed, so neither accept nor
+            # summarize — the dialog closes with the process as-is.
+            return outcome
         if result.ok:
             self.accept()
         else:

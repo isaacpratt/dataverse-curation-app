@@ -341,6 +341,60 @@ def test_wait_false_locks_choices_until_worker_lands(qapp, qtbot, tmp_path, monk
     dlg.deleteLater()
 
 
+def test_cancelled_transfer_neither_switches_nor_summarizes(qapp, qtbot, tmp_path, monkeypatch):
+    """A run interrupted at teardown (dv-mffl) leaves the dialog untouched.
+
+    The worker hands ``isInterruptionRequested`` to ``run_relocation``
+    (so ``stop_all_workers`` can stop a long copy/move between files),
+    and a cancelled result neither accepts the dialog nor shows the
+    failure summary: nothing switched and nothing failed.
+    """
+    import threading
+
+    from PySide6.QtWidgets import QDialog
+
+    import ui.workspace_change_dialog as module
+    from ui.workspace_change_dialog import WorkspaceRelocationDialog
+
+    src = _source(tmp_path)
+    target = tmp_path / "new-ws"
+    entered = threading.Event()
+    release = threading.Event()
+    captured: dict[str, object] = {}
+
+    def gated_cancel(*_a, **_k):
+        captured.update(_k)
+        entered.set()
+        release.wait(5.0)
+        return RelocationResult(
+            action=RelocationAction.COPY,
+            source=src,
+            target=target,
+            policy=CollisionPolicy.RENAME,
+            cancelled=True,
+        )
+
+    monkeypatch.setattr(module, "run_relocation", gated_cancel)
+    dlg = WorkspaceRelocationDialog(None, src, target)
+    dlg.choose(RelocationAction.COPY, wait=False)
+    assert entered.wait(2.0), "the worker thread must have started run_relocation"
+    assert captured.get("is_cancelled") is not None, (
+        "the worker must hand its interruption request to run_relocation"
+    )
+    release.set()
+    qtbot.waitUntil(lambda: dlg._worker is None and dlg._hint is None, timeout=5000)
+    assert not dlg.outcome.changed
+    assert dlg.outcome.result is not None
+    assert dlg.outcome.result.cancelled
+    # A cancelled transfer must not present as success or as an error.
+    assert dlg.result() != QDialog.DialogCode.Accepted
+    assert dlg.summary_label.isHidden()
+    # And the running lock was released, so the dialog is usable again.
+    for button in (dlg.keep_btn, dlg.copy_btn, dlg.move_btn, dlg.cancel_btn):
+        assert button.isEnabled(), button.text()
+    dlg.deleteLater()
+
+
 def test_dialog_cycle_leaves_no_qdialog_children(qapp, tmp_path):
     """An exec/close cycle frees the dialog (dv-kvjv).
 
