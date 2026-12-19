@@ -1816,7 +1816,9 @@ QListWidget#SettingsNav::item {{
     border-radius: {RADIUS_LG};
     padding: 6px 12px;
     margin: 0 0 2px 0;
-    font-size: {FONT_SMALL}px;
+    /* Larger navigation labels (dv-zif3): entries are destinations, not
+       caption text, so they sit at body size like the pane headings. */
+    font-size: {FONT_BODY}px;
     font-weight: 600;
 }}
 QListWidget#SettingsNav::item:hover {{

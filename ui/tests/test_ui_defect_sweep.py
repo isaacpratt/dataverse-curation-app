@@ -389,43 +389,66 @@ def test_settings_uses_a_segmented_light_dark_system_control(win, monkeypatch):
     assert not pane.has_unsaved_changes()
 
 
-# -- item 8: no forced page scrollbar on General -----------------------------
+# -- item 8: settings scroll inside the card, not the page -------------------
 
 
-def test_settings_pages_do_not_force_a_page_scrollbar(win, qapp):
-    # The shared window is resized by geometry tests; fix a standard size so
-    # this measures the layout, not whatever the previous test left behind.
-    # dv-ub0: no Settings page forces a page scrollbar. The Connection page
-    # is a long form by design since the Diagnostics consolidation
-    # (dv-9a40), so the check needs a viewport that fits it.
-    win.resize(1320, 1280)
+def test_settings_tabs_scroll_inside_a_fixed_card(win, qapp):
+    """Each settings tab is a frameless scroll area; the card frame stays put.
+
+    dv-zif3: the card is a fixed frame in the window, so only the selected
+    tab's content scrolls, inside the card. The pane joins the stack
+    directly — there is no page-level scroll around the card anymore, and
+    the old per-page height sync (which forced a page scrollbar in dv-9a40
+    and clipped the Extensions table in dv-ub0) is gone.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame as _QFrame
+    from PySide6.QtWidgets import QScrollArea
+
+    win.resize(1320, 720)
     win._show_pane("settings")
-    scroll = win._settings_page
+    # The pane is the stack page itself: the main window no longer wraps it
+    # in an outer scroll (that wrapper's page-wide bar is what item 8 was
+    # about).
+    assert win._stack.currentWidget() is win._settings_page
+    assert win._settings_page is win._settings
+    card = win._settings._card
+    card_geo = card.geometry()
     for page in ("connection", "libraries", "help", "about"):
         win._settings.select_page(page)
         for _ in range(10):
             qapp.processEvents()
-        assert scroll.verticalScrollBar().maximum() == 0, (
-            f"Settings > {page} forces a page scrollbar: "
-            f"viewport {scroll.viewport().height()}, pane {win._settings.sizeHint().height()}"
+        # Switching tabs never moves the card: a fixed frame (dv-zif3).
+        assert card.geometry() == card_geo, f"card moved on {page}"
+        scroll = win._settings._page_for(page)
+        assert isinstance(scroll, QScrollArea), f"{page} tab is not a scroll area"
+        assert scroll.frameShape() == _QFrame.Shape.NoFrame
+        assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        assert scroll.objectName() in (
+            "ConnectionScroll",
+            "LibrariesScroll",
+            "HelpScroll",
+            "AboutScroll",
         )
 
 
-def test_settings_pane_size_hint_tracks_the_current_page(win, qapp):
-    """A QStackedWidget reports its tallest page; the pane must not (dv-9a40)."""
+def test_settings_pane_hint_is_page_invariant(win, qapp):
+    """Opening Settings never re-lays-out the window for the tallest tab.
+
+    The old sizeHint chased the current page (dv-9a40). With per-tab scroll
+    areas the pane reports one hint regardless of the selected tab, so
+    switching tabs inside Settings cannot change the pane's share of the
+    window.
+    """
     win._show_pane("settings")
-    hints = {}
+    hints = set()
     for page in ("connection", "libraries", "help", "about"):
         win._settings.select_page(page)
         for _ in range(5):
             qapp.processEvents()
-        hints[page] = win._settings.sizeHint().height()
-    # The current page drives the hint: after dv-winm the Libraries page
-    # (packages line + the two tables) is the tallest, so its hint is
-    # the max, while the shorter pages report their own (smaller) hint.
-    assert hints["libraries"] >= hints["connection"]
-    assert hints["libraries"] > hints["help"]
-    assert hints["libraries"] > hints["about"]
+        hints.add(win._settings.sizeHint().height())
+    assert len(hints) == 1, hints
 
 
 # -- 2026-12-02 UI polish batch ------------------------------------------------

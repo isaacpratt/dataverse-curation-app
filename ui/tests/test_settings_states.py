@@ -213,6 +213,8 @@ def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch)
 
 def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
     """The signed-in user block moved under Check connection (dv-9a40)."""
+    from PySide6.QtWidgets import QWidget
+
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
@@ -222,7 +224,13 @@ def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
     pane = SettingsPane(cfg)
     try:
         connection_page = pane._tabs.widget(0)
-        assert pane._user_affil.parentWidget() is connection_page
+        # The block sits in a rounded Identity frame inside the tab's
+        # scroll area now (dv-zif3); assert the ancestry, not the immediate
+        # parent, so the rows still count as living on the page.
+        ancestor: QWidget | None = pane._user_affil
+        while ancestor is not None and ancestor is not connection_page:
+            ancestor = ancestor.parentWidget()
+        assert ancestor is connection_page
         # The environment dump is gone; Diagnostics no longer exists.
         assert not hasattr(pane, "_diag_page")
         assert not hasattr(pane, "_diag_text")

@@ -991,8 +991,10 @@ class MainWindow(QMainWindow):
             # gets the same live registry the palette and the ? overlay use.
             self._settings.open_log_requested.connect(self._show_log)
             self._settings.set_help_command_provider(self.command_registry)
-            # Scroll-wrapped: tall panes scroll in place, never grow the window.
-            self._settings_page = self._wrap_pane_page(self._settings)
+            # The pane is its own fixed card: each settings tab scrolls
+            # inside it (dv-zif3), so the pane joins the stack directly —
+            # no outer scroll wrapper that could add a page-wide scrollbar.
+            self._settings_page = self._settings
             self._stack.addWidget(self._settings_page)
         return cast("SettingsPane", self._settings)
 

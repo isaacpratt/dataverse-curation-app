@@ -1,4 +1,4 @@
-"""Probe: the Settings pages keep one rhythm (dv-sf2d).
+"""Probe: the Settings pages keep one rhythm inside a fixed card (dv-sf2d, dv-zif3).
 
 Walks all four Settings tabs offscreen, prints every visible row (widget
 name, y, height, gap to the previous row, font size) and checks the
@@ -7,11 +7,17 @@ contract the approved mockups set:
 * one heading scale everywhere - the card band carries the 22px page
   title (HeadlineLG), section headings are 16px (HeadlineMD), and no tab
   mixes two sizes at one level;
-* one section-heading gap on every tab (theme.SECTION_GAP);
-* one field-to-hint gap on every tab (theme.HINT_GAP);
-* every other row gap is the one field gap (theme.FIELD_GAP);
-* one shared page inset on every tab (theme.PAGE_PADDING);
+* the shared field-to-field gap (theme.FIELD_GAP), field-to-hint gap
+  (theme.HINT_GAP) and page inset (theme.PAGE_PADDING) on every tab;
+* section separation is the theme SECTION_GAP on the frameless help/about
+  tabs, and the framed-tab card gap on connection/libraries (each section
+  is its own rounded frame, dv-zif3);
 * the per-tab section order matches the mockups (A/B/C/D).
+
+Then it checks the fixed-card geometry (dv-zif3): the settings card hangs
+on the window inset at any height, only the selected tab's content
+scrolls inside the card, and the overflow lives in that inner scroll
+area - never in a window-level scrollbar.
 
 A screenshot of each tab lands in ``reports/probes/`` next to the other
 probe screenshots.
@@ -57,6 +63,15 @@ _LEAF_TYPES = (
     QPlainTextEdit,
 )
 _TABLE_TYPES = (QTableWidget, QTableView)
+
+#: The framed tabs separate their rounded section cards by this gap,
+#: measured between a section's last row and the next section's heading
+#: ink (dv-zif3): 8px frame inset + 1px border + 12px page raster + 1px
+#: border + 8px inset + the 4px rise of the heading's painted ink = 34px.
+FRAMED_SECTION_GAP = 34
+#: The libraries quiet footer (refresh status) below the tools frame:
+#: 8px frame inset + 1px border + 12px page raster = 21px.
+FRAMED_FOOTER_GAP = 21
 
 
 def _visible_leaves(root: QWidget) -> list[QWidget]:
@@ -181,9 +196,14 @@ def _section_texts(rows: list[dict]) -> list[str]:
     ]
 
 
-def _gap_failures(page: QWidget, rows: list[dict]) -> list[str]:
-    """Rows whose gap breaks the shared rhythm (section/field/hint)."""
-    from ui.theme import FIELD_GAP, HINT_GAP, SECTION_GAP
+def _gap_failures(
+    page: QWidget,
+    rows: list[dict],
+    section_gap: int,
+    footer_gap: int | None = None,
+) -> list[str]:
+    """Rows whose gap breaks the rhythm (section/field/hint, per-tab footer)."""
+    from ui.theme import FIELD_GAP, HINT_GAP
 
     bad: list[str] = []
     for i, row in enumerate(rows):
@@ -191,7 +211,11 @@ def _gap_failures(page: QWidget, rows: list[dict]) -> list[str]:
             continue
         widgets = row["widgets"]
         if any(_is_heading(w) for w in widgets):
-            want, kind = SECTION_GAP, "section"
+            want, kind = section_gap, "section"
+        elif footer_gap is not None and i == len(rows) - 1:
+            # The last row of the libraries tab is the quiet footer under
+            # the tools frame, separated by the frame inset + page raster.
+            want, kind = footer_gap, "footer"
         elif _is_hint_row(rows, i):
             want, kind = HINT_GAP, "hint"
         else:
@@ -209,9 +233,11 @@ def _check_page(
     expected: list[str],
     report: Report,
     heading_sizes: dict[str, set[int]],
+    section_gap: int,
+    footer_gap: int | None = None,
 ) -> None:
     """Print one page's rows and check its order, rhythm and heading scale."""
-    from ui.theme import FIELD_GAP, HINT_GAP, SECTION_GAP
+    from ui.theme import FIELD_GAP, HINT_GAP
 
     rows = _rows_for(page)
     print(f"\n== page: {key}  ({len(rows)} rows)")
@@ -233,11 +259,11 @@ def _check_page(
         f"{key}: section order matches the mockup",
         f"expected {expected!r}, got {_section_texts(rows)!r}",
     )
-    bad = _gap_failures(page, rows)
+    bad = _gap_failures(page, rows, section_gap, footer_gap)
     report.check(
         not bad,
         f"{key}: every row sits on the shared rhythm "
-        f"(section={SECTION_GAP}, field={FIELD_GAP}, hint={HINT_GAP})",
+        f"(section={section_gap}, field={FIELD_GAP}, hint={HINT_GAP})",
         "; ".join(bad) if bad else "all gaps on the grid",
     )
     for w in [w for row in rows for w in row["widgets"] if _is_heading(w)]:
@@ -269,6 +295,7 @@ def main() -> int:
     from ui.about_pane import AboutPane
     from ui.i18n import t
     from ui.settings_dialog import SettingsPane
+    from ui.theme import PAGE_PADDING, SECTION_GAP
 
     SettingsPane._start_probe_worker = lambda self, **kwargs: None
     AboutPane._start_changelog_load = lambda self, **kwargs: None
@@ -320,20 +347,34 @@ def main() -> int:
         "about": [t("about.updates.title"), t("about.changelog.title")],
     }
     page_keys = {
+        # Each page is the tab's scroll area; the inner widget carries the
+        # shared PAGE_PADDING inset and the scroll owns the overflow (dv-zif3).
         "connection": pane._tabs.widget(0),
         "libraries": pane._ext_tab,
         "help": pane._help_page,
         "about": pane._about_page,
     }
+    # Section separation: the framed tabs (connection, libraries) part their
+    # rounded cards by the card gap; the frameless help/about tabs keep the
+    # theme SECTION_GAP. Field/hint gaps and the page inset are shared by all.
+    page_rhythm = {
+        "connection": (FRAMED_SECTION_GAP, None),
+        "libraries": (FRAMED_SECTION_GAP, FRAMED_FOOTER_GAP),
+        "help": (SECTION_GAP, None),
+        "about": (SECTION_GAP, None),
+    }
 
-    report = Report("settings layout: one rhythm across the four tabs")
+    report = Report("settings layout: one rhythm inside a fixed card")
     heading_sizes: dict[str, set[int]] = {}
 
     for key, page in page_keys.items():
         pane.select_page(key)
         for _ in range(5):
             app.processEvents()
-        _check_page(key, page, expected_sections[key], report, heading_sizes)
+        section_gap, footer_gap = page_rhythm[key]
+        _check_page(
+            key, page, expected_sections[key], report, heading_sizes, section_gap, footer_gap
+        )
         save_artifact(pane, f"settings-{key}.png")
 
     # The page band carries exactly one 22px title.
@@ -357,17 +398,77 @@ def main() -> int:
         f"HeadlineLG sizes: {sorted(heading_sizes.get('HeadlineLG', set()))}",
     )
 
-    # One shared page inset on all four tabs (dv-yckw).
-    from ui.theme import PAGE_PADDING
-
+    # One shared page inset on all four tabs (dv-yckw): the scroll's inner
+    # widget carries the all-side padding (the scroll area itself has none).
     for key, page in page_keys.items():
-        margins = page.layout().contentsMargins()
+        inner = page.widget()
+        margins = inner.layout().contentsMargins()
         sides = (margins.left(), margins.top(), margins.right(), margins.bottom())
         report.check(
             all(side == PAGE_PADDING for side in sides),
             f"{key}: page pane padded by PAGE_PADDING on all four sides",
             f"margins {sides}, expected {PAGE_PADDING}",
         )
+
+    # Fixed-card geometry (dv-zif3): the card hangs on the window's outer
+    # inset and only the selected tab's content scrolls, inside the card.
+    # The pane's own layout uses the 24x20x24x20 inset (settings_dialog).
+    pane.resize(1152, 860)
+    for _ in range(10):
+        app.processEvents()
+    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
+    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
+    report.check(
+        (card_tl.x(), card_tl.y()) == (24, 20)
+        and card_tl.y() + pane._card.height() <= pane.height() - 20
+        and save_tl.y() + pane._save_status.height() <= pane.height() - 20,
+        "the card is a fixed frame on the window inset (24,20)",
+        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
+        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
+    )
+
+    # Short window: every tab's content overflows its own scroll area - the
+    # overflow is exactly widget minus viewport, with the horizontal bar off -
+    # and the card stays put on the window frame.
+    pane.resize(1152, 480)
+    for _ in range(10):
+        app.processEvents()
+    all_scroll = True
+    overflow_exact = True
+    no_hbar = True
+    for key, page in page_keys.items():
+        pane.select_page(key)
+        for _ in range(5):
+            app.processEvents()
+        vbar = page.verticalScrollBar()
+        all_scroll = all_scroll and vbar.maximum() > 0
+        expected_max = max(0, page.widget().height() - page.viewport().height())
+        overflow_exact = overflow_exact and vbar.maximum() == expected_max
+        no_hbar = no_hbar and not page.horizontalScrollBar().isVisible()
+    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
+    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
+    card_stays = (
+        (card_tl.x(), card_tl.y()) == (24, 20)
+        and card_tl.y() + pane._card.height() <= (pane.height() - 20)
+        and save_tl.y() + pane._save_status.height() <= pane.height() - 20
+    )
+    report.check(
+        all_scroll,
+        "short window: every tab scrolls inside its card",
+        " "
+        + "; ".join(f"{k}: max={page_keys[k].verticalScrollBar().maximum()}" for k in page_keys),
+    )
+    report.check(
+        overflow_exact and no_hbar,
+        "overflow lives in the inner scroll only (exact max, no horizontal bar)",
+        " ".join(f"{k}: {page_keys[k].verticalScrollBar().maximum()}" for k in page_keys),
+    )
+    report.check(
+        card_stays,
+        "the card does not move or leave the window at a short height",
+        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
+        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
+    )
 
     pane.close()
     return report.finish()

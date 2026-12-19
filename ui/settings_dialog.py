@@ -23,8 +23,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QShowEvent
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -37,6 +36,7 @@ from PySide6.QtWidgets import (
     QLayout,
     QLineEdit,
     QListWidgetItem,
+    QScrollArea,
     QSizePolicy,
     QTableWidgetItem,
     QTabWidget,
@@ -60,6 +60,7 @@ from ui.dialogs import (
     show_warning,
 )
 from ui.i18n import t
+from ui.icons import set_item_icon
 from ui.support_bundle import set_last_identity, tilde_path
 from ui.theme import (
     FIELD_GAP,
@@ -120,6 +121,60 @@ def _hinted_field(*items: Any) -> QWidget:
     host = QWidget()
     host.setLayout(_field_stack(*items))
     return host
+
+
+def _make_section_frame(object_name: str) -> tuple[QFrame, QFormLayout]:
+    """Build a rounded settings section frame holding a form (dv-zif3).
+
+    Each content section inside the tabs gets its own card-like rounded
+    frame: the shared ``surface_frame`` sheet paints SURFACE_TINT on
+    BORDER_SUBTLE with the 8px radius. The form inside keeps the field
+    rhythm of the old single Connection form (12px label gap, growing
+    value column, forms top-aligned); the 10,8,10,8 inset matches the
+    metadata-section frames (ui/dataset/metadata_section.py).
+    """
+    frame = QFrame()
+    frame.setObjectName(object_name)
+    set_sheet(
+        frame,
+        "surface_frame",
+        "SURFACE_TINT",
+        "BORDER_SUBTLE",
+        selector=f"QFrame#{object_name}",
+    )
+    form = QFormLayout(frame)
+    form.setContentsMargins(10, 8, 10, 8)
+    form.setHorizontalSpacing(12)
+    form.setVerticalSpacing(FIELD_GAP)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
+    return frame, form
+
+
+def _make_tab_scroll(object_name: str) -> QScrollArea:
+    """Build the frameless scroll that owns one settings tab (dv-zif3).
+
+    The card is a fixed frame in the window; only the selected tab's
+    content scrolls, inside the card. One sheet carries the lane in the
+    card-surface colour (so the scrollbar reads as part of the card, not
+    page) and the viewport background, keeping the inner page off the
+    page colour (two set_sheet calls would drop the first, dv-f5yx).
+    """
+    scroll = QScrollArea()
+    scroll.setObjectName(object_name)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    set_sheet(
+        scroll,
+        "page_background_with_lane",
+        f"QScrollArea#{object_name}",
+        "SURFACE_CARD",
+    )
+    return scroll
 
 
 class _ShellWorker(QThread):
@@ -251,28 +306,26 @@ class SettingsPane(QWidget):
         self._tabs = tabs
         # The tab bar is hidden: the vertical navigation on the left is the
         # one tab strip (dv-mqts). The QTabWidget stays as the page host so
-        # the page widgets, the Extensions height sync and indexOf keep
-        # working unchanged.
+        # the page widgets and indexOf keep working unchanged.
         tabs.tabBar().hide()
 
         # Connection page: Dataverse form, Check connection, the Identity
-        # identity card, Workspace and Appearance sections.
+        # identity card, Workspace and Appearance sections. Each section is
+        # its own rounded frame (dv-zif3); the page is the inner widget of
+        # the tab's scroll area (built in the addTab section below).
         connection_page = QWidget()
         # Pages must fill the tab widget, not shrink to their content
         # (dv-ub0: the Extensions page was rendering 640x480 inside a
         # 1016x693 stack, clipping the table's last row).
         connection_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        form = QFormLayout(connection_page)
-        # One shared page inset on all four tabs (dv-yckw): the form adds
+        conn_lay = QVBoxLayout(connection_page)
+        # One shared page inset on all four tabs (dv-yckw): the page adds
         # the same all-side padding the other tabs' panes get.
-        form.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
-        form.setSpacing(FIELD_GAP)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(FIELD_GAP)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
+        conn_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
+        conn_lay.setSpacing(FIELD_GAP)
+
+        dataverse_frame, form = _make_section_frame("DataverseSection")
+        conn_lay.addWidget(dataverse_frame)
 
         # Field labels wear the LabelStrongSM token: small and semibold on
         # the primary text colour, so each label scans before its field.
@@ -367,21 +420,23 @@ class SettingsPane(QWidget):
         self.token_edit.textChanged.connect(self._on_token_changed)
         self.subtree_edit.textChanged.connect(lambda _t: self._clear_collection_role())
 
-        # Signed-in user (identity from GET /api/users/:me, collection
-        # role by matching that identifier in the alias assignments).
-        # Lives on the Connection page, directly under the connection row;
-        # field order is Display name, Identifier, Affiliation, Collection
-        # role (dv-yckw). The superuser row is gone.
+        # Identity section: signed-in user (identity from GET /api/users/:me,
+        # collection role by matching that identifier in the alias
+        # assignments). Lives on the Connection page, directly under the
+        # connection row; field order is Display name, Identifier,
+        # Affiliation, Collection role (dv-yckw). The superuser row is gone.
+        identity_frame, identity_form = _make_section_frame("IdentitySection")
+        conn_lay.addWidget(identity_frame)
         identity_heading = make_page_section_heading(t("settings.sections.identity"))
-        form.addRow(identity_heading)
+        identity_form.addRow(identity_heading)
         self._user_display = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.display")), self._user_display)
+        identity_form.addRow(make_field_label(t("settings.user.display")), self._user_display)
         self._user_identifier = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
+        identity_form.addRow(make_field_label(t("settings.user.identifier")), self._user_identifier)
         self._user_affil = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.affiliation")), self._user_affil)
+        identity_form.addRow(make_field_label(t("settings.user.affiliation")), self._user_affil)
         self._user_role = self._make_user_value()
-        form.addRow(make_field_label(t("settings.user.collection_role")), self._user_role)
+        identity_form.addRow(make_field_label(t("settings.user.collection_role")), self._user_role)
         self._user_status = QLabel("")
         self._user_status.setWordWrap(True)
         self._user_status.setObjectName("HintSM")
@@ -389,12 +444,14 @@ class SettingsPane(QWidget):
         # must run the full width instead of wrapping in the narrow
         # value column (2026-10-02 minor: the hint rendered as a
         # cramped block).
-        form.addRow(self._user_status)
+        identity_form.addRow(self._user_status)
 
         # Workspace section (mockup A order: Dataverse, Identity, Workspace,
         # Appearance). The field stacks its hint line at the shared hint gap.
+        workspace_frame, workspace_form = _make_section_frame("WorkspaceSection")
+        conn_lay.addWidget(workspace_frame)
         workspace_heading = make_page_section_heading(t("settings.sections.workspace"))
-        form.addRow(workspace_heading)
+        workspace_form.addRow(workspace_heading)
         ws_row = QHBoxLayout()
         ws_row.setContentsMargins(0, 0, 0, 0)
         ws_row.setSpacing(8)
@@ -412,7 +469,7 @@ class SettingsPane(QWidget):
         downloads_btn.setToolTip(t("settings.connection.open_downloads_tip"))
         downloads_btn.clicked.connect(self._open_downloads_folder)
         ws_row.addWidget(downloads_btn, 0)
-        form.addRow(
+        workspace_form.addRow(
             make_field_label(t("settings.fields.workspace")),
             _hinted_field(ws_row, make_caption_label(t("settings.connection.workspace_hint"))),
         )
@@ -442,7 +499,7 @@ class SettingsPane(QWidget):
             config_row.setContentsMargins(0, 0, 0, 0)
             config_row.addWidget(self._config_path_label, 1)
             config_row.addWidget(self._config_path_btn)
-            form.addRow(
+            workspace_form.addRow(
                 make_field_label(t("settings.fields.config_file")), _hinted_field(config_row)
             )
         except Exception:
@@ -451,8 +508,10 @@ class SettingsPane(QWidget):
         # Appearance section: a three-way segmented control (Light /
         # Dark / System). Selecting System stores "auto" (the config
         # already supports it; resolve at apply time).
+        appearance_frame, appearance_form = _make_section_frame("AppearanceSection")
+        conn_lay.addWidget(appearance_frame)
         appearance_heading = make_page_section_heading(t("settings.sections.appearance"))
-        form.addRow(appearance_heading)
+        appearance_form.addRow(appearance_heading)
         theme_row = QHBoxLayout()
         theme_row.setContentsMargins(0, 0, 0, 0)
         theme_row.setSpacing(4)
@@ -479,7 +538,7 @@ class SettingsPane(QWidget):
         theme_hint = make_caption_label(t("settings.appearance.theme_system_tip"))
         theme_hint.setContentsMargins(8, 0, 0, 0)
         theme_row.addWidget(theme_hint, 1)
-        form.addRow(make_field_label(t("settings.appearance.theme_label")), theme_row)
+        appearance_form.addRow(make_field_label(t("settings.appearance.theme_label")), theme_row)
         # Restore the stored mode from config (called from _load_from_config).
         self._apply_theme_buttons()
 
@@ -497,8 +556,23 @@ class SettingsPane(QWidget):
         ext_layout.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         ext_layout.setSpacing(FIELD_GAP)
 
-        # The page heading doubles as the banner row: Install-all homes here,
-        # above the table it acts on.
+        # Packages frame (rounded section, dv-zif3): the page heading
+        # doubles as the banner row — Install-all homes here, above the
+        # table it acts on. The frame holds the heading, the table and
+        # its summary line; the quiet footer stays on the page itself.
+        packages_frame = QFrame()
+        packages_frame.setObjectName("PackagesSection")
+        set_sheet(
+            packages_frame,
+            "surface_frame",
+            "SURFACE_TINT",
+            "BORDER_SUBTLE",
+            selector="QFrame#PackagesSection",
+        )
+        packages_lay = QVBoxLayout(packages_frame)
+        packages_lay.setContentsMargins(10, 8, 10, 8)
+        packages_lay.setSpacing(FIELD_GAP)
+        ext_layout.addWidget(packages_frame)
         heading_row = QHBoxLayout()
         heading_row.setContentsMargins(12, 0, 12, 0)
         heading_row.setSpacing(8)
@@ -512,7 +586,7 @@ class SettingsPane(QWidget):
         self._install_all_btn.clicked.connect(self._install_all)
         self._install_all_btn.setVisible(False)
         heading_row.addWidget(self._install_all_btn, 0)
-        ext_layout.addLayout(heading_row)
+        packages_lay.addLayout(heading_row)
 
         self._frozen_build = bool(getattr(sys, "frozen", False))
 
@@ -561,14 +635,29 @@ class SettingsPane(QWidget):
         self.ext_table.columns_fitted.connect(
             lambda table=self.ext_table: self._lock_content_columns(table)
         )
-        ext_layout.addWidget(self.ext_table, 1)
+        packages_lay.addWidget(self.ext_table, 1)
         # The packages summary lives in its own caption line under the
         # table (mockup C); _update_summary owns its text.
         self._packages_line = make_caption_label("")
         self._packages_line.setContentsMargins(12, 0, 12, 0)
-        ext_layout.addWidget(self._packages_line)
+        packages_lay.addWidget(self._packages_line)
 
-        ext_layout.addWidget(make_page_section_heading(t("settings.extensions.external_tools")))
+        # External tools frame (rounded section, dv-zif3): its own table,
+        # summary line and the static install hint.
+        tools_frame = QFrame()
+        tools_frame.setObjectName("ExternalToolsSection")
+        set_sheet(
+            tools_frame,
+            "surface_frame",
+            "SURFACE_TINT",
+            "BORDER_SUBTLE",
+            selector="QFrame#ExternalToolsSection",
+        )
+        tools_lay = QVBoxLayout(tools_frame)
+        tools_lay.setContentsMargins(10, 8, 10, 8)
+        tools_lay.setSpacing(FIELD_GAP)
+        ext_layout.addWidget(tools_frame)
+        tools_lay.addWidget(make_page_section_heading(t("settings.extensions.external_tools")))
         self.tools_table = _make_libs_table(
             [
                 t("settings.extensions.columns.tool"),
@@ -581,16 +670,16 @@ class SettingsPane(QWidget):
         self.tools_table.columns_fitted.connect(
             lambda table=self.tools_table: self._lock_content_columns(table)
         )
-        ext_layout.addWidget(self.tools_table, 0)
+        tools_lay.addWidget(self.tools_table, 0)
         self._tools_line = make_caption_label("")
         self._tools_line.setContentsMargins(12, 0, 12, 0)
-        ext_layout.addWidget(self._tools_line)
+        tools_lay.addWidget(self._tools_line)
         # Static install hint under the tools, visible while an external
         # binary is missing (mockup C).
         self._install_guidance = make_caption_label(t("settings.extensions.install_guidance"))
         self._install_guidance.setContentsMargins(12, 0, 12, 0)
         self._install_guidance.setVisible(False)
-        ext_layout.addWidget(self._install_guidance)
+        tools_lay.addWidget(self._install_guidance)
 
         bottom_row = QHBoxLayout()
         bottom_row.setContentsMargins(12, 0, 12, 0)
@@ -606,10 +695,13 @@ class SettingsPane(QWidget):
         refresh_ext_btn.clicked.connect(self._refresh_status)
         bottom_row.addWidget(refresh_ext_btn)
         ext_layout.addLayout(bottom_row)
-        tabs.addTab(connection_page, t("settings.tabs.connection"))
-        self._connection_page = connection_page
-        tabs.addTab(ext_tab, t("settings.tabs.libraries"))
-        self._ext_tab = ext_tab
+        # Connection and Libraries join the tab widget as scroll areas, not
+        # as bare pages (dv-zif3): the card is a fixed frame in the window,
+        # so only the selected tab's content scrolls, inside the card.
+        conn_scroll = _make_tab_scroll("ConnectionScroll")
+        conn_scroll.setWidget(connection_page)
+        ext_scroll = _make_tab_scroll("LibrariesScroll")
+        ext_scroll.setWidget(ext_tab)
 
         # Help and About are settings pages now, not separate top-level
         # destinations (dv-mqts): the same panes are hosted here. Tab order
@@ -628,8 +720,6 @@ class SettingsPane(QWidget):
         # The shared all-side page inset (dv-yckw), same as the other tabs.
         help_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         help_lay.addWidget(self._help_pane)
-        tabs.addTab(help_page, t("settings.tabs.help"))
-        self._help_page = help_page
 
         about_page = QWidget()
         about_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -637,25 +727,23 @@ class SettingsPane(QWidget):
         # The shared all-side page inset (dv-yckw), same as the other tabs.
         about_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
         about_lay.addWidget(self._about_pane)
-        tabs.addTab(about_page, t("settings.tabs.about"))
-        self._about_page = about_page
 
-        def _sync_ext_table_height(index: int) -> None:
-            """Only the visible Extensions tab claims the tall table."""
-            full = index == tabs.indexOf(ext_tab)
-            height = (
-                getattr(self, "_ext_full_height", 0)
-                if full
-                else getattr(self, "_ext_compact_height", 0)
-            )
-            if height:
-                self.ext_table.setMinimumHeight(height)
-            # The scroll wrapper sizes from our sizeHint: re-query it so a
-            # short page is not stuck with the tallest page's height.
-            self.updateGeometry()
+        # Help and About scroll in place too: their panes are the tallest
+        # pages (dv-mqts), and the fixed card frame must not grow with them.
+        help_scroll = _make_tab_scroll("HelpScroll")
+        help_scroll.setWidget(help_page)
+        about_scroll = _make_tab_scroll("AboutScroll")
+        about_scroll.setWidget(about_page)
 
-        tabs.currentChanged.connect(_sync_ext_table_height)
-        self._sync_ext_height = _sync_ext_table_height
+        tabs.addTab(conn_scroll, t("settings.tabs.connection"))
+        self._connection_page = conn_scroll
+        tabs.addTab(ext_scroll, t("settings.tabs.libraries"))
+        self._ext_tab = ext_scroll
+        # Nav order: connection, libraries, help, about (dv-mqts).
+        tabs.addTab(help_scroll, t("settings.tabs.help"))
+        self._help_page = help_scroll
+        tabs.addTab(about_scroll, t("settings.tabs.about"))
+        self._about_page = about_scroll
 
         # The card: a pale-blue header band over a white content surface,
         # the same shape as the "Draft response letter" card (dv-p2jr), with
@@ -751,6 +839,14 @@ class SettingsPane(QWidget):
         # Nav keys: connection / libraries / help / about. Legacy aliases
         # (general/extensions/diagnostics) map onto them.
         self._nav_keys = ["connection", "libraries", "help", "about"]
+        # Each entry wears a glyph on the default (current-text) colour, so
+        # the rail reads as destinations, not a bare list (dv-zif3).
+        _nav_glyphs = {
+            "connection": "network",
+            "libraries": "package",
+            "help": "circle-help",
+            "about": "info",
+        }
         for key, text in (
             ("connection", t("settings.tabs.connection")),
             ("libraries", t("settings.tabs.libraries")),
@@ -759,6 +855,7 @@ class SettingsPane(QWidget):
         ):
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, key)
+            set_item_icon(item, _nav_glyphs[key])
             nav.addItem(item)
         nav.currentRowChanged.connect(self._on_nav_row_changed)
         nav.setCurrentRow(0)
@@ -811,13 +908,6 @@ class SettingsPane(QWidget):
             page = self._page_for(keys[row])
             if page is not None:
                 self._tabs.setCurrentWidget(page)
-
-    def showEvent(self, event: QShowEvent) -> None:
-        """Re-apply the Extensions height once the pane is actually laid out."""
-        super().showEvent(event)
-        sync = getattr(self, "_sync_ext_height", None)
-        if sync is not None:
-            sync(self._tabs.currentIndex())
 
     def _start_probe_worker(self) -> None:
         """Resolve installed states/versions off the GUI thread (dv-sfkb)."""
@@ -930,30 +1020,6 @@ class SettingsPane(QWidget):
         from ui.links import DOCS_URL
 
         QDesktopServices.openUrl(QUrl.fromUserInput(DOCS_URL + "how-to/configure-instance"))
-
-    def sizeHint(self) -> QSize:
-        """Size to the current page, not the tallest tab.
-
-        A QStackedWidget reports the maximum page hint, which forced a
-        page-wide scrollbar on every page once the Connection page grew
-        (dv-9a40). QAbstractScrollArea reads this hint to decide whether
-        to scroll, so report current page + chrome instead.
-        """
-        hint = super().sizeHint()
-        tabs = getattr(self, "_tabs", None)
-        if tabs is None:
-            return hint
-        try:
-            heights = [tabs.widget(i).sizeHint().height() for i in range(tabs.count())]
-            if not heights:
-                return hint
-            chrome = hint.height() - max(heights)
-            current = tabs.currentIndex()
-            if 0 <= current < len(heights):
-                hint.setHeight(max(chrome + heights[current], 0))
-        except Exception:
-            return hint
-        return hint
 
     def reload(self) -> None:
         """Re-read config + extension state (called each time the pane opens)."""
@@ -1494,32 +1560,20 @@ class SettingsPane(QWidget):
         self.ext_table.fit_columns_to_content()
         self.tools_table.fit_columns_to_content()
         self._update_summary()
-        self._sync_extension_heights()
+        self._size_extension_tables()
 
-    def _sync_extension_heights(self) -> None:
-        """Size the Libraries tables so no row clips and other tabs stay compact.
+    def _size_extension_tables(self) -> None:
+        """Give the Libraries tables their full content height (dv-ub0).
 
-        dv-ub0: no row is clipped when the Libraries tab is open, but its
-        content height must not dictate the pane's height on other tabs —
-        that forced a page scrollbar and a blank strip (2026-11-25).
+        Each table must show every row - an internal scrollbar would clip
+        the per-row action buttons and the row separators. The Libraries
+        tab scrolls inside its own scroll area now (dv-zif3), so there is
+        no compact sibling tab to trade: the tables always claim their
+        full height and the scroll area owns the overflow.
         """
-        try:
-            header_h = self.ext_table.horizontalHeader().height() or 30
-            self._ext_full_height = header_h + self.ext_table.rowCount() * 44 + 2
-            self._ext_compact_height = header_h + 2 * 44
-            # The heights are known only now, so re-run the tab sync: the
-            # currentChanged handler fired before they existed (dv-lo3l).
-            sync = getattr(self, "_sync_ext_height", None)
-            if sync is not None:
-                sync(self._tabs.currentIndex())
-            else:
-                self.ext_table.setMinimumHeight(
-                    self._ext_full_height
-                    if self._tabs.currentIndex() == self._tabs.indexOf(self._ext_tab)
-                    else self._ext_compact_height
-                )
-        except Exception:
-            pass
+        for table in (self.ext_table, self.tools_table):
+            header_h = table.horizontalHeader().height() or 30
+            table.setMinimumHeight(header_h + table.rowCount() * 44 + 2)
 
     def _browse_tool(self, key: str) -> None:
         from PySide6.QtWidgets import QFileDialog as _QFileDialog
