@@ -660,6 +660,7 @@
       "move": "Move to new folder",
       "cancel": "Cancel",
       "close": "Close",
+      "running": "Transferring files…",
       "summary_heading": "The change finished with problems",
       "summary_counts": "{copied} copied, {renamed} renamed, {overwritten} overwritten, {skipped} skipped, {failed} failed.",
       "summary_failed_heading": "Failed files:",

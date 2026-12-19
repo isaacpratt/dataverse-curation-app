@@ -64,6 +64,14 @@ def _source(tmp_path: Path) -> Path:
     return src
 
 
+def _flush_deferred(qapp) -> None:
+    """Run posted DeferredDelete events (see _drain_events in conftest)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+
+
 # ------------------------------------------------------------------ dialog
 
 
@@ -276,6 +284,85 @@ def test_summary_text_reports_fatal_and_old_removed(qapp, tmp_path):
     text = summary_text(result)
     assert "Could not start: PermissionError: cannot create target" in text
     assert "The old folder was removed after verification." in text
+
+
+def test_wait_false_locks_choices_until_worker_lands(qapp, qtbot, tmp_path, monkeypatch):
+    """Copy/Move runs on a worker (dv-zj23).
+
+    While the transfer is in flight every choice (incl. Cancel) and the
+    collision row are locked, the footer shows a running caption, and a
+    failed run lands in the same inline summary as the synchronous path.
+    """
+    import threading
+
+    import ui.workspace_change_dialog as module
+    from ui.workspace_change_dialog import WorkspaceRelocationDialog
+
+    src = _source(tmp_path)
+    target = tmp_path / "new-ws"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def gated_failure(*_a, **_k):
+        entered.set()
+        release.wait(5.0)
+        return RelocationResult(
+            action=RelocationAction.COPY,
+            source=src,
+            target=target,
+            policy=CollisionPolicy.RENAME,
+            errors=("1 file(s) failed, so the old folder was kept.",),
+        )
+
+    monkeypatch.setattr(module, "run_relocation", gated_failure)
+    dlg = WorkspaceRelocationDialog(None, src, target)
+    outcome = dlg.choose(RelocationAction.COPY, wait=False)
+    assert entered.wait(2.0), "the worker thread must have started run_relocation"
+    # The transfer is still in flight: every action is locked, a running
+    # caption shows, and the returned outcome is the pre-transfer one.
+    for button in (dlg.keep_btn, dlg.copy_btn, dlg.move_btn, dlg.cancel_btn):
+        assert not button.isEnabled(), button.text()
+    assert not dlg.collision_row.isEnabled()
+    assert dlg._hint is not None, "a running caption must show in the footer"
+    assert not outcome.changed, "wait=False returns before the transfer lands"
+    # Let the worker finish and the queued signal arrive on the GUI thread.
+    release.set()
+    qtbot.waitUntil(lambda: dlg._worker is None and dlg._hint is None, timeout=5000)
+    assert not dlg.outcome.changed
+    assert dlg.outcome.result is not None
+    assert dlg.outcome.policy is CollisionPolicy.RENAME
+    assert not dlg.summary_label.isHidden()
+    assert "The change finished with problems" in dlg.summary_label.text()
+    assert dlg.cancel_btn.text() == "Close"
+    for button in (dlg.keep_btn, dlg.copy_btn, dlg.move_btn):
+        assert not button.isEnabled(), button.text()
+    dlg.deleteLater()
+
+
+def test_dialog_cycle_leaves_no_qdialog_children(qapp, tmp_path):
+    """An exec/close cycle frees the dialog (dv-kvjv).
+
+    No QDialog instance outlives the workspace-change modal.
+    """
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QDialog
+    from shiboken6 import isValid
+
+    from ui.workspace_change_dialog import WorkspaceRelocationDialog
+
+    dlg = WorkspaceRelocationDialog(None, _source(tmp_path), tmp_path / "new-ws")
+    QTimer.singleShot(0, lambda: dlg.choose(RelocationAction.KEEP))
+    dlg.exec()
+    assert dlg.outcome.changed
+    assert dlg._freed is True, "exec() end must schedule the free"
+    _flush_deferred(qapp)
+    assert not isValid(dlg), "the dialog must not survive its loop"
+    leftover = [
+        widget
+        for widget in QApplication.allWidgets()
+        if isinstance(widget, QDialog) and isValid(widget)
+    ]
+    assert leftover == [], f"no QDialog may outlive the cycle: {leftover}"
 
 
 # ----------------------------------------------------------- settings wiring

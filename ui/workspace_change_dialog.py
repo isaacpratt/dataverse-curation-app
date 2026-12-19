@@ -1,4 +1,4 @@
-"""Confirmation modal for changing the workspace folder (dv-9vd4).
+"""Confirmation modal for changing the workspace folder (dv-9vd4, dv-zj23).
 
 After the curator picks a new workspace folder in Settings, this dialog
 names both folders (with ``~`` shorthand) and offers three exact choices:
@@ -7,6 +7,14 @@ plus Cancel.  A risky target blocks or warns before anything switches, a
 collision policy (default: keep both) handles existing files at the
 destination, and any copy/move failure turns the same dialog into an
 inline summary (counts, failed files, reasons) instead of switching.
+
+The dialog renders through the shared ``AppDialog`` shell (dv-hb00), and
+since the dv-zj23 reskin Copy/Move run on a worker thread so a large
+transfer never freezes the GUI: the choice buttons disable while it runs,
+the footer shows a running caption (``run_relocation`` cannot report a
+copied/total count), and the result lands in the same inline-summary path
+as before.  ``choose(..., wait=True)`` stays synchronous for tests and
+embedders; the GUI buttons pass ``wait=False`` to run on the worker.
 """
 
 from __future__ import annotations
@@ -14,15 +22,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from curation.workspace import (
     DEFAULT_COLLISION_POLICY,
@@ -36,14 +38,10 @@ from curation.workspace import (
 from ui.i18n import t
 from ui.icons import icon_label
 from ui.support_bundle import tilde_path
-from ui.theme import (
-    STATE_ERROR_GRAPHIC,
-    STATE_WARNING_GRAPHIC,
-)
-from ui.widgets import make_action_button, make_caption_label, make_combo, make_field_label
+from ui.theme import STATE_ERROR_GRAPHIC, STATE_WARNING_GRAPHIC
+from ui.widgets import AppDialog, make_caption_label, make_combo, make_field_label
+from ui.workers import register_worker
 
-_PRIMARY_BUTTON = "PrimaryButton"
-_SECONDARY_BUTTON = "SecondaryButton"
 _MAX_LINES = 12
 
 
@@ -119,7 +117,48 @@ def summary_text(result: RelocationResult) -> str:
     return "\n".join(lines)
 
 
-class WorkspaceRelocationDialog(QDialog):
+class RelocationWorker(QThread):
+    """Run a copy/move off the GUI thread (dv-zj23).
+
+    Follows ``DownloadWorker``: registered with ``ui.workers`` so the
+    process can stop it at teardown, and ``run`` calls the module-level
+    ``run_relocation`` (the hook the tests monkeypatch).  The transfer
+    core lives in Qt-free ``curation.workspace``, so nothing here leans
+    on the GUI thread.
+    """
+
+    finished = Signal(object)
+
+    def __init__(
+        self,
+        source: Path,
+        target: Path,
+        action: RelocationAction,
+        policy: CollisionPolicy,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        register_worker(self)
+        self._source = Path(source)
+        self._target = Path(target)
+        self._action = action
+        self._policy = policy
+
+    def run(self) -> None:
+        try:
+            result = run_relocation(self._source, self._target, self._action, self._policy)
+        except Exception as exc:
+            result = RelocationResult(
+                action=self._action,
+                source=self._source,
+                target=self._target,
+                policy=self._policy,
+                fatal=f"{type(exc).__name__}: {exc}",
+            )
+        self.finished.emit(result)
+
+
+class WorkspaceRelocationDialog(AppDialog):
     """Ask Keep / Copy / Move for a workspace change; show failures inline."""
 
     def __init__(
@@ -129,47 +168,60 @@ class WorkspaceRelocationDialog(QDialog):
         target: Path,
         assessment: TargetAssessment | None = None,
     ) -> None:
-        super().__init__(parent)
         self._target = Path(target)
-        self.assessment = assessment or assess_target(Path(source), self._target)
+        assessment = assessment or assess_target(Path(source), self._target)
+        super().__init__(
+            parent,
+            title=t("settings.workspace_change.title"),
+            desc=t(
+                "settings.workspace_change.intro",
+                old=tilde_path(assessment.source),
+                new=tilde_path(assessment.target),
+            ),
+            width="wide",
+        )
+        self.setWindowTitle(t("settings.workspace_change.title"))
+        self.assessment = assessment
         self.outcome = WorkspaceChangeOutcome(
             action=None, policy=DEFAULT_COLLISION_POLICY, changed=False
         )
-        self.setWindowTitle(t("settings.workspace_change.title"))
-        self.setMinimumWidth(620)
-        layout = QVBoxLayout(self)
+        # The intro travels in the shell header, under the title.
+        self.intro_label = self.desc_label
+        self._worker: RelocationWorker | None = None
+        self._running_action: RelocationAction | None = None
+        self._running_policy: CollisionPolicy | None = None
+
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        self._build_header(layout)
+        self._build_icon(layout)
+        self._build_captions(layout)
         self._build_notes(layout)
         self._build_collision_row(layout)
         self._build_summary(layout)
-        self._build_buttons(layout)
+        self.set_body(body)
+
+        self._build_footer()
         self._apply_assessment()
 
     # ------------------------------------------------------------- building
-    def _build_header(self, layout: QVBoxLayout) -> None:
-        row = QHBoxLayout()
-        row.setSpacing(8)
+    def _build_icon(self, layout: QVBoxLayout) -> None:
+        """Lead with the same blocked/warning cue the old header had."""
         icon_name = "octagon-x" if self.assessment.blocked else "triangle-alert"
         color = STATE_ERROR_GRAPHIC if self.assessment.blocked else STATE_WARNING_GRAPHIC
         try:
-            row.addWidget(icon_label(icon_name, size=20, color=color))
+            glyph = icon_label(icon_name, size=18, color=color)
         except Exception:
-            pass
-        header = QLabel(f"<b>{t('settings.workspace_change.title')}</b>")
-        header.setTextFormat(Qt.TextFormat.RichText)
-        row.addWidget(header, 1)
-        layout.addLayout(row)
-        self.intro_label = _selectable(
-            QLabel(
-                t(
-                    "settings.workspace_change.intro",
-                    old=tilde_path(self.assessment.source),
-                    new=tilde_path(self.assessment.target),
-                )
-            )
-        )
-        layout.addWidget(self.intro_label)
+            glyph = None
+        if glyph is not None:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(glyph)
+            row.addStretch(1)
+            layout.addLayout(row)
+
+    def _build_captions(self, layout: QVBoxLayout) -> None:
         layout.addWidget(make_caption_label(t("settings.workspace_change.keep_caption")))
         layout.addWidget(make_caption_label(t("settings.workspace_change.copy_move_caption")))
         layout.addWidget(make_caption_label(t("settings.workspace_change.state_note")))
@@ -218,35 +270,33 @@ class WorkspaceRelocationDialog(QDialog):
         self.summary_label.hide()
         layout.addWidget(self.summary_label)
 
-    def _build_buttons(self, layout: QVBoxLayout) -> None:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.keep_btn = make_action_button(
-            t("settings.workspace_change.keep"), kind="secondary", size="sm"
+    def _choose_async(self, action: RelocationAction) -> None:
+        """Footer hook: run the choice on a worker (mypy-clean ``on_click``)."""
+        self.choose(action, wait=False)
+
+    def _build_footer(self) -> None:
+        # Secondary actions first, the primary (Copy) last, per the shell.
+        self.keep_btn = self.add_footer_action(
+            t("settings.workspace_change.keep"),
+            kind="secondary",
+            on_click=lambda: self._choose_async(RelocationAction.KEEP),
         )
-        self.copy_btn = make_action_button(
-            t("settings.workspace_change.copy"), kind="primary", size="sm"
+        self.move_btn = self.add_footer_action(
+            t("settings.workspace_change.move"),
+            kind="secondary",
+            on_click=lambda: self._choose_async(RelocationAction.MOVE),
         )
-        self.move_btn = make_action_button(
-            t("settings.workspace_change.move"), kind="secondary", size="sm"
+        self.cancel_btn = self.add_footer_action(
+            t("settings.workspace_change.cancel"),
+            kind="secondary",
+            default=True,
+            on_click=self.reject,
         )
-        self.cancel_btn = make_action_button(
-            t("settings.workspace_change.cancel"), kind="secondary", size="sm"
+        self.copy_btn = self.add_footer_action(
+            t("settings.workspace_change.copy"),
+            kind="primary",
+            on_click=lambda: self._choose_async(RelocationAction.COPY),
         )
-        self.copy_btn.setObjectName(_PRIMARY_BUTTON)
-        for button in (self.keep_btn, self.move_btn, self.cancel_btn):
-            button.setObjectName(_SECONDARY_BUTTON)
-        self.cancel_btn.setDefault(True)
-        self.keep_btn.clicked.connect(lambda _checked=False: self.choose(RelocationAction.KEEP))
-        self.copy_btn.clicked.connect(lambda _checked=False: self.choose(RelocationAction.COPY))
-        self.move_btn.clicked.connect(lambda _checked=False: self.choose(RelocationAction.MOVE))
-        self.cancel_btn.clicked.connect(lambda _checked=False: self.reject())
-        row.addWidget(self.keep_btn)
-        row.addWidget(self.copy_btn)
-        row.addWidget(self.move_btn)
-        row.addStretch(1)
-        row.addWidget(self.cancel_btn)
-        layout.addLayout(row)
 
     def _apply_assessment(self) -> None:
         assessment = self.assessment
@@ -283,8 +333,15 @@ class WorkspaceRelocationDialog(QDialog):
         except ValueError:
             return DEFAULT_COLLISION_POLICY
 
-    def choose(self, action: RelocationAction) -> WorkspaceChangeOutcome:
-        """Apply one of the three choices (called by buttons and tests)."""
+    def choose(self, action: RelocationAction, *, wait: bool = True) -> WorkspaceChangeOutcome:
+        """Apply one of the three choices (called by buttons and tests).
+
+        ``wait`` keeps the transfer on the calling thread and returns the
+        finished outcome in the same call — how the tests drive the
+        dialog.  The GUI buttons pass ``wait=False`` so Copy/Move run on a
+        worker and this returns while the transfer is still running, with
+        the result arriving on :meth:`_on_transfer_done`.
+        """
         policy = self.selected_policy()
         if action is RelocationAction.KEEP:
             self.outcome = WorkspaceChangeOutcome(action=action, policy=policy, changed=True)
@@ -292,23 +349,81 @@ class WorkspaceRelocationDialog(QDialog):
             return self.outcome
         if self.assessment.blocked or not self.assessment.can_copy:
             return self.outcome
-        app = QApplication.instance()
-        waiting = isinstance(app, QApplication)
-        if waiting:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
+        if wait:
             result = run_relocation(self.assessment.source, self.assessment.target, action, policy)
-        finally:
-            if waiting:
-                QApplication.restoreOverrideCursor()
-        self.outcome = WorkspaceChangeOutcome(
-            action=action, policy=policy, result=result, changed=result.ok
+            return self._finish_transfer(action, policy, result)
+        return self._begin_transfer(action, policy)
+
+    def _begin_transfer(
+        self, action: RelocationAction, policy: CollisionPolicy
+    ) -> WorkspaceChangeOutcome:
+        """Start Copy/Move on a worker; the choice row locks until it lands."""
+        self._running_action = action
+        self._running_policy = policy
+        self._set_running(True)
+        worker = RelocationWorker(
+            self.assessment.source, self.assessment.target, action, policy, self
         )
+        worker.finished.connect(self._on_transfer_done)
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
+        return self.outcome
+
+    def _finish_transfer(
+        self,
+        action: RelocationAction | None,
+        policy: CollisionPolicy | None,
+        result: RelocationResult,
+    ) -> WorkspaceChangeOutcome:
+        """Apply a finished transfer: outcome, then accept or show summary."""
+        outcome = WorkspaceChangeOutcome(
+            action=action,
+            policy=policy or DEFAULT_COLLISION_POLICY,
+            result=result,
+            changed=result.ok,
+        )
+        self.outcome = outcome
         if result.ok:
             self.accept()
         else:
             self.show_summary(result)
-        return self.outcome
+        return outcome
+
+    def _on_transfer_done(self, result: RelocationResult) -> None:
+        """Unlock the dialog and apply the finished outcome."""
+        action = self._running_action
+        policy = self._running_policy
+        self._worker = None
+        self._set_running(False)
+        self._finish_transfer(action, policy, result)
+
+    def _set_running(self, running: bool) -> None:
+        """Lock/unlock every action while a transfer is in flight."""
+        for button in (self.keep_btn, self.copy_btn, self.move_btn, self.cancel_btn):
+            button.setEnabled(not running)
+        self.collision_row.setEnabled(not running)
+        if running:
+            self.set_footer_hint(t("settings.workspace_change.running"))
+        elif self._hint is not None:
+            self._hint.deleteLater()
+            self._hint = None
+
+    def _running(self) -> bool:
+        worker = self._worker
+        return worker is not None and worker.isRunning()
+
+    def reject(self) -> None:
+        """No dismissal while a transfer runs — let it finish, then close."""
+        if self._running():
+            return
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._running():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def show_summary(self, result: RelocationResult) -> None:
         """Fill the inline failure summary and lock the dialog to Close."""
