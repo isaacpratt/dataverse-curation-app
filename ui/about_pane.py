@@ -201,11 +201,12 @@ class AboutPane(TimerOwnerMixin, QWidget):
             bundle = build_support_bundle(None)
         except Exception:
             bundle = ""
-        if bundle:
-            try:
-                QGuiApplication.clipboard().setText(bundle)
-            except Exception:
-                pass
+        if not bundle:
+            return
+        try:
+            QGuiApplication.clipboard().setText(bundle)
+        except Exception:
+            return
         original = t("help.support_bundle")
         self._bundle_button.setText(t("help.support_copied"))
         self._owned_timer(1500, lambda: self._restore_bundle_button(original))

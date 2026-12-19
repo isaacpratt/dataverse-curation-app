@@ -91,6 +91,27 @@ def test_support_bundle_button_copies_a_token_free_bundle(win, monkeypatch):
         win._show_dashboard()
 
 
+def test_support_bundle_button_does_not_claim_copied_on_empty_bundle(win, monkeypatch):
+    """An empty bundle (a failed build) must not flash a false 'Copied' (audit)."""
+    win._show_help()
+    try:
+        pane = win._ensure_help()
+        touched: list[str] = []
+        monkeypatch.setattr(
+            QGuiApplication, "clipboard", lambda: type("CB", (), {"setText": touched.append})()
+        )
+        buttons = _buttons(pane)
+        monkeypatch.setattr(
+            "ui.help_page.build_support_bundle",
+            lambda config=None, **kwargs: "",
+        )
+        buttons[t("help.support_bundle")].click()
+        assert touched == []
+        assert buttons[t("help.support_bundle")].text() == t("help.support_bundle")
+    finally:
+        win._show_dashboard()
+
+
 def test_help_pane_renders_the_live_shortcut_map(win):
     """The map on the Help page lists every chorded command, from the live registry."""
     win._show_help()
