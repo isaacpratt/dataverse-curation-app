@@ -781,6 +781,7 @@
     "content_item_tip": "Pattern: {pattern}\nMatch: {match}\n{template}",
     "rule_dialog": {
       "title": "Content rule",
+      "desc": "Add a text-search rule the review applies to filenames, metadata or file contents.",
       "label_placeholder": "e.g. README file",
       "label": "Label:",
       "level": "Level:",
