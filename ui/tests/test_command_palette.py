@@ -444,3 +444,75 @@ def test_palette_object_names_resolve_to_sheet_rules():
     sheet = theme.palette_qss()
     unresolved = [name for name in sorted(set(names)) if f"#{name}" not in sheet]
     assert not unresolved, f"object names with no sheet rule: {unresolved}"
+
+
+def _close_and_drain(widget, qapp) -> None:
+    """Close a self-deleting dialog and let its deferred destruction land."""
+    widget.close()
+    for _ in range(4):
+        qapp.processEvents()
+
+
+def test_double_open_raises_the_same_palette(win, qapp):
+    """Calling the palette open twice must not stack a second window (dv-4w4g).
+
+    The window keeps one palette reference: a repeat open brings the open
+    palette to the front instead of building a fresh dialog over it, so
+    Ctrl+K held down can never pile up copies of the same surface.
+    """
+    win.open_command_palette()
+    qapp.processEvents()
+    first = win._palette
+    assert first is not None
+    win.open_command_palette()
+    qapp.processEvents()
+    assert win._palette is first, "a second open must reuse the open palette"
+    assert first.isVisible()
+    _close_and_drain(first, qapp)
+
+
+def test_palette_close_forgets_the_window(win, qapp):
+    """A closed palette leaves no top-level window and no stale ref (dv-4w4g).
+
+    WA_DeleteOnClose plus the window's identity-guarded destroyed hook mean
+    a closed palette is gone the next time the app asks for one: no leaked
+    top-level dialog, and ``win._palette`` nulled so the next open builds a
+    clean replacement.
+    """
+    baseline = len(qapp.topLevelWidgets())
+    win.open_command_palette()
+    qapp.processEvents()
+    palette = win._palette
+    assert palette is not None
+    assert palette.isVisible()
+    assert len(qapp.topLevelWidgets()) == baseline + 1
+    _close_and_drain(palette, qapp)
+    assert win._palette is None, "the window must forget the closed palette"
+    assert len(qapp.topLevelWidgets()) == baseline
+
+
+def test_double_open_raises_the_same_overlay(win, qapp):
+    """? held down must reuse the open map, not stack a second one (dv-4w4g)."""
+    win.show_shortcut_overlay()
+    qapp.processEvents()
+    first = win._shortcuts_overlay
+    assert first is not None
+    win.show_shortcut_overlay()
+    qapp.processEvents()
+    assert win._shortcuts_overlay is first, "a second open must reuse the open map"
+    assert first.isVisible()
+    _close_and_drain(first, qapp)
+
+
+def test_overlay_close_forgets_the_window(win, qapp):
+    """A closed map leaves no top-level window and no stale ref (dv-4w4g)."""
+    baseline = len(qapp.topLevelWidgets())
+    win.show_shortcut_overlay()
+    qapp.processEvents()
+    overlay = win._shortcuts_overlay
+    assert overlay is not None
+    assert overlay.isVisible()
+    assert len(qapp.topLevelWidgets()) == baseline + 1
+    _close_and_drain(overlay, qapp)
+    assert win._shortcuts_overlay is None, "the window must forget the closed map"
+    assert len(qapp.topLevelWidgets()) == baseline

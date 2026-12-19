@@ -3010,6 +3010,53 @@ def make_dialog_close_mark(
     return btn
 
 
+def make_dialog_surface(
+    parent: QWidget | None = None,
+) -> tuple[QFrame, QVBoxLayout]:
+    """Build the dialog surface: rounded fill, hairline and elevation.
+
+    One surface for every dialog - the modal shell and the non-modal
+    palette and shortcut map - so they all wear the same
+    DIALOG_SURFACE/DIALOG_BORDER face and the shared elevator. The empty
+    0-margin layout is the recipe's skeleton: header, body and footer go
+    into it in order.
+    """
+    surface = QFrame(parent)
+    surface.setObjectName("DialogSurface")
+    set_sheet(surface, "dialog_frame")
+    apply_elevation(surface)
+    layout = QVBoxLayout(surface)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    return surface, layout
+
+
+def make_dialog_footer(
+    parent: QWidget | None = None,
+) -> tuple[QFrame, QHBoxLayout]:
+    """Build the dialog footer: tinted band with a top hairline.
+
+    The band is the recipe's footer (``DIALOG_FOOTER`` fill over
+    ``DIALOG_BORDER``), and the 16/12 margins with 8px spacing are its
+    rhythm: both the modal shell's actions and the palette's hint sit on
+    the same line.
+    """
+    footer = QFrame(parent)
+    footer.setObjectName("DialogFooter")
+    set_sheet(
+        footer,
+        "band",
+        "DIALOG_FOOTER",
+        "DIALOG_BORDER",
+        edge="top",
+        selector="#DialogFooter",
+    )
+    layout = QHBoxLayout(footer)
+    layout.setContentsMargins(16, 12, 16, 12)
+    layout.setSpacing(8)
+    return footer, layout
+
+
 class _DialogScrim(QFrame):
     """The full-rect dim layer behind a dialog, and its backdrop clicks.
 
@@ -3106,13 +3153,7 @@ class AppDialog(QDialog):
         stack.addWidget(self.scrim)
 
         # ---- the surface: rounded fill, hairline and elevation ----
-        self.surface = QFrame(self.scrim)
-        self.surface.setObjectName("DialogSurface")
-        set_sheet(self.surface, "dialog_frame")
-        apply_elevation(self.surface)
-        surface_layout = QVBoxLayout(self.surface)
-        surface_layout.setContentsMargins(0, 0, 0, 0)
-        surface_layout.setSpacing(0)
+        self.surface, surface_layout = make_dialog_surface(self.scrim)
 
         # ---- header: title over description; the right gutter gives the
         #      close mark 24px of room, or shrinks to the body margin ----
@@ -3139,19 +3180,7 @@ class AppDialog(QDialog):
         surface_layout.addWidget(self.body, 1)
 
         # ---- footer: tinted band with a top hairline ----
-        self.footer = QFrame(self.surface)
-        self.footer.setObjectName("DialogFooter")
-        set_sheet(
-            self.footer,
-            "band",
-            "DIALOG_FOOTER",
-            "DIALOG_BORDER",
-            edge="top",
-            selector="#DialogFooter",
-        )
-        self._footer_layout = QHBoxLayout(self.footer)
-        self._footer_layout.setContentsMargins(16, 12, 16, 12)
-        self._footer_layout.setSpacing(8)
+        self.footer, self._footer_layout = make_dialog_footer(self.surface)
         self._footer_layout.addStretch(1)
         self._hint: QLabel | None = None
         surface_layout.addWidget(self.footer)

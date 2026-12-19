@@ -83,6 +83,59 @@ def check_heading_ink(palette: CommandPalette, report: Report) -> None:
     )
 
 
+def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: str) -> None:
+    """Check the palette wears the shared dialog chrome, with no scrim (dv-4w4g).
+
+    The card is the kit's ``DialogSurface``/``DialogFooter`` on
+    DIALOG_SURFACE/DIALOG_BORDER/DIALOG_FOOTER read per theme, so a live
+    switch repaints the card in place; the top hairline and the footer
+    band are checked as painted pixels, not just as stylesheet text. A
+    leftover ``DialogOverlay`` would mean a modal dim over the app, which
+    the non-modal palette must never have.
+    """
+    from PySide6.QtWidgets import QFrame as _QFrame
+
+    from ui import theme as _theme
+
+    surface = palette.findChild(_QFrame, "DialogSurface")
+    footer = palette.findChild(_QFrame, "DialogFooter")
+    failures: list[str] = []
+    if surface is None:
+        failures.append("no DialogSurface card")
+    else:
+        sheet = surface.styleSheet().lower()
+        fill = _theme.role("DIALOG_SURFACE", theme_name).lower()
+        edge = _theme.role("DIALOG_BORDER", theme_name).lower()
+        if fill not in sheet:
+            failures.append(f"surface fill {fill} missing")
+        if edge not in sheet:
+            failures.append(f"hairline {edge} missing")
+        img = surface.grab().toImage()
+        top = img.pixelColor(surface.width() // 2, 0).name().lower()
+        if top != edge:
+            failures.append(f"top hairline paints {top} not {edge}")
+    if footer is None:
+        failures.append("no dialog footer band")
+    else:
+        foot = _theme.role("DIALOG_FOOTER", theme_name).lower()
+        img = footer.grab().toImage()
+        mid = img.pixelColor(footer.width() // 2, footer.height() // 2).name().lower()
+        if mid != foot:
+            failures.append(f"footer paints {mid} not {foot}")
+    if palette.findChild(_QFrame, "DialogOverlay") is not None:
+        failures.append("a DialogOverlay scrim dims the app behind the palette")
+    report.check(
+        not failures,
+        f"the palette wears the dialog chrome ({theme_name})",
+        ", ".join(failures[:4]),
+    )
+
+
+def _pump(app, rounds: int = 8) -> None:
+    for _ in range(rounds):
+        app.processEvents()
+
+
 def main() -> int:
     app, cfg = boot()
     from PySide6.QtWidgets import QLabel
@@ -95,6 +148,9 @@ def main() -> int:
     window.show()
     for _ in range(10):
         app.processEvents()
+    # How many top-level windows the app owns with nothing open; after the
+    # palette and map are closed it must be back to this (dv-4w4g).
+    baseline_windows = len(app.topLevelWidgets())
 
     registry = window.command_registry()
     report.check(
@@ -118,6 +174,21 @@ def main() -> int:
     report.check(bool(rows), "the palette lists commands", f"{len(rows)} rows")
     chords = {command.shortcut for command in rows if command.shortcut}
     report.check(bool(chords), "the rows show their chords", f"{len(chords)} chords")
+
+    # The palette wears the shared dialog chrome, repainted in place by a
+    # live theme switch, with no modal scrim behind it (dv-4w4g).
+    from ui import theme as _theme
+
+    _pump(app, 4)
+    check_palette_chrome(palette, report, "light")
+    _theme.set_active_theme("dark")
+    _theme.apply_theme(app, "dark", retheme=True)
+    _pump(app, 8)
+    check_palette_chrome(palette, report, "dark")
+    _theme.set_active_theme("light")
+    _theme.apply_theme(app, "light", retheme=True)
+    _pump(app, 8)
+    check_palette_chrome(palette, report, "light")
 
     # Group headings are theme-role ink on a real palette (dv-6mzn).
     check_heading_ink(palette, report)
@@ -212,8 +283,17 @@ def main() -> int:
 
     overlay.close()
     window.close()
-    for _ in range(4):
+    for _ in range(6):
         app.processEvents()
+    # A closed palette or overlay must not linger as a top-level window:
+    # WA_DeleteOnClose plus the window's singleton guard drops them
+    # before the next open builds a fresh one (dv-4w4g).
+    remaining = len(app.topLevelWidgets())
+    report.check(
+        remaining == baseline_windows,
+        "no palette or map widget leaks behind after close",
+        f"{remaining} top-level widgets",
+    )
     return report.finish()
 
 

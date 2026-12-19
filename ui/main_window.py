@@ -456,6 +456,11 @@ class MainWindow(QMainWindow):
         self._open_pids: list[tuple[str, str]] = []
         # One restore attempt per window (dv-y9ev).
         self._last_view_restored = False
+        # One palette and one shortcut map at a time (dv-4w4g): the refs are
+        # nulled when the widget is destroyed, so reopening always builds a
+        # fresh dialog instead of stacking another on top.
+        self._palette: QWidget | None = None
+        self._shortcuts_overlay: QWidget | None = None
         self.setWindowTitle(t("main.window_title"))
         # Window-level icon so the Windows taskbar always shows the 16x16
         # mark (main.py also sets it on QApplication; dialogs inherit).
@@ -860,8 +865,19 @@ class MainWindow(QMainWindow):
         return _open
 
     def open_command_palette(self) -> None:
-        """Show the searchable action list (Ctrl+K)."""
+        """Show the searchable action list (Ctrl+K), one at a time (dv-4w4g)."""
         from ui.command_palette import build_command_palette
+
+        existing = self._palette
+        if existing is not None and existing.isVisible():
+            # Already open: bring it to the front rather than stacking a
+            # second palette on top of the first.
+            existing.raise_()
+            existing.activateWindow()
+            return
+        if existing is not None:
+            existing.close()
+            existing.deleteLater()
 
         # Activation goes through _run_command - the one path the app and
         # the tests share. Keep a reference so the dialog (and its registry)
@@ -870,15 +886,41 @@ class MainWindow(QMainWindow):
             self.command_registry(), self, on_activate=self._run_command
         )
         self._palette = palette
+        # Null the ref when the widget is destroyed, so a later open always
+        # builds fresh. Identity-guarded: a destroyed signal from a replaced
+        # palette can arrive after the new one was assigned (dv-4w4g).
+        palette.destroyed.connect(lambda *_a, w=palette: self._drop_palette(w))
         palette.show()
 
+    def _drop_palette(self, widget: QWidget) -> None:
+        """Forget a destroyed palette reference (identity-guarded, dv-4w4g)."""
+        if self._palette is widget:
+            self._palette = None
+
     def show_shortcut_overlay(self) -> None:
-        """Show the shortcut map (?) - the palette's own list of chords."""
+        """Show the shortcut map (?), one at a time (dv-4w4g)."""
         from ui.command_palette import build_shortcut_overlay
+
+        existing = self._shortcuts_overlay
+        if existing is not None and existing.isVisible():
+            existing.raise_()
+            existing.activateWindow()
+            return
+        if existing is not None:
+            existing.close()
+            existing.deleteLater()
 
         overlay = build_shortcut_overlay(self.command_registry(), self)
         self._shortcuts_overlay = overlay
+        # Same single-instance discipline as the palette: null the ref on
+        # destroy so the next open builds fresh (dv-4w4g).
+        overlay.destroyed.connect(lambda *_a, w=overlay: self._drop_overlay(w))
         overlay.show()
+
+    def _drop_overlay(self, widget: QWidget) -> None:
+        """Forget a destroyed overlay reference (identity-guarded, dv-4w4g)."""
+        if self._shortcuts_overlay is widget:
+            self._shortcuts_overlay = None
 
     def _run_command(self, command_id: str) -> None:
         """Run one palette entry through the registry it came from.

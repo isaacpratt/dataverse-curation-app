@@ -84,7 +84,7 @@ exists, so the first stylesheet and the first font lookup are covered:
   probe that provoked an unclassified message fails.
 - The handler echoes each one as `UNEXPECTED Qt message: …` on stderr, and
   `run_all.py` repeats them under a `WARNING` heading in its summary.
-- Two messages are allowlisted in `_common.ALLOWED_MESSAGES`, because they
+- Three messages are allowlisted in `_common.ALLOWED_MESSAGES`, because they
   come from the environment and not from this app:
   - `QFontDatabase: Cannot find font directory` — the offscreen plugin has
     no fontconfig. `configure_fonts()` points `QT_QPA_FONTDIR` at the
@@ -92,7 +92,11 @@ exists, so the first stylesheet and the first font lookup are covered:
     metrics. (`ui/tests/conftest.py` does the same for pytest.)
   - `This plugin does not support propagateSizeHints()` — the offscreen
     plugin cannot ask a window manager about a fixed size.
-- Anything else fails. Adding a third pattern is a decision with a reason
+  - `This plugin does not support raise()` — the offscreen plugin cannot
+    raise a window, which a repeat Ctrl+K (fronting the already-open
+    palette) does. `pyproject.toml`'s `qt_log_ignore` carries the same
+    pattern (dv-bjj).
+- Anything else fails. Adding a fourth pattern is a decision with a reason
   recorded next to it, never a way to quiet a run.
 
 `probe_qt_warnings.py` proves the gate end to end: it checks the classifier,
@@ -102,7 +106,7 @@ then checks the badge path that lost its face and that a real badge sheet is
 one balanced rule.
 
 The same rule runs in `pytest`: `pyproject.toml` sets
-`qt_log_level_fail = "WARNING"` with the same two `qt_log_ignore` patterns,
+`qt_log_level_fail = "WARNING"` with the same three `qt_log_ignore` patterns,
 so a test that emits any other Qt message fails where it happened.
 `ui/tests/test_kit_stylesheets.py` is the companion static check — every
 sheet builder in `ui/theme.py` and the kit's chrome is built with each

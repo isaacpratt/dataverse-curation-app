@@ -7,8 +7,10 @@ Two views over one :class:`ui.commands.CommandRegistry`:
 - ``ShortcutOverlay`` - ``?``, the same actions grouped and listed with
   their chords, so the map and the palette can never disagree.
 
-Both are plain dialogs built from the shared kit, so a live theme switch
-and the focus ring behave like every other surface.
+Both are non-modal overlays built on the shared dialog chrome (surface,
+border, radius and elevation from the kit, dv-4w4g): no scrim, no focus
+trap - Esc closes, and the palette's search keeps focus on open. A live
+theme switch and the focus ring behave like every other surface.
 """
 
 from __future__ import annotations
@@ -31,7 +33,15 @@ from PySide6.QtWidgets import (
 from ui.commands import Command, CommandRegistry
 from ui.i18n import t
 from ui.theme import FIELD_GAP
-from ui.widgets import make_caption_label, make_list, make_search_field
+from ui.widgets import (
+    make_caption_label,
+    make_dialog_close_mark,
+    make_dialog_footer,
+    make_dialog_surface,
+    make_dialog_title,
+    make_list,
+    make_search_field,
+)
 
 #: One row height, shared by the group headings and the command rows.
 _ROW_HEIGHT = 30
@@ -76,21 +86,52 @@ class CommandPalette(QDialog):
         self.setWindowTitle(t("command.palette.title"))
         self.setMinimumWidth(560)
         self.setModal(False)
+        # The same frameless, translucent stage as the modal shell - but
+        # non-modal: no scrim, no focus trap. Esc closes, the search keeps
+        # focus on open, and WA_DeleteOnClose lets the host's singleton
+        # guard build a clean replacement every time (dv-4w4g).
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 10)
-        outer.setSpacing(8)
+        stack = QVBoxLayout(self)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(0)
+        self.surface, surface_layout = make_dialog_surface(self)
 
-        self._search = make_search_field(t("command.palette.placeholder"), self)
+        # ---- header: dialog title over the search field; the 56px right
+        #      gutter gives the close mark its room ----
+        header = QWidget(self.surface)
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(24, 22, 56, 6)
+        header_layout.setSpacing(6)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        title_row.addWidget(make_dialog_title(t("command.palette.title")), 1)
+        close_mark = make_dialog_close_mark(
+            accessible_name=t("dialogs.close"),
+            tip=t("dialogs.close_tip"),
+            parent=header,
+        )
+        close_mark.clicked.connect(self.reject)
+        title_row.addWidget(close_mark, 0)
+        header_layout.addLayout(title_row)
+
+        self._search = make_search_field(t("command.palette.placeholder"), parent=header)
         self._search.setMinimumWidth(0)
-        outer.addWidget(self._search)
+        header_layout.addWidget(self._search)
+        surface_layout.addWidget(header)
 
         self._list: QListWidget = make_list(parent=self)
         self._list.setMinimumHeight(220)
-        outer.addWidget(self._list, 1)
+        surface_layout.addWidget(self._list, 1)
 
+        self._footer, footer_layout = make_dialog_footer(self.surface)
         self._hint = make_caption_label(t("command.palette.hint"))
-        outer.addWidget(self._hint)
+        footer_layout.addWidget(self._hint)
+        footer_layout.addStretch(1)
+        surface_layout.addWidget(self._footer)
 
         self._search.installEventFilter(self)
         self._search.textChanged.connect(self._refilter)
@@ -247,17 +288,43 @@ class ShortcutOverlay(QDialog):
         super().__init__(parent)
         self.setWindowTitle(t("command.shortcuts.title"))
         self.setMinimumWidth(460)
+        self.setModal(False)
+        # Same frameless, translucent, self-deleting stage as the palette,
+        # so the host's singleton guard can rebuild it cleanly (dv-4w4g).
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 12)
-        outer.setSpacing(10)
+        stack = QVBoxLayout(self)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(0)
+        self.surface, surface_layout = make_dialog_surface(self)
 
-        heading = QLabel(t("command.shortcuts.title"))
-        heading.setObjectName("HeadlineLG")
-        outer.addWidget(heading)
+        # ---- header: the same dialog-title row as the palette ----
+        header = QWidget(self.surface)
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(24, 22, 56, 6)
+        header_layout.setSpacing(6)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        title_row.addWidget(make_dialog_title(t("command.shortcuts.title")), 1)
+        close_mark = make_dialog_close_mark(
+            accessible_name=t("dialogs.close"),
+            tip=t("dialogs.close_tip"),
+            parent=header,
+        )
+        close_mark.clicked.connect(self.reject)
+        title_row.addWidget(close_mark, 0)
+        header_layout.addLayout(title_row)
+        surface_layout.addWidget(header)
 
-        outer.addWidget(build_shortcut_grid(registry, self))
-        outer.addWidget(make_caption_label(t("command.shortcuts.hint")))
+        surface_layout.addWidget(build_shortcut_grid(registry, self), 1)
+
+        self._footer, footer_layout = make_dialog_footer(self.surface)
+        footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint")))
+        footer_layout.addStretch(1)
+        surface_layout.addWidget(self._footer)
 
 
 def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None) -> QWidget:
