@@ -245,9 +245,13 @@ def confirm(parent: QWidget | None, title: str, text: str, *, confirm_label: str
     )
     dlg.set_body(label)
     # The safe answer is the default: the safe answer is one keystroke away,
-    # and the affirmative wears the destructive face, last.
-    dlg.add_footer_action(t("common.cancel"), kind="secondary", default=True)
-    dlg.add_footer_action(confirm_label, dangerous=True)
+    # and the affirmative wears the destructive face, last. Both actions
+    # must close the dialog: the shell never dismisses on its own, so each
+    # button connects its owner close (reject for the safe answer, accept
+    # for the destructive affirmative) or a mouse click would leave the
+    # dialog open and confirm() could never return True (dv-aljl).
+    dlg.add_footer_action(t("common.cancel"), kind="secondary", default=True, on_click=dlg.reject)
+    dlg.add_footer_action(confirm_label, dangerous=True, on_click=dlg.accept)
     return dlg.exec() == QDialog.DialogCode.Accepted
 
 

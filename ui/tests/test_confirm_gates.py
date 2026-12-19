@@ -14,8 +14,9 @@ Both ask first, and the dialog's safe answer is the default (No).
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QDialog, QPushButton, QWidget
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QWidget
 
 from ui.i18n import t
 
@@ -158,6 +159,123 @@ def test_confirm_dialog_defaults_to_no_and_is_themed(qapp, monkeypatch):
     assert theme.role("STATE_ERROR_BG", theme.ACTIVE_THEME) in yes_btn.styleSheet(), (
         "the affirmative button must wear the destructive sheet"
     )
+
+
+def _running_confirm() -> Any:
+    """Return the AppDialog confirm() is currently driving through exec().
+
+    The shell never closes on its own, so these tests drive the real
+    modal loop and press the actual footer buttons (no exec monkeypatch):
+    the click-to-dismiss contract is exactly what dv-aljl broke.
+    """
+    from ui.widgets import AppDialog
+
+    dlg = QApplication.activeModalWidget()
+    assert isinstance(dlg, AppDialog), "confirm() must be running a modal AppDialog"
+    return dlg
+
+
+def _confirm_buttons(dlg: Any) -> tuple[QPushButton, QPushButton]:
+    """Return (safe answer, destructive affirmative) in footer call order."""
+    buttons = dlg.footer.findChildren(QPushButton)
+    assert [b.text() for b in buttons] == [
+        t("common.cancel"),
+        t("common.delete"),
+    ], "footer must read safe secondary first, destructive primary last"
+    return buttons[0], buttons[1]
+
+
+def test_clicking_the_affirmative_closes_the_dialog_and_confirms(qapp):
+    """A real mouse click on the destructive action dismisses and returns True."""
+    from ui.dialogs import confirm
+
+    results: list[bool] = []
+
+    def _drive() -> None:
+        dlg = _running_confirm()
+        for _ in range(3):
+            qapp.processEvents()
+        _, yes_btn = _confirm_buttons(dlg)
+        assert yes_btn.isVisible(), "the affirmative must be on screen to click"
+        QTest.mouseClick(yes_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+
+    QTimer.singleShot(0, _drive)
+    results.append(confirm(None, "Delete this?", "Body"))
+    assert results == [True], "the affirmative click must make confirm() return True"
+
+
+def test_clicking_cancel_closes_the_dialog_and_rejects(qapp):
+    """A real mouse click on the safe action dismisses and returns False."""
+    from ui.dialogs import confirm
+
+    results: list[bool] = []
+
+    def _drive() -> None:
+        dlg = _running_confirm()
+        for _ in range(3):
+            qapp.processEvents()
+        cancel_btn, _ = _confirm_buttons(dlg)
+        assert cancel_btn.isVisible(), "Cancel must be on screen to click"
+        QTest.mouseClick(cancel_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+
+    QTimer.singleShot(0, _drive)
+    results.append(confirm(None, "Delete this?", "Body"))
+    assert results == [False], "a Cancel click must make confirm() return False"
+
+
+def test_escape_rejects_the_running_confirm(qapp):
+    """Esc lands on the safe answer even on the high-stakes confirm."""
+    from ui.dialogs import confirm
+
+    results: list[bool] = []
+
+    def _drive() -> None:
+        dlg = _running_confirm()
+        for _ in range(3):
+            qapp.processEvents()
+        QTest.keyClick(dlg, Qt.Key.Key_Escape)
+        qapp.processEvents()
+
+    QTimer.singleShot(0, _drive)
+    results.append(confirm(None, "Delete this?", "Body"))
+    assert results == [False], "Esc must make confirm() return False"
+
+
+def test_running_confirm_keeps_the_high_stakes_shape(qapp):
+    """The live confirm has no close mark and a backdrop click does not dismiss.
+
+    The button wiring (dv-aljl) must not undo the high-stakes guard: the
+    destructive decision stays explicit, so pressing the dim outside the
+    surface keeps the dialog up.
+    """
+    from ui.dialogs import confirm
+
+    results: list[bool] = []
+
+    def _drive() -> None:
+        dlg = _running_confirm()
+        for _ in range(3):
+            qapp.processEvents()
+        assert dlg.high_stakes is True, "a destructive confirm is high-stakes"
+        assert dlg.close_mark is None, "high-stakes dialogs get no close mark"
+        scrim = dlg.scrim
+        QTest.mouseClick(
+            scrim,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+            QPoint(2, 2),
+        )
+        qapp.processEvents()
+        assert dlg.isVisible(), "a backdrop click must not dismiss a high-stakes confirm"
+        cancel_btn, _ = _confirm_buttons(dlg)
+        QTest.mouseClick(cancel_btn, Qt.MouseButton.LeftButton)
+        qapp.processEvents()
+
+    QTimer.singleShot(0, _drive)
+    results.append(confirm(None, "Delete this?", "Body"))
+    assert results == [False], "a backdrop-guarded confirm must end on the safe answer"
 
 
 def test_exec_dialogs_delete_themselves(qapp, monkeypatch):
