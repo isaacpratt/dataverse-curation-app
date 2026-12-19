@@ -96,18 +96,26 @@ def test_support_bundle_button_does_not_claim_copied_on_empty_bundle(win, monkey
     win._show_help()
     try:
         pane = win._ensure_help()
+        # The session win is shared, so a sibling test may have left the
+        # shared button showing "Copied"; find it by its stable accessible
+        # name and reset the label so this test is order-independent.
+        bundle = next(
+            btn
+            for btn in pane.findChildren(QPushButton)
+            if btn.accessibleName() == t("help.support_bundle")
+        )
+        bundle.setText(t("help.support_bundle"))
         touched: list[str] = []
         monkeypatch.setattr(
             QGuiApplication, "clipboard", lambda: type("CB", (), {"setText": touched.append})()
         )
-        buttons = _buttons(pane)
         monkeypatch.setattr(
             "ui.help_page.build_support_bundle",
             lambda config=None, **kwargs: "",
         )
-        buttons[t("help.support_bundle")].click()
+        bundle.click()
         assert touched == []
-        assert buttons[t("help.support_bundle")].text() == t("help.support_bundle")
+        assert bundle.text() == t("help.support_bundle")
     finally:
         win._show_dashboard()
 
