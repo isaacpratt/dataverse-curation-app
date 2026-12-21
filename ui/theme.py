@@ -857,6 +857,10 @@ FONT_SMALL = 12
 # modal reads as a step above a card, so its title carries the same
 # Fraunces voice at a size that fits a 420–560px surface.
 FONT_DIALOG_TITLE = 19
+# The Settings nav (dv-hwrp) keeps its own step between the 13px body face
+# and the 16px card title: destinations lead somewhere, so they read a step
+# larger than form text without raising FONT_BODY for every body label.
+FONT_NAV = 14
 
 # --- Shadows (simulated via border) ---
 CARD_BORDER = f"1px solid {OUTLINE_VARIANT}"
@@ -1932,8 +1936,9 @@ QListWidget#SettingsNav::item {{
     padding: 6px 12px;
     margin: 0 0 2px 0;
     /* Larger navigation labels (dv-zif3): entries are destinations, not
-       caption text, so they sit at body size like the pane headings. */
-    font-size: {FONT_BODY}px;
+       caption text, so they sit at body size like the pane headings. The
+       Settings nav is its own FONT_NAV step, not FONT_BODY (dv-hwrp). */
+    font-size: {FONT_NAV}px;
     font-weight: 600;
 }}
 QListWidget#SettingsNav::item:hover {{

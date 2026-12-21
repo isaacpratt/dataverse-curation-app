@@ -637,6 +637,33 @@ def main() -> int:
         f"HeadlineLG sizes: {sorted(heading_sizes.get('HeadlineLG', set()))}",
     )
 
+    # Settings nav labels step to their own FONT_NAV face (dv-hwrp): the
+    # nav item rule declares that face semibold - not the 13px FONT_BODY -
+    # and the collected content (glyph + label + the item's 12px side
+    # padding) still fits the fixed 200px rail at that larger face.
+    from PySide6.QtGui import QFont, QFontMetrics
+
+    from ui.theme import FONT_FAMILY, FONT_NAV, global_qss
+
+    nav_qss = global_qss().split("QListWidget#SettingsNav::item", 1)
+    nav_rule = nav_qss[1].split("}", 1)[0] if len(nav_qss) > 1 else ""
+    nav_throws = f"font-size: {FONT_NAV}px" in nav_rule and "font-size: 13" not in nav_rule
+    nav_weight = "font-weight: 600" in nav_rule
+    nav = pane._nav
+    _nav_font = QFont(FONT_FAMILY)
+    _nav_font.setPixelSize(FONT_NAV)
+    _nav_font.setWeight(QFont.Weight.DemiBold)
+    _nav_fm = QFontMetrics(_nav_font)
+    worst_label = max(_nav_fm.horizontalAdvance(nav.item(r).text()) for r in range(nav.count()))
+    nav_fits = worst_label + 16 + 24 <= nav.width()
+    report.check(
+        nav_throws and nav_weight and nav_fits,
+        "settings nav: items render at their own 14px semibold and fit the 200px rail",
+        f"rule {'14px/600' if nav_throws and nav_weight else 'wrong face'}; "
+        f"widest label {worst_label}px +16 glyph +24 padding = "
+        f"{worst_label + 16 + 24}px vs a {nav.width()}px rail",
+    )
+
     # One shared page inset on all four tabs (dv-yckw): the scroll's inner
     # widget carries the all-side padding (the scroll area itself has none).
     for key, page in page_keys.items():

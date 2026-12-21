@@ -2,7 +2,8 @@
 
 Every text size in the app comes from the theme's scale
 (``FONT_HEADLINE`` / ``FONT_DIALOG_TITLE`` / ``FONT_TITLE`` / ``FONT_BODY`` /
-``FONT_SMALL``).
+``FONT_SMALL``), plus the two purpose-specific steps that sit between them
+(``FONT_NAV`` for the Settings nav, ``FONT_DIALOG_TITLE`` for modals).
 Two ways to honour that:
 
 * a label wears a **token** (its object name is the token: ``HeadlineLG``,
@@ -32,6 +33,7 @@ from ui.theme import (
     FONT_BODY,
     FONT_DIALOG_TITLE,
     FONT_HEADLINE,
+    FONT_NAV,
     FONT_SMALL,
     FONT_TITLE,
     global_qss,
@@ -72,10 +74,11 @@ TOKEN_SIZES = {
 
 
 def test_the_scale_is_a_scale():
-    """Five distinct ordered sizes, with a 12px floor for the smallest text."""
+    """Seven distinct ordered sizes, with a 12px floor for the smallest text."""
     sizes = [
         FONT_SMALL,
         FONT_BODY,
+        FONT_NAV,
         FONT_TITLE,
         FONT_DIALOG_TITLE,
         FONT_HEADLINE,
