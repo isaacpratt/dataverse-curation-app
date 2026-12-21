@@ -240,20 +240,49 @@ def _wait_for(
     *,
     timeout: int = 15000,
 ) -> None:
-    """``qtbot.waitUntil`` with a stall report naming the stalled streaming link."""
-    try:
-        qtbot.waitUntil(predicate, timeout=timeout)
-    except Exception as exc:
-        raise AssertionError(
-            f"{what} timed out ({exc}): rows={row_count(dash)} "
-            f"all={len(getattr(dash, '_all_datasets', []))} "
-            f"pending={len(getattr(dash, '_pending_discovered', []))} "
-            f"timer_active={dash._stream_timer.isActive()} "
-            f"upsert={shared.get('upsert_calls')}/{shared.get('upsert_changed')} "
-            f"apply={shared.get('apply_calls')} paint={shared.get('paint_calls')} "
-            f"worker_alive={dash._worker is not None and dash._worker.isRunning()} "
-            f"progress={dash._progress.text()!r} warnings={shared.get('warnings')!r}"
-        ) from None
+    """Spin the Qt event loop until ``predicate`` holds, or report the stall."""
+    import time
+
+    from PySide6.QtCore import QEventLoop, QThread, QTimer
+
+    iterations = 0
+    start = time.monotonic()
+    while not predicate():
+        if (time.monotonic() - start) * 1000.0 >= timeout:
+            break
+        iterations += 1
+        qtbot.wait(10)
+    if predicate():
+        return
+    # At the moment of failure, does a brand-new timer on this thread fire?
+    probe_hits: list[int] = []
+    probe = QTimer()
+    probe.setSingleShot(True)
+    probe.setInterval(50)
+    probe.timeout.connect(lambda: probe_hits.append(1))
+    loop = QEventLoop()
+    probe.timeout.connect(loop.quit)
+    guard = QTimer()
+    guard.setSingleShot(True)
+    guard.setInterval(3000)
+    guard.timeout.connect(loop.quit)
+    probe.start()
+    guard.start()
+    loop.exec()
+    timer = dash._stream_timer
+    raise AssertionError(
+        f"{what} timed out ({timeout} ms, {iterations} waits): rows={row_count(dash)} "
+        f"all={len(getattr(dash, '_all_datasets', []))} "
+        f"pending={len(getattr(dash, '_pending_discovered', []))} "
+        f"timer_active={timer.isActive()} timer_interval={timer.interval()} "
+        f"timer_remaining={timer.remainingTime()} "
+        f"timer_on_this_thread={timer.thread() is QThread.currentThread()} "
+        f"probe_timer_fired={bool(probe_hits)} "
+        f"upsert={shared.get('upsert_calls')}/{shared.get('upsert_changed')} "
+        f"apply={shared.get('apply_calls')} paint={shared.get('paint_calls')} "
+        f"worker_alive={dash._worker is not None and dash._worker.isRunning()} "
+        f"progress={dash._progress.text()!r} warnings={shared.get('warnings')!r}"
+    )
 
 
 def _wait_rows(dash: Any, shared: dict[str, Any], qtbot: Any, count: int) -> None:
