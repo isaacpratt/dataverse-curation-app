@@ -32,7 +32,7 @@ A condensed record of the decisions that shaped the current shape. The full hist
 | 2026-11-20 | All application code moved to full strict type checking with only tests relaxed; documentation moved from hand-authored HTML to a Markdown tree built by Zensical and configured for GitHub Pages. |
 | 2026-11-23 | The docs were rewritten into Diátaxis quadrants with TGDP templates, and the old HTML tree was retired. |
 | 2026-12-01 | Response letter chips and section headers are formatted runs in the row's own text document (not widgets beside it), so a selection and Copy carry them; one `WrapRow` host replaces every fixed row that forced a page sideways (`_ChipFlow` folded into it); the Response severity filter is one dropdown. |
-| 2026-12-19 | One themed picker policy (dv-exn7): every file picker opens the kit's themed dialog (`QFileDialog.Option.DontUseNativeDialog`) and every one-line/multi-line text prompt is the kit's `AppDialog` field (`ask_text`/`ask_multiline` in `ui/dialogs.py`) in place of the platform's native file dialogs and `QInputDialog`. A native picker stays only where a themed replacement is genuinely worse; that list is currently empty — every picker in the app is themed as of dv-exn7. |
+| 2026-12-19/12-21 | Themed one-line/multi-line text prompts (dv-exn7): every text input prompt is the kit's `AppDialog` field (`ask_text`/`ask_multiline` in `ui/dialogs.py`) in place of `QInputDialog`. The same pass originally themed every file picker as well (`QFileDialog.Option.DontUseNativeDialog`), but the OS native save/open dialogs were restored at the Response **Export…** and Settings browse sites by dv-7iri after a build-#6 report asked for the platform default. |
 
 ## Rationale collected from public pages
 

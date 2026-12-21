@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from PySide6.QtWidgets import QFileDialog
 
 from curation.workspace import (
     DEFAULT_COLLISION_POLICY,
@@ -427,9 +426,6 @@ def test_dialog_cycle_leaves_no_qdialog_children(qapp, tmp_path):
 class _FakeFileDialog:
     chosen: ClassVar[str] = ""
     calls: ClassVar[list[tuple[str, dict[str, object]]]] = []
-    # The call sites read QFileDialog.Option.DontUseNativeDialog off the class
-    # the module bound, so the fake must carry the same enum to resolve it.
-    Option = QFileDialog.Option
 
     @classmethod
     def reset(cls) -> None:
@@ -446,11 +442,11 @@ class _FakeFileDialog:
         return (cls.chosen, "")
 
 
-def test_browse_uses_themed_file_dialog_flag(pane, tmp_path, monkeypatch):
-    """Ask for the themed dialog at both Settings browse call sites.
+def test_browse_leaves_the_native_file_dialog_enabled(pane, tmp_path, monkeypatch):
+    """Keep the OS native dialog at both Settings browse call sites.
 
-    Neither workspace browse nor tool locate may fall back to a platform-native
-    dialog, or the themed sheet would not paint in either theme.
+    Neither workspace browse nor tool locate may pass DontUseNativeDialog, or
+    the platform's own dialog would be replaced by the themed sheet.
     """
     from ui.workspace_change_dialog import WorkspaceChangeOutcome
 
@@ -470,13 +466,11 @@ def test_browse_uses_themed_file_dialog_flag(pane, tmp_path, monkeypatch):
     pane._browse_workspace()
     assert _FakeFileDialog.calls, "the folder browse must hit the file dialog"
     _name, kwargs = _FakeFileDialog.calls[-1]
-    assert kwargs.get("options") == _FakeFileDialog.Option.DontUseNativeDialog, (
-        "workspace browse must opt out of the native dialog"
-    )
+    assert "options" not in kwargs, "workspace browse must leave the OS native dialog enabled"
     pane._browse_tool("exiftool")
     assert _FakeFileDialog.calls[-1][0] == "getOpenFileName"
-    assert _FakeFileDialog.calls[-1][1]["options"] == _FakeFileDialog.Option.DontUseNativeDialog, (
-        "tool locate must opt out of the native dialog"
+    assert "options" not in _FakeFileDialog.calls[-1][1], (
+        "tool locate must leave the OS native dialog enabled"
     )
 
 

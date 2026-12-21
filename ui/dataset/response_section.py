@@ -374,7 +374,6 @@ class ResponseSection(DetailState):
                 t("detail.response.export_title"),
                 start,
                 t("detail.response.markdown_filter"),
-                options=QFileDialog.Option.DontUseNativeDialog,
             )
         except Exception as exc:
             dialogs.show_critical(

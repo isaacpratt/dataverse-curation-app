@@ -1242,7 +1242,6 @@ class SettingsPane(QWidget):
         chosen = QFileDialog.getExistingDirectory(
             self,
             t("settings.extensions.choose_workspace"),
-            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if not chosen:
             return
@@ -1655,7 +1654,6 @@ class SettingsPane(QWidget):
             self,
             t("settings.extensions.locate_title", key=key),
             current or str(Path.home()),
-            options=QFileDialog.Option.DontUseNativeDialog,
         )
         if chosen:
             if self._tool_paths is None:
