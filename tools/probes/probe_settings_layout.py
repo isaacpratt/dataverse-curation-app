@@ -360,6 +360,165 @@ def _check_libraries_fit(pane, app, report) -> None:
     )
 
 
+def _settle(table, app) -> None:
+    """Give the view enough geometry passes to lay cell widgets out.
+
+    ``fit_columns_to_content`` sets section widths synchronously, but Qt
+    moves each cell widget to the item content box on the *next* layout
+    pass — measuring right after the fit reads stale widget widths. A few
+    geometry passes settle them before any width assertion (dv-alir).
+    """
+    for _ in range(20):
+        table.updateGeometries()
+        table.viewport().update()
+        app.processEvents()
+
+
+def _widget_need(table, col: int) -> int:
+    """Return a widget column's required width: widest cell + padding carve.
+
+    Qt lays a cell widget inside the item *content box*, which the item
+    padding insets by 2× the horizontal value, so a content-fit must add
+    that carve back (dv-alir). Returns 0 for an item-text column that has
+    no cell widgets.
+    """
+    pad_x = int(getattr(table, "_kit_item_pad_x", 12))
+    hints = [
+        int(cell.sizeHint().width())
+        for row in range(table.rowCount())
+        if (cell := table.cellWidget(row, col)) is not None
+    ]
+    return max(hints) + 2 * pad_x if hints else 0
+
+
+def _clipped_cell_text(table) -> list[str]:
+    """Describe every cell widget rendered narrower than its sizeHint."""
+    out: list[str] = []
+    for row in range(table.rowCount()):
+        for col in range(table.columnCount()):
+            cell = table.cellWidget(row, col)
+            if cell is not None and cell.width() < cell.sizeHint().width():
+                out.append(
+                    f"r{row}c{col}: cell {cell.width()} < sizeHint {cell.sizeHint().width()}"
+                )
+    return out
+
+
+def _widget_need_by_table(pane) -> dict[str, list[int]]:
+    """Return the per-column widget need of both Libraries widget tables."""
+    return {
+        tbl_name: [
+            0 if table.horizontalHeader().isSectionHidden(col) else _widget_need(table, col)
+            for col in range(table.columnCount())
+        ]
+        for tbl_name, table in (("ext", pane.ext_table), ("tools", pane.tools_table))
+    }
+
+
+def _wide_fit_problems(pane, wide_need: dict[str, list[int]]) -> list[str]:
+    """Flag widget sections below need or absurdly wider, at the default width."""
+    problems: list[str] = []
+    for tbl_name, table in (("ext", pane.ext_table), ("tools", pane.tools_table)):
+        hdr = table.horizontalHeader()
+        for col, w in enumerate(wide_need[tbl_name]):
+            if w <= 0 or hdr.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch:
+                continue
+            section = hdr.sectionSize(col)
+            # The floor (*at least* max sizeHint + the 2·pad_x carve) is
+            # the real regression guard: the old +8 constant left every
+            # widget section 16px under it and clipped. Above the floor,
+            # allow slack — the tools Action column measures a wider
+            # sizeHint at fit time and keeps that deliberate 168px floor,
+            # so it out-grows max settled sizeHint + carve (~56px on the
+            # probes' hit). 80px of ceiling still flags real waste.
+            if section < w - 1 or section > w + 80:
+                problems.append(
+                    f"{tbl_name} col {col}: section {section} outside "
+                    f"[{w - 1}, {w + 80}] (widget need {w})"
+                )
+        problems.extend(f"{tbl_name} {text}" for text in _clipped_cell_text(table))
+    return problems
+
+
+def _narrow_fit_problems(pane, wide_need: dict[str, list[int]]) -> list[str]:
+    """Flag columns crushed at a narrow window; tools cells must still fit."""
+    problems: list[str] = []
+    min_width_floor = 48  # fit_columns_to_content's per-column floor
+    for tbl_name, table in (("ext", pane.ext_table), ("tools", pane.tools_table)):
+        hdr = table.horizontalHeader()
+        for col, w in enumerate(wide_need[tbl_name]):
+            if (
+                hdr.isSectionHidden(col)
+                or hdr.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch
+            ):
+                continue
+            section = hdr.sectionSize(col)
+            if section < min_width_floor:
+                problems.append(f"{tbl_name} col {col} below floor: {section}")
+            # The downscale shortens every fitted column; one column must
+            # not keep full width while a sibling is crushed. 0.8x need is
+            # well inside the ~0.89 ratio a 1152px window produces.
+            if w > 0 and section < 0.8 * w:
+                problems.append(f"{tbl_name} col {col}: section {section} < 0.8x need {w}")
+        # The tools table still has slack at 1152: every widget must fit.
+        if tbl_name == "tools":
+            problems.extend(f"{tbl_name} {text}" for text in _clipped_cell_text(table))
+    return problems
+
+
+def _refit(pane, app, width: int, height: int) -> None:
+    """Resize, drive the post-probe re-fit, and settle both tables."""
+    from ui.settings_dialog import SettingsPane
+
+    pane.resize(width, height)
+    for _ in range(10):
+        app.processEvents()
+    pane.select_page("libraries")
+    for _ in range(5):
+        app.processEvents()
+    real = {
+        pip_name: SettingsPane._probe_extension(pip_name, import_name)
+        for pip_name, import_name, _desc in SettingsPane.EXTENSIONS
+    }
+    pane._on_probe_done(real)
+    for _ in range(10):
+        app.processEvents()
+    for _tbl_name, table in (("ext", pane.ext_table), ("tools", pane.tools_table)):
+        _settle(table, app)
+
+
+def _check_widget_fit(pane, app, report) -> None:
+    """Check widget columns fit their widest cell + the item padding (dv-alir).
+
+    Qt lays a cell widget inside the item *content box*, so a content-fit
+    must size a widget column to at least ``widest widget sizeHint + 2×
+    the item's horizontal padding`` — the old hardcoded +8 left every
+    widget column 16px too narrow and clipped "Tesseract" to "Tesser".
+    Checks that floor (and a generous ceiling — the tools Action column
+    knowingly prefers its 168px sizeHint floor) and that no cell widget
+    ends up narrower than its sizeHint, at the app-default window width
+    where the natural content fits, and again the designed downscale on
+    a fresh fit at a narrow window.
+    """
+    _refit(pane, app, 1320, 860)
+    wide_need = _widget_need_by_table(pane)
+    problems = _wide_fit_problems(pane, wide_need)
+    report.check(
+        not problems,
+        "libraries: widget columns fit widest cell + item padding, no clipped cells (default window)",
+        "; ".join(problems) or "every widget cell fits at 1320x860",
+    )
+
+    # --- Narrow window (fresh fit must downscale, not crush) -------------
+    _refit(pane, app, 1152, 480)
+    narrow_problems = _narrow_fit_problems(pane, wide_need)
+    report.check(
+        not narrow_problems,
+        "libraries: narrow window keeps every column above the floor and downscales together",
+        "; ".join(narrow_problems) or "tools fitted whole, ext downscaled proportionally",
+    )
+
+
 def main() -> int:
     app, cfg = boot()
 
@@ -552,6 +711,11 @@ def main() -> int:
 
     # Libraries content fit (dv-p05t): single-drawn names + Version re-fit.
     _check_libraries_fit(pane, app, report)
+
+    # Widget-column fit past the item padding carve (dv-alir): at the
+    # app-default window every cell widget fits its column exactly, and a
+    # narrow fresh fit downscales every column together.
+    _check_widget_fit(pane, app, report)
 
     pane.close()
     return report.finish()

@@ -1267,12 +1267,18 @@ class AppTable(TimerOwnerMixin, QTableWidget):
                         hint = col_hint
                 except Exception:
                     pass
+                # Qt lays cell widgets out in the item *content box*, which
+                # the stylesheet's item padding insets by 2× the horizontal
+                # value — so a widget column must be sized past that carve
+                # (sizeHint + padding) or the widget ends up 16px narrower
+                # than measured and its text/badge clips (dv-alir).
+                widget_pad = 2 * int(getattr(self, "_kit_item_pad_x", 12))
                 for row in range(self.rowCount()):
                     cell = self.cellWidget(row, i)
                     if cell is None:
                         continue
                     try:
-                        w = int(cell.sizeHint().width()) + 8
+                        w = int(cell.sizeHint().width()) + widget_pad
                         if w > hint:
                             hint = w
                     except Exception:
@@ -1353,6 +1359,30 @@ def flush_table_style(
     )
 
 
+def _item_padding_x(item_padding: str | None) -> int:
+    """Horizontal half-padding (px) of a ``QTableWidget::item`` padding string.
+
+    Qt derives a cell *widget's* geometry from the item's content box, so
+    a widget column that fits to a widget's ``sizeHint`` must add back the
+    item padding the content box carves out — otherwise the widget is laid
+    out 2× the horizontal padding narrower than measured (dv-alir).
+    Understands the CSS 1/2/3/4-value forms; a missing value means the
+    global table face (``10px 12px``).
+    """
+    tokens = [t for t in (item_padding or "10px 12px").split() if t]
+    if not tokens:
+        return 12
+    if len(tokens) == 1:
+        horizontal = tokens[0]
+    elif len(tokens) == 4:
+        left = int(tokens[3].replace("px", ""))
+        right = int(tokens[1].replace("px", ""))
+        return left + right
+    else:  # 2 or 3 values: the horizontal component is the second token.
+        horizontal = tokens[1]
+    return int(horizontal.replace("px", ""))
+
+
 def set_flush_table_style(
     table: QTableWidget,
     *,
@@ -1366,6 +1396,11 @@ def set_flush_table_style(
     it on the old palette (dv-4jm.7). Views call this instead of
     ``table.setStyleSheet(flush_table_style(...))``.
     """
+    # The content-fit pass needs the raw item padding (not just its CSS
+    # text) to size widget columns past the content-box carve-out (dv-alir).
+    # Dynamic per-table attribute; mypy under --strict rejects it as an
+    # unknown QTableWidget attribute, so it is ignored like label_half below.
+    table._kit_item_pad_x = _item_padding_x(item_padding)  # type: ignore[attr-defined]
 
     def _apply() -> None:
         table.setStyleSheet(
