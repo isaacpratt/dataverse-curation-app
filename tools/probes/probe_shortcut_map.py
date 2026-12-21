@@ -87,17 +87,18 @@ def check_heading_ink(palette: CommandPalette, report: Report) -> None:
 def _footer_join_failures(footer, report, theme_name: str) -> list[str]:
     """Return straight-line violations of a dialog footer band (dv-p61j).
 
-    The retest saw corner radii where the sections meet: the footer band's
-    RADIUS_LG bottom corners left the surface fill peeking through at the
-    corners, and a rounded hairline would break the straight horizontal
-    separator. The band must now run its top hairline edge to edge and
-    fill its bottom corners square (0px) — checked as painted pixels, per
-    theme.
+    The retest saw corner radii where the sections meet: rounded corners
+    left the surface fill peeking through at the joins, and a rounded
+    hairline would break the straight horizontal separator. The band's top
+    corners stay square and its top hairline runs edge to edge, checked as
+    painted pixels. Its bottom corners ride the surface's own RADIUS_XL
+    (dv-ia96); a standalone child grab does not reproduce QSS radius
+    clipping, so the rounded bottom edge is asserted end to end on the
+    composite dialog render by ``_bottom_corner_failures``.
     """
     from ui import theme as _theme
 
     failures: list[str] = []
-    foot = _theme.role("DIALOG_FOOTER", theme_name).lower()
     edge = _theme.role("DIALOG_BORDER", theme_name).lower()
     img = footer.grab().toImage()
     w, h = footer.width(), footer.height()
@@ -109,10 +110,51 @@ def _footer_join_failures(footer, report, theme_name: str) -> list[str]:
     right_sq = img.pixelColor(w - 3, 0).name().lower()
     if not (left_sq == right_sq == hairline == edge):
         failures.append(f"hairline not straight ({left_sq}/{hairline}/{right_sq})")
-    bottom_left = img.pixelColor(2, h - 1).name().lower()
-    bottom_right = img.pixelColor(w - 3, h - 1).name().lower()
-    if bottom_left != foot or bottom_right != foot:
-        failures.append(f"bottom corners not square ({bottom_left}/{bottom_right})")
+    return failures
+
+
+def _bottom_corner_failures(dialog, report: Report, theme_name: str) -> list[str]:
+    """Assert the overlays close their bottom-outer corners with the surface (dv-ia96).
+
+    The footer bands used to paint their bottom corners square, and because
+    QSS does not clip a child widget to its parent's corner radius, that
+    square DIALOG_FOOTER fill painted over the DialogSurface's rounded XL
+    corners — the Ctrl+K card and the ? map read square at the bottom while
+    every modal kept its rounded corners. The footer now carries the
+    surface's own RADIUS_XL, so its curve coincides with the surface's. Grab
+    the whole dialog (children included) and assert the painted pixels just
+    inside the surface's bottom-outer corners: the square footer painted
+    them DIALOG_FOOTER, the rounded card leaves them as the translucent
+    stage; the middle of the bottom band is still footer fill. The
+    composite is the only faithful sample: a standalone grab of the footer
+    band does not apply the QSS radius clip, so it cannot prove the corner
+    is cut.
+    """
+    from PySide6.QtCore import QPoint
+
+    from ui import theme as _theme
+
+    failures: list[str] = []
+    foot = _theme.role("DIALOG_FOOTER", theme_name).lower()
+    fill = _theme.role("DIALOG_SURFACE", theme_name).lower()
+    surface = dialog.surface
+    img = dialog.grab().toImage()
+    w, h = surface.width(), surface.height()
+    if w < 6 or h < 6:
+        return [f"surface too small to sample ({w}x{h})"]
+    corners = (
+        ("bottom-left outer corner", QPoint(2, h - 1)),
+        ("bottom-right outer corner", QPoint(w - 3, h - 1)),
+    )
+    for name, point in corners:
+        pos = surface.mapTo(dialog, point)
+        px = img.pixelColor(pos.x(), pos.y())
+        if px.name().lower() in (foot, fill):
+            failures.append(f"{name} paints {px.name()} (square bottom, not the surface's curve)")
+    mid_pos = surface.mapTo(dialog, QPoint(w // 2, h - 2))
+    mid = img.pixelColor(mid_pos.x(), mid_pos.y())
+    if mid.name().lower() != foot:
+        failures.append(f"bottom band interior paints {mid.name()} not {foot}")
     return failures
 
 
@@ -283,6 +325,7 @@ def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: st
         if mid != foot:
             failures.append(f"footer paints {mid} not {foot}")
         failures.extend(_footer_join_failures(footer, report, theme_name))
+        failures.extend(_bottom_corner_failures(palette, report, theme_name))
     # The palette list is flush: borderless and 0px corners, so the body
     # reads as straight full-width separators between header and footer
     # (dv-p61j). A framed rounded box would paint its 1px border at the
@@ -597,18 +640,27 @@ def main() -> int:
     save_artifact(overlay, "shortcut_map.png")
     check_map_group_titles(overlay, report)
 
-    # The p61j re-draw of the ? map: same close-mark corner, straight
-    # footer joins, one-line hint, and the padded right-aligned grid.
+    # The p61j/ia96 re-draw of the ? map: same close-mark corner, straight
+    # footer joins, one-line hint, and the padded right-aligned grid — with
+    # the footer's bottom corners closing the surface's rounded edge in
+    # both themes (dv-ia96).
     from PySide6.QtWidgets import QFrame as _QFrame
 
-    ov_footer = overlay.findChild(_QFrame, "DialogFooter")
-    if ov_footer is None:
-        report.check(False, "the ? map has a DialogFooter band (dv-p61j)")
-    else:
-        join_failures = _footer_join_failures(ov_footer, report, "light")
+    for _theme_name in ("light", "dark"):
+        _theme.set_active_theme(_theme_name)
+        _theme.apply_theme(app, _theme_name, retheme=True)
+        _pump(app, 8)
+        ov_footer = overlay.findChild(_QFrame, "DialogFooter")
+        if ov_footer is None:
+            report.check(False, "the ? map has a DialogFooter band (dv-p61j)")
+            continue
+        join_failures = [
+            *_footer_join_failures(ov_footer, report, _theme_name),
+            *_bottom_corner_failures(overlay, report, _theme_name),
+        ]
         report.check(
             not join_failures,
-            "the ? map footer joins are straight (dv-p61j)",
+            f"the ? map footer joins stay straight and its bottom corners close ({_theme_name})",
             "; ".join(join_failures[:3]),
         )
     _check_close_mark(overlay, report, "the ? map")

@@ -343,26 +343,45 @@ def test_palette_list_joins_are_straight_and_borderless(qapp):
     palette.close()
 
 
-def test_palette_and_overlay_footers_meet_the_surface_straight_and_hint_stays_one_line(qapp):
-    """Footer corners sit flat on the surface and the hint never wraps (dv-p61j).
+def _assert_footer_corner_contract(overlay, what: str) -> None:
+    """Pin an overlay footer's corner contract: XL bottom, straight top (dv-ia96).
 
-    The footer band's bottom corners must lie straight on the surface's
-    XL radius (no mismatch peeking between sections), and the 'Press ? …'
-    hint stays on one line — word wrapping would split it.
+    The footer's bottom corners share the surface's own ``RADIUS_XL`` so
+    the band's curve coincides with the card's rounded edge; its top
+    corners stay square and the top hairline runs edge to edge, so the
+    straight header/body/footer joins of the shared-shell re-skin are
+    untouched (dv-p61j).
+    """
+    from ui.theme import RADIUS_XL
+
+    sheet = overlay._footer.styleSheet()
+    assert f"border-bottom-left-radius: {RADIUS_XL}" in sheet, what
+    assert f"border-bottom-right-radius: {RADIUS_XL}" in sheet, what
+    assert "border-top-left-radius" not in sheet, f"{what} footer must keep square top corners"
+    assert "border-top-right-radius" not in sheet, f"{what} footer must keep square top corners"
+    assert "border-top: 1px solid" in sheet, f"{what} footer must keep its top hairline"
+
+
+def test_palette_and_overlay_footers_meet_the_surface_and_hint_stays_one_line(qapp):
+    """Footer bottom corners ride the surface's XL radius; the hint never wraps.
+
+    The footer band's bottom corners must share the surface's ``RADIUS_XL``
+    so the two curves coincide (no square fill peeking past the card's
+    rounded edge, dv-ia96), its top corners stay square and the hairline
+    stays straight (dv-p61j), and the 'Press ? …' hint stays on one line —
+    word wrapping would split it.
     """
     from ui.command_palette import build_command_palette, build_shortcut_overlay
 
     registry, _calls = _registry()
 
     palette = build_command_palette(registry)
-    assert "border-bottom-left-radius: 0px" in palette._footer.styleSheet()
-    assert "border-bottom-right-radius: 0px" in palette._footer.styleSheet()
+    _assert_footer_corner_contract(palette, "the palette")
     assert palette._hint.wordWrap() is False, "the footer hint must stay on one line"
     palette.close()
 
     overlay = build_shortcut_overlay(registry)
-    assert "border-bottom-left-radius: 0px" in overlay._footer.styleSheet()
-    assert "border-bottom-right-radius: 0px" in overlay._footer.styleSheet()
+    _assert_footer_corner_contract(overlay, "the ? map")
     footer_layout = overlay._footer.layout()
     assert footer_layout is not None
     hint_item = footer_layout.itemAt(0)

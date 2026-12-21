@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from ui.commands import Command, CommandRegistry
 from ui.i18n import t
-from ui.theme import FIELD_GAP, SHADOW_BLUR, SHADOW_DY, selectable_labels
+from ui.theme import FIELD_GAP, RADIUS_XL, SHADOW_BLUR, SHADOW_DY, selectable_labels
 from ui.widgets import (
     make_caption_label,
     make_dialog_close_mark,
@@ -159,7 +159,11 @@ class CommandPalette(QDialog):
         body_layout.addWidget(self._list, 1)
         surface_layout.addWidget(body, 1)
 
-        self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
+        # The footer rounds its bottom corners with the surface's own XL
+        # radius, so the two curves coincide and the card's bottom edge
+        # stays rounded under the band (dv-ia96); its top corners stay
+        # square, so the hairline join above reads straight (dv-p61j).
+        self._footer, footer_layout = make_dialog_footer(self.surface, radius=RADIUS_XL)
         self._hint = make_caption_label(t("command.palette.hint"), wrap=False)
         selectable_labels(self._footer)
         footer_layout.addWidget(self._hint)
@@ -367,7 +371,11 @@ class ShortcutOverlay(QDialog):
         # safe to make selectable (the palette's live-rebuilt list is not).
         selectable_labels(body)
 
-        self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
+        # Same bottom-corner contract as the palette: the footer shares
+        # the surface's own XL radius so the map's rounded bottom edge is
+        # not flattened by a square band (dv-ia96); the top corners stay
+        # square, so the hairline join above reads straight (dv-p61j).
+        self._footer, footer_layout = make_dialog_footer(self.surface, radius=RADIUS_XL)
         footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint"), wrap=False))
         selectable_labels(self._footer)
         footer_layout.addStretch(1)

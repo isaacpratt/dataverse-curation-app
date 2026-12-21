@@ -3102,10 +3102,12 @@ def make_dialog_footer(
     rhythm: both the modal shell's actions and the palette's hint sit on
     the same line.
 
-    ``radius`` is the band's bottom-corner radius. The modal shell keeps
-    the kit default (``RADIUS_LG``, matching the surface's own radius);
-    an overlay whose footer must meet the surface's bottom edge with
-    straight lines passes ``"0px"`` (dv-p61j).
+    ``radius`` is the band's bottom-corner radius only: its top corners
+    stay square, so the hairline join above always reads straight
+    (dv-p61j). The modal shell keeps the kit default (``RADIUS_LG``); a
+    non-modal overlay passes ``RADIUS_XL`` — the same radius its
+    ``DialogSurface`` wears — so the band's rounded bottom coincides with
+    the surface's curve and no square fill paints past it (dv-ia96).
     """
     footer = QFrame(parent)
     footer.setObjectName("DialogFooter")
