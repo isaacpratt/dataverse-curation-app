@@ -21,6 +21,7 @@ Run: uv run pytest ui/tests/test_dialog_shell.py -q -n 1 (offscreen)
 from __future__ import annotations
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -370,15 +371,23 @@ def test_app_dialog_scoped_sheets_follow_a_live_switch(qapp):
     assert mark is not None, "a standard dialog needs its close mark"
     try:
         surface_light = dlg.surface.styleSheet()
+        body_light = dlg.body.styleSheet()
         footer_light = dlg.footer.styleSheet()
         closes_light = mark.styleSheet()
         assert theme.role("DIALOG_SURFACE", "light") in surface_light
+        assert theme.role("DIALOG_SURFACE", "light") in body_light, (
+            "the body window must paint DIALOG_SURFACE, not the page colour (dv-wvbd)"
+        )
 
         theme.set_active_theme("dark")
         theme.apply_theme(qapp, "dark", retheme=True)
 
         assert dlg.surface.styleSheet() != surface_light
         assert theme.role("DIALOG_SURFACE", "dark") in dlg.surface.styleSheet()
+        assert theme.role("DIALOG_SURFACE", "dark") in dlg.body.styleSheet(), (
+            "the body window must repaint DIALOG_SURFACE on a live switch (dv-wvbd)"
+        )
+        assert body_light != dlg.body.styleSheet()
         assert theme.role("DIALOG_FOOTER", "dark") in dlg.footer.styleSheet()
         assert footer_light != dlg.footer.styleSheet()
         assert mark.styleSheet() != closes_light
@@ -389,7 +398,62 @@ def test_app_dialog_scoped_sheets_follow_a_live_switch(qapp):
         theme.set_active_theme("light")
         theme.apply_theme(qapp, "light", retheme=True)
         assert theme.role("DIALOG_SURFACE", "light") in dlg.surface.styleSheet()
+        assert theme.role("DIALOG_SURFACE", "light") in dlg.body.styleSheet()
         assert theme.role("STATE_ERROR_BG", "light") in dangerous.styleSheet()
+    finally:
+        _close(qapp, dlg)
+        host.close()
+        host.deleteLater()
+        theme.set_active_theme("light")
+        theme.apply_theme(qapp, "light", retheme=True)
+
+
+def test_dialog_text_is_selectable_with_the_themed_selection(qapp):
+    """Dialog words can be copied; the selection follows the theme (dv-wvbd).
+
+    The shell's static labels - title, description, body copy and the
+    footer hint - are selectable (mouse and keyboard), so a curator can
+    copy a citation or an error message out of a dialog. The selection is
+    painted from the role table, not the system default (which renders as
+    a black box behind the text on a dark palette).
+    """
+    from ui import theme
+    from ui.widgets import AppDialog
+
+    theme.set_active_theme("dark")
+    theme.apply_theme(qapp, "dark", retheme=True)
+    host = QWidget()
+    host.resize(320, 220)
+    host.show()
+    qapp.processEvents()
+    dlg = AppDialog(host, title="Delete permanently", desc="This cannot be undone.")
+    dlg.set_body(QLabel("Body copy the curator should read before deciding."))
+    assert dlg._body_container is not None
+    body_label = dlg._body_container.findChild(QLabel)
+    dlg.add_footer_action("Cancel", kind="secondary")
+    dlg.set_footer_hint("Quiet note on the footer.")
+    dlg.show()
+    qapp.processEvents()
+    try:
+        for label, where in (
+            (dlg.title_label, "title"),
+            (dlg.desc_label, "description"),
+            (body_label, "body"),
+            (dlg._hint, "footer hint"),
+        ):
+            assert label is not None, f"the {where} label must exist"
+            flags = label.textInteractionFlags()
+            assert flags & Qt.TextInteractionFlag.TextSelectableByMouse, (
+                f"the {where} label must be mouse-selectable"
+            )
+            assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard, (
+                f"the {where} label must be keyboard-selectable"
+            )
+            highlighted = label.palette().color(QPalette.ColorRole.Highlight)
+            assert QColor(highlighted) == QColor(theme.role("ACCENT_TINT", "dark")), (
+                f"the {where} label's selection must use the themed tint, "
+                f"got {highlighted.name()} vs {theme.role('ACCENT_TINT', 'dark')}"
+            )
     finally:
         _close(qapp, dlg)
         host.close()

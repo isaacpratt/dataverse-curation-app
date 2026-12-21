@@ -23,6 +23,7 @@ import sys
 
 from _common import Report, boot, save_artifact
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
 
@@ -263,6 +264,71 @@ def main() -> int:
         "the themed text prompt wears DIALOG_SURFACE in light",
         f"sheet={light_sheet!r}",
     )
+
+    # The header and body read as one surface: both paint DIALOG_SURFACE in
+    # light and dark, and only the footer band steps down to DIALOG_FOOTER
+    # (dv-wvbd). This is pixel equality, not just sheet strings - the body
+    # window used to pick up the app-wide ``QScrollArea`` page rule, so a
+    # SURFACE_PAGE body sat against a DIALOG_SURFACE header and the join
+    # showed a seam. Each check samples the grabbed surface: the header well
+    # above the close mark, the body past its content, the footer band clear
+    # of the hairline and both bottom corners. The dialog's static labels
+    # (title, description, hint) are selectable in both themes too.
+    for theme_name in ("light", "dark"):
+        set_active_theme(theme_name)
+        apply_theme(app, theme_name, retheme=True)
+        host2 = QWidget()
+        host2.resize(900, 600)
+        host2.show()
+        app.processEvents()
+        dl = _dialog(app, host2)
+        try:
+            body_top = dl.body.mapTo(dl.surface, QPoint(0, 0)).y()
+            img = dl.surface.grab().toImage()
+            header_px = img.pixelColor(dl.surface.width() - 30, 5)
+            body_px = img.pixelColor(dl.surface.width() - 30, body_top + 40)
+            footer_px = img.pixelColor(dl.surface.width() - 30, dl.surface.height() - 12)
+            surface_col = QColor(role("DIALOG_SURFACE", theme_name))
+            footer_col = QColor(role("DIALOG_FOOTER", theme_name))
+            report.check(
+                header_px == surface_col,
+                f"the {theme_name} header paints DIALOG_SURFACE",
+                f"header={header_px.name()} expected={surface_col.name()}",
+            )
+            report.check(
+                body_px == surface_col,
+                f"the {theme_name} body paints DIALOG_SURFACE, not the page colour",
+                f"body={body_px.name()} expected={surface_col.name()}",
+            )
+            report.check(
+                body_px == header_px,
+                f"the {theme_name} header/body join reads as one surface",
+                f"header={header_px.name()} body={body_px.name()}",
+            )
+            report.check(
+                footer_px == footer_col,
+                f"the {theme_name} footer keeps DIALOG_FOOTER",
+                f"footer={footer_px.name()} expected={footer_col.name()}",
+            )
+            for label, where in (
+                (dl.title_label, "title"),
+                (dl.desc_label, "description"),
+                (dl._hint, "footer hint"),
+            ):
+                flags = label.textInteractionFlags()
+                report.check(
+                    bool(flags & Qt.TextInteractionFlag.TextSelectableByMouse),
+                    f"the {theme_name} dialog {where} label is selectable",
+                    f"flags={flags.value}",
+                )
+        finally:
+            dl.reject()
+            dl.deleteLater()
+            app.processEvents()
+            host2.deleteLater()
+            app.processEvents()
+    set_active_theme("light")
+    apply_theme(app, "light", retheme=True)
 
     return report.finish()
 

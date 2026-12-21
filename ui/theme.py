@@ -1330,6 +1330,26 @@ def scrollbar_surface_qss(
     )
 
 
+def dialog_body_qss(scope: str = "QScrollArea#DialogBody", *, theme: str | None = None) -> str:
+    """Paint the dialog body in the dialog's own surface (dv-wvbd).
+
+    The app-wide rule ``QScrollArea { background: SURFACE_PAGE }`` would
+    paint a dialog's scrolling body with the page colour, so the body read
+    as a page-coloured window against the DIALOG_SURFACE header and footer.
+    Scoped to ``QScrollArea#DialogBody``, this one sheet paints the body
+    background and its scrollbar lane in DIALOG_SURFACE, so the
+    header/body join reads as one surface and only the footer band steps
+    down a tone.
+    """
+    theme = theme or ACTIVE_THEME
+    colour = role("DIALOG_SURFACE", theme)
+    return (
+        f"{scope} {{ background: {colour}; }} "
+        f"{scope} QScrollBar:vertical {{ background: {colour}; }} "
+        f"{scope} QScrollBar:horizontal {{ background: {colour}; }}"
+    )
+
+
 # The button kinds and the object name each one paints under. The kit
 # (ui/widgets.py) reads the same map, so a button's identity and its
 # rules come from one place.

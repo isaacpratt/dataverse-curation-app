@@ -110,6 +110,7 @@ from ui.theme import (
     caption_button_qss,
     colour,
     danger_button_qss,
+    dialog_body_qss,
     dialog_close_qss,
     dialog_frame_qss,
     dialog_overlay_qss,
@@ -394,6 +395,12 @@ _REBUILDERS: dict[str, Any] = {
     # sheet, so a live theme switch repaints a dialog in place.
     "dialog_overlay": lambda w: w.setStyleSheet(dialog_overlay_qss(theme=_active_theme())),
     "dialog_frame": lambda w: w.setStyleSheet(dialog_frame_qss(theme=_active_theme())),
+    # The dialog body is a scroll area on the dialog's own surface, so it
+    # carries DIALOG_SURFACE in one sheet (background + scrollbar lane);
+    # the app-wide ``QScrollArea`` page rule must not leak in (dv-wvbd).
+    "dialog_body": lambda w, scope="QScrollArea#DialogBody": w.setStyleSheet(
+        dialog_body_qss(scope=scope, theme=_active_theme())
+    ),
     "dialog_close": lambda w: w.setStyleSheet(dialog_close_qss(theme=_active_theme())),
     "danger_button": lambda w: w.setStyleSheet(danger_button_qss(theme=_active_theme())),
     # A scroll area's lane takes the colour of the surface behind it: page,
@@ -3237,7 +3244,11 @@ class AppDialog(QDialog):
         self.body.setWidgetResizable(True)
         self.body.setFrameShape(QFrame.Shape.NoFrame)
         self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        set_scroll_lane(self.body, "DialogBody")
+        # One sheet, not the generic page lane: the body sits on the dialog
+        # surface, so it paints DIALOG_SURFACE (background and scrollbar
+        # lane) and the header/body join reads as one surface (dv-wvbd).
+        self.body.setObjectName("DialogBody")
+        set_sheet(self.body, "dialog_body", "QScrollArea#DialogBody")
         self._body_widget: QWidget | None = None
         self._body_container: QWidget | None = None
         surface_layout.addWidget(self.body, 1)
@@ -3257,6 +3268,22 @@ class AppDialog(QDialog):
                 parent=self.surface,
             )
             self.close_mark.clicked.connect(self.reject)
+        self._make_text_selectable()
+
+    def _make_text_selectable(self) -> None:
+        """Let every dialog word be copied, with the themed selection.
+
+        The surface is the static, non-interactive part of the shell - no
+        palette list, no rebuilt rows - so its labels are safe to make
+        selectable (the selection is painted from the role table so it
+        survives a live theme switch, dv-y72w). Runs again whenever body
+        content or a footer hint arrives, because those labels are created
+        after ``__init__``.
+        """
+        try:
+            _theme.selectable_labels(self.surface)
+        except Exception:
+            pass
 
     # ---- body ---------------------------------------------------------
 
@@ -3278,6 +3305,13 @@ class AppDialog(QDialog):
             lay.addStretch(1)
         self._body_container = container
         self.body.setWidget(container)
+        # ``QScrollArea.setWidget`` forces autoFillBackground on the content
+        # widget, which paints the app palette's page colour over the body's
+        # DIALOG_SURFACE sheet; switch the fill off again so the themed sheet
+        # (one paint for background + scrollbar lane, re-tinted on switch)
+        # shows through and the header/body join stays one surface (dv-wvbd).
+        container.setAutoFillBackground(False)
+        self._make_text_selectable()
 
     def body_margins(self) -> int:
         """Return the height this body adds over its content.
@@ -3331,6 +3365,7 @@ class AppDialog(QDialog):
         label = make_text_label(str(text), object_name="HintSM", wrap=True)
         self._hint = label
         self._footer_layout.insertWidget(0, label)
+        self._make_text_selectable()
 
     def set_text(self, title: str, desc: str = "") -> None:
         """Replace the header words, keeping layout and focus intact."""

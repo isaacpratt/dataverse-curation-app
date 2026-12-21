@@ -162,6 +162,19 @@ def test_file_manifest_actions_live_on_the_header_row(detail):
     assert not hasattr(detail, "_file_reset_btn")
 
 
+def test_file_checks_title_row_has_no_info_tip(detail):
+    """dv-wvbd: the File checks card's dead InfoTip is gone.
+
+    The card previously carried an ``add_info_tip`` on its header row; the
+    rows' layout now explains the card, so no (i) tip action may rere
+    appear on the File checks title row.
+    """
+    title_row = _title_row(detail._file_card)
+    assert [b.objectName() for b in _buttons_in(title_row)] == [], (
+        "File checks title row must hold no action buttons (no dead InfoTip)"
+    )
+
+
 def test_section_title_insets_match(detail):
     """dv-elzo: the Dataset checks and File checks titles share one inset.
 

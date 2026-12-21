@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from ui.commands import Command, CommandRegistry
 from ui.i18n import t
-from ui.theme import FIELD_GAP, SHADOW_BLUR, SHADOW_DY
+from ui.theme import FIELD_GAP, SHADOW_BLUR, SHADOW_DY, selectable_labels
 from ui.widgets import (
     make_caption_label,
     make_dialog_close_mark,
@@ -129,6 +129,9 @@ class CommandPalette(QDialog):
         header_layout.setSpacing(6)
         header_layout.addWidget(make_dialog_title(t("command.palette.title")))
         surface_layout.addWidget(header)
+        # The header is a static strip (title only), so its words may be
+        # copied; the palette's own list rows stay non-selectable (dv-wvbd).
+        selectable_labels(header)
 
         self._close_mark = make_dialog_close_mark(
             accessible_name=t("dialogs.close"),
@@ -158,6 +161,7 @@ class CommandPalette(QDialog):
 
         self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
         self._hint = make_caption_label(t("command.palette.hint"), wrap=False)
+        selectable_labels(self._footer)
         footer_layout.addWidget(self._hint)
         footer_layout.addStretch(1)
         surface_layout.addWidget(self._footer)
@@ -359,9 +363,13 @@ class ShortcutOverlay(QDialog):
         body_layout.setContentsMargins(24, 14, 24, 20)
         body_layout.addWidget(build_shortcut_grid(registry, body))
         surface_layout.addWidget(body, 1)
+        # The map's grid is built once and never rebuilt, so its labels are
+        # safe to make selectable (the palette's live-rebuilt list is not).
+        selectable_labels(body)
 
         self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
         footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint"), wrap=False))
+        selectable_labels(self._footer)
         footer_layout.addStretch(1)
         surface_layout.addWidget(self._footer)
 
