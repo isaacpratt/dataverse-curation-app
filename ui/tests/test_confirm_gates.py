@@ -278,6 +278,39 @@ def test_running_confirm_keeps_the_high_stakes_shape(qapp):
     assert results == [False], "a backdrop-guarded confirm must end on the safe answer"
 
 
+def test_info_dialog_drops_the_dead_glyph(qapp, monkeypatch):
+    """dv-z52k: show_info leads with its copy; warnings keep their glyph.
+
+    show_info used to render a static Lucide "info" glyph above the message
+    — decorative chrome with no tooltip, text or action, and nothing to
+    hover. The body now starts straight at the copy; the warning and
+    critical dialogs keep their severity glyph rows (triangle-alert /
+    octagon-x), because those carry meaning.
+    """
+    from ui.dialogs import show_critical, show_info, show_warning
+
+    first_kind: list[str] = []
+
+    def _exec(self):
+        first = self._body_widget.layout().itemAt(0)
+        first_kind.append("message" if first.widget() is not None else "glyph-row")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", _exec)
+    host = QWidget()
+    host.show()
+    qapp.processEvents()
+
+    show_info(host, "Title", "Body")
+    show_warning(host, "Title", "Body")
+    show_critical(host, "Title", "Body")
+    qapp.processEvents()
+
+    assert first_kind == ["message", "glyph-row", "glyph-row"], (
+        "info dialog leads with its message; warning/critical keep severity glyphs"
+    )
+
+
 def test_exec_dialogs_delete_themselves(qapp, monkeypatch):
     """Every exec'd dialog frees its native object - none linger hidden (dv-kjvj)."""
     from ui.dialogs import confirm, show_critical, show_info, show_warning

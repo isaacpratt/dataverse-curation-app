@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
 
 from ui.i18n import t
 from ui.theme import (
-    ACCENT_PRIMARY,
     STATE_ERROR_GRAPHIC,
     STATE_WARNING_GRAPHIC,
 )
@@ -27,7 +26,6 @@ from ui.widgets import (
 _ICON_COLORS = {
     "triangle-alert": STATE_WARNING_GRAPHIC,
     "octagon-x": STATE_ERROR_GRAPHIC,
-    "info": ACCENT_PRIMARY,
 }
 
 # Plain-language rewrites for the failures workers actually raise. Matched
@@ -221,8 +219,13 @@ def show_info(
     details: str = "",
     retry: Callable[[], None] | None = None,
 ) -> None:
-    """Informational dialog with copyable details."""
-    _show(parent, title, text, "info", details, retry)
+    """Informational dialog with copyable details.
+
+    No lead-in glyph: an info (i) above the copy is dead chrome — the
+    message itself is the content — so the body starts at the text. The
+    warning and critical dialogs keep their severity glyphs (dv-z52k).
+    """
+    _show(parent, title, text, "", details, retry)
 
 
 def confirm(parent: QWidget | None, title: str, text: str, *, confirm_label: str = "") -> bool:

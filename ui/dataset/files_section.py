@@ -30,6 +30,7 @@ from ui.widgets import (
     SEARCH_DEBOUNCE_MS,
     AppTree,
     WrapRow,
+    add_info_tip,
     fit_tree_height,
     make_action_button,
     make_card,
@@ -47,9 +48,19 @@ class FilesSection(DetailState):
 
     def _build_file_manifest_card(self, download_button: QPushButton | None = None) -> QFrame:
         card, _body_unused, _title, header_lay = make_card(t("detail.sections.file_manifest"))
+        # The (i) explains the File checks card: what it covers, how the
+        # folder > file > check tree reads, and where dataset-level results
+        # live (dv-z52k, restoring what fffb023 wrongly deleted as dead
+        # chrome — the Download Dataset tool explains that action, not the
+        # card's contents).
+        add_info_tip(
+            header_lay,
+            t("detail.files.tip"),
+            name=t("detail.sections.file_manifest"),
+        )
         _body_unused.setContentsMargins(0, 0, 0, 0)
         _body_unused.setSpacing(0)
-        # The title bar carries the title and every tool (2026-11-24):
+        # The title bar carries the title + (i) and every tool (2026-11-24):
         # search, status filter, Verify files, Open folder, Collapse all
         # live on the card header row.
         self._open_folder_btn = make_action_button(
@@ -71,7 +82,7 @@ class FilesSection(DetailState):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        # The title bar carries the title; every tool rides on the same
+        # The title bar carries the title + (i); every tool rides on the same
         # row (dv-bgqt): the search field is the stretchy item and the action
         # buttons are the compact cell face, so the header stays one line at
         # the 960px floor instead of stacking a filter row above a button row.

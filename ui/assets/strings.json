@@ -1196,6 +1196,7 @@
     "files": {
       "not_in_report": "Not in report",
       "no_automated_check": "No automated check",
+      "tip": "File checks: every file in this dataset — the staged download when available, otherwise the Dataverse inventory — grouped folder > file > check. Expand a file to see every per-file result, passes included; hover a check for its full message and details. Dataset-level results live under Dataset checks above. Open folder reveals the staged files.",
       "open_folder": "Open folder",
       "open_folder_tip": "Open the staged download folder in the file explorer",
       "expand_all": "Expand all",

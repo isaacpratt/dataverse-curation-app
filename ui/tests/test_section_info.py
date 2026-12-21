@@ -45,11 +45,8 @@ def test_dataset_sections_get_info_tips_and_no_legend(qapp):
         # The merged card has its own (i) and, while it still builds one, a
         # second from the auto-checks section it swallowed (dv-gfx.5, 9).
         assert len(_tips(view._meta_card)) in (1, 2)
-        # The File checks card's (i) was dead chrome (dv-wvbd): the Download
-        # Dataset tool button on the same header already explains the card,
-        # so it must stay gone.
-        assert len(_tips(view._file_card)) == 0
         for card in (
+            view._file_card,
             view._version_card,
             view._dataset_log_card,
         ):
