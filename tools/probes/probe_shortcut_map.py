@@ -136,6 +136,68 @@ def _pump(app, rounds: int = 8) -> None:
         app.processEvents()
 
 
+def _check_row_labels(palette, report) -> None:
+    """Verify every visible palette row shows its command's label and chord."""
+    from PySide6.QtWidgets import QLabel
+
+    mismatched: list[str] = []
+    for row, command in enumerate(palette._rows):
+        if command is None:
+            continue
+        widget = palette._list.itemWidget(palette._list.item(row))
+        labels = [label.text() for label in widget.findChildren(QLabel)]
+        if not labels or labels[0] != command.label:
+            mismatched.append(f"{command.id}: label")
+        elif command.shortcut and (len(labels) < 2 or labels[1] != command.shortcut):
+            mismatched.append(f"{command.id}: chord")
+    report.check(
+        not mismatched, "every row shows its own label and chord", ", ".join(mismatched[:4])
+    )
+
+
+def _check_bound_window_chords(window, app, report) -> None:
+    """Verify the window binds the advertised chords (dv-efdz).
+
+    The map promises "?" and "Ctrl+K"; the window must bind both as
+    WindowShortcuts so they reach the shortcut runner from any focused
+    child - a type-ahead list or a table - instead of relying on a key
+    bubbling to MainWindow.keyPressEvent (which a list swallows). Text
+    fields still keep the key through Qt's ShortcutOverride.
+    """
+    from PySide6.QtCore import Qt as _Qt
+
+    bound = {s.key().toString(): s for s in window._shortcuts}
+    for chord in ("?", "Ctrl+K", "Ctrl+,", "Ctrl+L", "Alt+Left"):
+        report.check(chord in bound, f"the window binds {chord}")
+        if chord in bound:
+            report.check(
+                bound[chord].context() == _Qt.ShortcutContext.WindowShortcut,
+                f"{chord} is a WindowShortcut",
+            )
+    q_entry = bound.get("?")
+    if q_entry is not None:
+        q_entry.activated.emit()
+        _pump(app, 6)
+        report.check(
+            window._shortcuts_overlay is not None and window._shortcuts_overlay.isVisible(),
+            "pressing ? opens the shortcut map",
+        )
+        if window._shortcuts_overlay is not None:
+            window._shortcuts_overlay.close()
+        _pump(app)
+    k_entry = bound.get("Ctrl+K")
+    if k_entry is not None:
+        k_entry.activated.emit()
+        _pump(app, 6)
+        report.check(
+            getattr(window, "_palette", None) is not None and window._palette.isVisible(),
+            "pressing Ctrl+K opens the palette",
+        )
+        if getattr(window, "_palette", None) is not None:
+            window._palette.close()
+        _pump(app)
+
+
 def main() -> int:
     app, cfg = boot()
     from PySide6.QtWidgets import QLabel
@@ -194,19 +256,7 @@ def main() -> int:
     check_heading_ink(palette, report)
 
     # Every visible row shows the words and the chord of its command.
-    mismatched: list[str] = []
-    for row, command in enumerate(palette._rows):
-        if command is None:
-            continue
-        widget = palette._list.itemWidget(palette._list.item(row))
-        labels = [label.text() for label in widget.findChildren(QLabel)]
-        if not labels or labels[0] != command.label:
-            mismatched.append(f"{command.id}: label")
-        elif command.shortcut and (len(labels) < 2 or labels[1] != command.shortcut):
-            mismatched.append(f"{command.id}: chord")
-    report.check(
-        not mismatched, "every row shows its own label and chord", ", ".join(mismatched[:4])
-    )
+    _check_row_labels(palette, report)
 
     # Filtering narrows to the matching commands.
     palette._search.setText("settings")
@@ -282,6 +332,12 @@ def main() -> int:
     report.check(map_chords == chords, "the map and the palette show the same chords")
 
     overlay.close()
+    for _ in range(4):
+        app.processEvents()
+
+    # -- the window really binds the advertised chords (dv-efdz) -----------
+    _check_bound_window_chords(window, app, report)
+
     window.close()
     for _ in range(6):
         app.processEvents()

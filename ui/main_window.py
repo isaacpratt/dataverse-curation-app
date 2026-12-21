@@ -620,6 +620,11 @@ class MainWindow(QMainWindow):
         # does not garbage-collect them (required on some bindings).
         # The list is the app-level half of the shortcut map (dv-khjy): the
         # palette and the ? overlay are built from the same commands.
+        # All five are WindowShortcuts, so they fire from any child widget
+        # (settings pages, the detail view, the response composer). The "?"
+        # chord is a real QShortcut too (dv-efdz): a type-ahead list swallows
+        # the key before MainWindow.keyPressEvent ever sees it, and Qt's
+        # ShortcutOverride keeps the same shortcut out of text fields.
         try:
             self._shortcuts = [
                 QShortcut(
@@ -641,6 +646,11 @@ class MainWindow(QMainWindow):
                     QKeySequence("Ctrl+K", QKeySequence.SequenceFormat.PortableText),
                     self,
                     self.open_command_palette,
+                ),
+                QShortcut(
+                    QKeySequence("?", QKeySequence.SequenceFormat.PortableText),
+                    self,
+                    self.show_shortcut_overlay,
                 ),
             ]
         except Exception:
@@ -1415,22 +1425,14 @@ class MainWindow(QMainWindow):
         self._show_pane("settings")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Open the shortcut map on "?" - unless a text field is being typed in.
+        """Pass unhandled keys on to Qt's default handling.
 
-        A QShortcut would fire before the focused widget sees the key, so
-        typing a question mark in the response letter would open the map
-        instead. Key events reach here only when no child handled them,
-        which is exactly "the curator is not typing".
+        The "?" shortcut map used to live here, reached only when no child
+        consumed the key - a type-ahead list (the Settings nav) swallowed it
+        first, so the map could not open from there. It is a WindowShortcut
+        on the window now (dv-efdz), which fires from every child widget
+        while Qt's ShortcutOverride keeps it out of text fields.
         """
-        try:
-            modifiers = event.modifiers()
-            typing_modifier = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
-            if event.key() == Qt.Key.Key_Question and not (modifiers & typing_modifier):
-                self.show_shortcut_overlay()
-                event.accept()
-                return
-        except Exception:
-            pass
         try:
             super().keyPressEvent(event)
         except Exception:

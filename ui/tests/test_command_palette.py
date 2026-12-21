@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -211,6 +213,128 @@ def test_ctrl_k_is_registered_and_opens_the_palette(win, qapp):
     assert palette is not None, "the Ctrl+K chord must open the palette"
     assert palette.isVisible()
     palette.close()
+
+
+def test_question_mark_shortcut_opens_the_overlay(win, qapp):
+    """? is a real window chord and it opens the shortcut map (dv-efdz).
+
+    The map has always advertised "?" as its chord; the app only handled it
+    through MainWindow.keyPressEvent, which a type-ahead list (the Settings
+    nav) swallowed before it reached the window. It is a WindowShortcut now,
+    so it fires from any focused child. Same offscreen approach as the
+    Ctrl+K case above: fire the chord through the shortcut object.
+    """
+    chords = {shortcut.key().toString() for shortcut in win._shortcuts}
+    assert "?" in chords
+    entry = next(sc for sc in win._shortcuts if sc.key().toString() == "?")
+    assert entry.context() == Qt.ShortcutContext.WindowShortcut
+    entry.activated.emit()
+    overlay = getattr(win, "_shortcuts_overlay", None)
+    assert overlay is not None, "the ? chord must open the shortcut map"
+    assert overlay.isVisible()
+    overlay.close()
+
+
+def test_question_mark_shortcut_respects_text_fields(qapp):
+    """? opens the map from a list or table but never from a text field.
+
+    A bare probe window pins the ShortcutOverride contract that makes the
+    WindowShortcut safe: a focused QListWidget or QTableWidget lets the
+    chord fire (that is the Settings nav / libraries table case), while a
+    QLineEdit, QPlainTextEdit, QTextEdit or editable QComboBox accepts the
+    key and inserts "?" with the shortcut never firing. This is exactly what
+    the old keyPressEvent fallback had to hand-imitate and could not do.
+    """
+    from PySide6.QtGui import QKeySequence, QShortcut
+    from PySide6.QtWidgets import (
+        QApplication,
+        QComboBox,
+        QLineEdit,
+        QListWidget,
+        QMainWindow,
+        QPlainTextEdit,
+        QTableWidget,
+        QTableWidgetItem,
+        QTextEdit,
+        QWidget,
+    )
+
+    win = QMainWindow()
+    win.resize(700, 500)
+    central = QWidget(win)
+    win.setCentralWidget(central)
+
+    line = QLineEdit(central)
+    line.move(10, 10)
+    line.resize(220, 28)
+    plain = QPlainTextEdit(central)
+    plain.move(10, 50)
+    plain.resize(220, 80)
+    rich = QTextEdit(central)
+    rich.move(10, 140)
+    rich.resize(220, 80)
+    combo = QComboBox(central)
+    combo.setEditable(True)
+    combo.addItem("alpha")
+    combo.move(10, 230)
+    combo.resize(220, 28)
+    lst = QListWidget(central)
+    lst.move(250, 10)
+    lst.resize(200, 140)
+    lst.addItem("alpha")
+    table = QTableWidget(1, 1, central)
+    table.move(250, 160)
+    table.resize(200, 140)
+    table.setItem(0, 0, QTableWidgetItem("alpha"))
+
+    fired = []
+
+    def on_q() -> None:
+        fired.append(type(QApplication.focusWidget()).__name__)
+
+    sc = QShortcut(QKeySequence("?"), win, on_q)
+    win.show()
+    for _ in range(5):
+        qapp.processEvents()
+    try:
+        # Text inputs keep the key: char lands, shortcut stays silent.
+        # Each widget family reads its delivered text differently, so the
+        # reader rides next to the widget. They are heterogeneous test
+        # fixtures (not app types under check), so Any is the honest type.
+        text_inputs: tuple[tuple[Any, Callable[[Any], str]], ...] = (
+            (line, lambda w: w.text()),
+            (plain, lambda w: w.toPlainText()),
+            (rich, lambda w: w.toPlainText()),
+            (combo, lambda w: w.currentText()),
+        )
+        for text_widget, text_of in text_inputs:
+            text_widget.setFocus(Qt.FocusReason.MouseFocusReason)
+            for _ in range(3):
+                qapp.processEvents()
+            QTest.keyClick(text_widget, Qt.Key.Key_Question, delay=1)
+            for _ in range(3):
+                qapp.processEvents()
+            result = text_of(text_widget)
+            assert "?" in result, f"typing ? in {type(text_widget).__name__} must insert the char"
+            assert fired == [], (
+                f"typing ? in {type(text_widget).__name__} must not fire the shortcut"
+            )
+
+        # Item views let the chord through: the Settings nav and tables.
+        for view in (lst, table):
+            view.setFocus(Qt.FocusReason.MouseFocusReason)
+            for _ in range(3):
+                qapp.processEvents()
+            before = len(fired)
+            QTest.keyClick(view, Qt.Key.Key_Question, delay=1)
+            for _ in range(3):
+                qapp.processEvents()
+            assert len(fired) == before + 1, f"? on a {type(view).__name__} must fire the shortcut"
+    finally:
+        sc.setParent(None)
+        win.close()
+        for _ in range(3):
+            qapp.processEvents()
 
 
 def test_shortcut_overlay_lists_the_same_chords(win, qapp):
