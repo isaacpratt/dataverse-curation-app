@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from ui.commands import Command, CommandRegistry
 from ui.i18n import t
-from ui.theme import FIELD_GAP
+from ui.theme import FIELD_GAP, SHADOW_BLUR, SHADOW_DY
 from ui.widgets import (
     make_caption_label,
     make_dialog_close_mark,
@@ -45,6 +45,21 @@ from ui.widgets import (
 
 #: One row height, shared by the group headings and the command rows.
 _ROW_HEIGHT = 30
+
+#: Clear air around the surface for the elevation shadow (blur + drop), so the
+#: drop-shadow paints on the translucent stage instead of clipping at the edge of
+#: the frameless window (dv-wjfr).
+_SHADOW_MARGIN = SHADOW_BLUR + SHADOW_DY
+
+#: The overlays' design widths, mirroring the modal shell's own surface sizes:
+#: the palette wants a little more lead room than the shortcut map.
+_PALETTE_WIDTH = 560
+_OVERLAY_WIDTH = 460
+
+#: Floors the overlays never drop below on show, so even a sparse map opens as a
+#: legible card: 220 keeps the palette's list comfortably tall on a tiny window.
+_PALETTE_MIN_HEIGHT = 220
+_OVERLAY_MIN_HEIGHT = 150
 
 
 def _row_widget(command: Command, parent: QWidget | None = None) -> QWidget:
@@ -84,7 +99,6 @@ class CommandPalette(QDialog):
         #: One entry per list row: the command, or None for a group heading.
         self._rows: list[Command | None] = []
         self.setWindowTitle(t("command.palette.title"))
-        self.setMinimumWidth(560)
         self.setModal(False)
         # The same frameless, translucent stage as the modal shell - but
         # non-modal: no scrim, no focus trap. Esc closes, the search keeps
@@ -94,10 +108,16 @@ class CommandPalette(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
+        # The surface is the whole dialog: one inset fitting its natural
+        # width, with ``_SHADOW_MARGIN`` of transparent stage around it for
+        # the elevation shadow. Geometry is applied at show time by
+        # :func:`_place_overlay` - never via a minimum width, which would
+        # overflow a small host window (dv-wjfr).
         stack = QVBoxLayout(self)
-        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setContentsMargins(_SHADOW_MARGIN, _SHADOW_MARGIN, _SHADOW_MARGIN, _SHADOW_MARGIN)
         stack.setSpacing(0)
         self.surface, surface_layout = make_dialog_surface(self)
+        stack.addWidget(self.surface)
 
         # ---- header: dialog title over the search field; the 56px right
         #      gutter gives the close mark its room ----
@@ -280,6 +300,12 @@ class CommandPalette(QDialog):
             return
         super().keyPressEvent(event)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        _place_overlay(self, _PALETTE_WIDTH, _PALETTE_MIN_HEIGHT)
+        # The search owns the open keyboard path (dv-wjfr).
+        self._search.setFocus(Qt.FocusReason.OtherFocusReason)
+
 
 class ShortcutOverlay(QDialog):
     """The shortcut map: the same commands, grouped, with their chords."""
@@ -287,7 +313,6 @@ class ShortcutOverlay(QDialog):
     def __init__(self, registry: CommandRegistry, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("command.shortcuts.title"))
-        self.setMinimumWidth(460)
         self.setModal(False)
         # Same frameless, translucent, self-deleting stage as the palette,
         # so the host's singleton guard can rebuild it cleanly (dv-4w4g).
@@ -295,10 +320,12 @@ class ShortcutOverlay(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
+        # Same one-surface stage as the palette (dv-wjfr).
         stack = QVBoxLayout(self)
-        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setContentsMargins(_SHADOW_MARGIN, _SHADOW_MARGIN, _SHADOW_MARGIN, _SHADOW_MARGIN)
         stack.setSpacing(0)
         self.surface, surface_layout = make_dialog_surface(self)
+        stack.addWidget(self.surface)
 
         # ---- header: the same dialog-title row as the palette ----
         header = QWidget(self.surface)
@@ -325,6 +352,73 @@ class ShortcutOverlay(QDialog):
         footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint")))
         footer_layout.addStretch(1)
         surface_layout.addWidget(self._footer)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        _place_overlay(self, _OVERLAY_WIDTH, _OVERLAY_MIN_HEIGHT)
+
+
+def _place_overlay(
+    dialog: CommandPalette | ShortcutOverlay,
+    fixed_width: int,
+    min_height: int,
+) -> None:
+    """Size an overlay to its surface and centre it on its parent window.
+
+    The re-skin wrapped both overlays in the shared DialogSurface but never
+    added it to the dialog's stack, so they opened zero-height: the chord
+    fired, the main window lost focus, and nothing drew (dv-wjfr). Geometry
+    is now applied at show time, mirroring the modal shell's
+    ``AppDialog._restyle_geometry``: the frameless translucent window spans
+    the surface plus ``_SHADOW_MARGIN`` of clear air for the elevation
+    shadow, centred on the top-level window that raised it, never wider or
+    taller than it. A parentless dialog (headless / probe) falls back to the
+    trigger's screen's available geometry, then to a nominal 640x480.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    rect: QRect | None = None
+    parent = dialog.parentWidget()
+    if parent is not None:
+        window = parent.window()
+        if window is not None and window is not dialog:
+            rect = window.geometry()
+    if rect is None or rect.width() < 40 or rect.height() < 40:
+        screen = dialog.screen() or QApplication.primaryScreen()
+        rect = screen.availableGeometry() if screen is not None else QRect(0, 0, 640, 480)
+    if rect.width() < 40 or rect.height() < 40:
+        rect = QRect(0, 0, 640, 480)
+
+    # Sizing the window from the surface's *sizeHint* (not its minimum)
+    # shows the whole overlay — the shortcut grid's row heights and the
+    # palette's list never clip. Anything at or above the layout minimum
+    # sticks exactly, so the centring below cannot be pushed off by the
+    # widget resizing itself afterwards; the minimum is still a floor.
+    content = dialog.surface.sizeHint()
+    surface_w = int(
+        max(200, min(max(fixed_width, content.width()), rect.width() - 2 * _SHADOW_MARGIN))
+    )
+    surface_h = int(
+        max(
+            min_height,
+            min(
+                max(content.height(), dialog.surface.minimumSizeHint().height()),
+                rect.height() - 2 * _SHADOW_MARGIN,
+            ),
+        )
+    )
+
+    width = surface_w + 2 * _SHADOW_MARGIN
+    height = surface_h + 2 * _SHADOW_MARGIN
+    dialog.setGeometry(
+        rect.x() + (rect.width() - width) // 2,
+        rect.y() + (rect.height() - height) // 2,
+        width,
+        height,
+    )
+    dialog.surface.raise_()
+    dialog.raise_()
+    dialog.activateWindow()
 
 
 def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None) -> QWidget:

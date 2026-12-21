@@ -17,6 +17,7 @@ from _common import Report, boot, save_artifact
 
 if TYPE_CHECKING:
     from ui.command_palette import CommandPalette, ShortcutOverlay
+    from ui.main_window import MainWindow
 
 
 def check_map_group_titles(overlay: ShortcutOverlay, report: Report) -> None:
@@ -183,6 +184,9 @@ def _check_bound_window_chords(window, app, report) -> None:
             "pressing ? opens the shortcut map",
         )
         if window._shortcuts_overlay is not None:
+            _check_overlay_drawn(
+                window._shortcuts_overlay, window, report, "the ? map", min_height=150
+            )
             window._shortcuts_overlay.close()
         _pump(app)
     k_entry = bound.get("Ctrl+K")
@@ -194,8 +198,52 @@ def _check_bound_window_chords(window, app, report) -> None:
             "pressing Ctrl+K opens the palette",
         )
         if getattr(window, "_palette", None) is not None:
+            _check_overlay_drawn(window._palette, window, report, "the palette", min_height=220)
             window._palette.close()
         _pump(app)
+
+
+def _check_overlay_drawn(
+    dialog: CommandPalette | ShortcutOverlay,
+    window: MainWindow,
+    report: Report,
+    what: str,
+    *,
+    min_height: int,
+) -> None:
+    """Assert the overlay draws full-size, centred on its parent window (dv-wjfr).
+
+    The regression: the re-skin built the shared DialogSurface but never
+    added it to the dialog's layout, so both overlays opened zero-height —
+    the chord fired, the main window lost focus, and nothing was drawn.
+    Every geometry assertion here is window-relative, never screen-fixed:
+    the surface must be a real, legible card wholly inside and centred on
+    the app window that opened it, with only the elevation shadow clearing
+    around it.
+    """
+    from PySide6.QtCore import QRect
+
+    win_rect = window.geometry()
+    geo = dialog.geometry()
+    surface = dialog.surface.geometry()
+    surface_rect = QRect(geo.topLeft() + surface.topLeft(), surface.size())
+
+    failures: list[str] = []
+    if dialog.height() < min_height:
+        failures.append(f"dialog height {dialog.height()} < {min_height}")
+    if surface.height() < 150:
+        failures.append(f"surface height {surface.height()} < 150")
+    if surface.width() < 400:
+        failures.append(f"surface width {surface.width()} < 400")
+    if not win_rect.contains(surface_rect):
+        failures.append(f"surface {surface_rect} escapes window {win_rect}")
+    dx = surface_rect.x() - win_rect.x() - (win_rect.width() - surface_rect.width()) // 2
+    dy = surface_rect.y() - win_rect.y() - (win_rect.height() - surface_rect.height()) // 2
+    if abs(dx) > 3 or abs(dy) > 3:
+        failures.append(f"surface off-centre by ({dx}, {dy})")
+    report.check(
+        not failures, f"{what} draws real and centred on the window", "; ".join(failures[:4])
+    )
 
 
 def main() -> int:
@@ -230,6 +278,7 @@ def main() -> int:
     for _ in range(6):
         app.processEvents()
     report.check(palette.isVisible(), "the palette opens")
+    _check_overlay_drawn(palette, window, report, "the palette", min_height=220)
     save_artifact(palette, "command_palette.png")
 
     rows = [command for command in palette._rows if command is not None]
@@ -317,6 +366,7 @@ def main() -> int:
     for _ in range(6):
         app.processEvents()
     report.check(overlay.isVisible(), "the ? map opens")
+    _check_overlay_drawn(overlay, window, report, "the ? map", min_height=150)
     save_artifact(overlay, "shortcut_map.png")
     check_map_group_titles(overlay, report)
     labels = [label.text() for label in overlay.findChildren(QLabel)]

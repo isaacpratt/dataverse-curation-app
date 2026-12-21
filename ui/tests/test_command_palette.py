@@ -144,6 +144,81 @@ def test_escape_closes_the_palette(qapp):
     palette.close()
 
 
+def test_palette_draws_real_and_centred_on_the_window(win, qapp):
+    """The palette sizes to its content and centres on the app window (dv-wjfr).
+
+    The reskin built the surface but never added it to the dialog's stack
+    layout, so the palette opened zero-height: nothing drew and the main
+    window lost focus. The dialog must now carry real geometry — height
+    from its content, 560 wide clamped to the window — wholly inside and
+    centred on the window that opened it, in window coordinates, never
+    screen-fixed. The surface is the dialog minus a small edge of clear
+    air for the elevation shadow, so the two sizes stay close.
+    """
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    win.resize(1200, 800)
+    for _ in range(4):
+        qapp.processEvents()
+    win_rect = win.geometry()
+
+    palette = build_command_palette(registry, win)
+    palette.show()
+    for _ in range(6):
+        qapp.processEvents()
+
+    geo = palette.geometry()
+    assert palette.isVisible(), "the palette must open"
+    assert palette.height() >= 220, f"palette drawn at height {palette.height()}"
+    assert palette.surface.isVisible(), "the surface must be laid out inside the dialog"
+    assert palette.surface.height() >= 150, f"surface height {palette.surface.height()}"
+    assert palette.surface.width() >= 400, f"surface width {palette.surface.width()}"
+    # The dialog is the surface plus a small shadow margin (not a screen-wide stage).
+    assert abs(geo.height() - palette.surface.height()) <= 48
+    assert abs(geo.width() - palette.surface.width()) <= 48
+    # Fully inside the app window, and centred on it, within a few px.
+    assert win_rect.contains(geo), f"palette {geo} escapes window {win_rect}"
+    assert abs((geo.x() - win_rect.x()) - (win_rect.width() - geo.width()) // 2) <= 3
+    assert abs((geo.y() - win_rect.y()) - (win_rect.height() - geo.height()) // 2) <= 3
+    palette.close()
+
+
+def test_shortcut_overlay_draws_real_and_centred_on_the_window(win, qapp):
+    """The ? map sizes to its content and centres on the app window (dv-wjfr).
+
+    Same zero-height failure as the palette (one missing addWidget in the
+    shared reskin surface); same fix, so the geometry contract is asserted
+    on both views over the same shown parent window.
+    """
+    from ui.command_palette import build_shortcut_overlay
+
+    registry, _calls = _registry()
+    win.resize(1200, 800)
+    for _ in range(4):
+        qapp.processEvents()
+    win_rect = win.geometry()
+
+    overlay = build_shortcut_overlay(registry, win)
+    overlay.show()
+    for _ in range(6):
+        qapp.processEvents()
+
+    geo = overlay.geometry()
+    assert overlay.isVisible(), "the ? map must open"
+    assert overlay.height() >= 150, f"overlay drawn at height {overlay.height()}"
+    assert overlay.surface.isVisible(), "the surface must be laid out inside the dialog"
+    assert overlay.surface.height() >= 150, f"surface height {overlay.surface.height()}"
+    assert overlay.surface.width() >= 400, f"surface width {overlay.surface.width()}"
+    # The dialog is the surface plus the same small shadow margin.
+    assert abs(geo.height() - overlay.surface.height()) <= 48
+    assert abs(geo.width() - overlay.surface.width()) <= 48
+    assert win_rect.contains(geo), f"overlay {geo} escapes window {win_rect}"
+    assert abs((geo.x() - win_rect.x()) - (win_rect.width() - geo.width()) // 2) <= 3
+    assert abs((geo.y() - win_rect.y()) - (win_rect.height() - geo.height()) // 2) <= 3
+    overlay.close()
+
+
 def test_registry_has_no_duplicate_shortcuts():
     registry, _calls = _registry()
     assert registry.duplicate_shortcuts() == {}
@@ -212,6 +287,7 @@ def test_ctrl_k_is_registered_and_opens_the_palette(win, qapp):
     palette = getattr(win, "_palette", None)
     assert palette is not None, "the Ctrl+K chord must open the palette"
     assert palette.isVisible()
+    assert palette.height() > 0, "the opened palette must draw, not sit at zero height (dv-wjfr)"
     palette.close()
 
 
@@ -232,6 +308,7 @@ def test_question_mark_shortcut_opens_the_overlay(win, qapp):
     overlay = getattr(win, "_shortcuts_overlay", None)
     assert overlay is not None, "the ? chord must open the shortcut map"
     assert overlay.isVisible()
+    assert overlay.height() > 0, "the ? map must draw, not sit at zero height (dv-wjfr)"
     overlay.close()
 
 
