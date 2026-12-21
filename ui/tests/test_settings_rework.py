@@ -5,6 +5,7 @@ module covers the pane wiring and the nav badge.
 """
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -103,12 +104,22 @@ class _FailingClient:
         raise RuntimeError("boom")
 
 
-def _spin(qapp, predicate, tries=300) -> bool:
-    for _ in range(tries):
+def _spin(qapp, predicate, timeout: float = 10.0) -> bool:
+    """Process Qt events until predicate holds or ``timeout`` seconds pass.
+
+    The identity refresh runs on a worker thread and returns through a
+    queued signal, so the wait must be measured in wall time: a fixed
+    number of processEvents() loops finishes in a few milliseconds and
+    loses the race on a loaded CI runner.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
         qapp.processEvents()
         if predicate():
             return True
-    return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.005)
 
 
 def test_identity_refreshes_on_token_entry_success(pane, qapp, monkeypatch):

@@ -134,6 +134,11 @@ def _shared() -> dict[str, Any]:
         "enrich_gate": None,
         "enrich_blocked": threading.Event(),
         "fail_page2": False,
+        "warnings": [],
+        "upsert_calls": 0,
+        "upsert_changed": 0,
+        "apply_calls": 0,
+        "paint_calls": 0,
     }
 
 
@@ -144,17 +149,49 @@ class _Env:
 
 
 def _make_env(tmp_path: Any, monkeypatch: Any) -> _Env:
+    import ui.dialogs as dialogs_module
     from curation.config import Config
     from ui.dashboard import DashboardView
 
     shared = _shared()
     monkeypatch.setattr("curation.client.DataverseClient", lambda base, token: _StubClient(shared))
+    monkeypatch.setattr(
+        dialogs_module,
+        "show_warning",
+        lambda parent, title, text, details="", retry=None: shared["warnings"].append(
+            (title, text, details)
+        ),
+    )
     cfg = Config()
     cfg.dataverse.base_url = "https://example.invalid"
     cfg.dataverse.collection = ""
     cfg.dataverse.api_token = "tok"
     cfg.app.workspace = tmp_path
     dash = DashboardView(cfg)
+    # Record each streaming-paint stage so a timed-out wait reports which
+    # link in the chain stalled instead of only "no rows after 15 s".
+    old_upsert = dash._upsert_discovered_rows
+    old_apply = dash._apply_filter
+    old_paint = dash._paint_rows_virtual
+
+    def _upsert(rows: list[dict[str, Any]]) -> bool:
+        shared["upsert_calls"] = int(shared.get("upsert_calls", 0)) + 1
+        changed = old_upsert(rows)
+        if changed:
+            shared["upsert_changed"] = int(shared.get("upsert_changed", 0)) + 1
+        return changed
+
+    def _apply() -> None:
+        shared["apply_calls"] = int(shared.get("apply_calls", 0)) + 1
+        old_apply()
+
+    def _paint(rows: list[dict[str, Any]]) -> None:
+        shared["paint_calls"] = int(shared.get("paint_calls", 0)) + 1
+        old_paint(rows)
+
+    dash._upsert_discovered_rows = _upsert  # type: ignore[method-assign]
+    dash._apply_filter = _apply  # type: ignore[method-assign]
+    dash._paint_rows_virtual = _paint  # type: ignore[method-assign]
     return _Env(dash, shared)
 
 
@@ -194,6 +231,35 @@ def _cleanup(env: _Env, qapp: Any) -> None:
     qapp.processEvents()
 
 
+def _wait_for(
+    qtbot: Any,
+    dash: Any,
+    shared: dict[str, Any],
+    predicate: Any,
+    what: str,
+    *,
+    timeout: int = 15000,
+) -> None:
+    """``qtbot.waitUntil`` with a stall report naming the stalled streaming link."""
+    try:
+        qtbot.waitUntil(predicate, timeout=timeout)
+    except Exception as exc:
+        raise AssertionError(
+            f"{what} timed out ({exc}): rows={row_count(dash)} "
+            f"all={len(getattr(dash, '_all_datasets', []))} "
+            f"pending={len(getattr(dash, '_pending_discovered', []))} "
+            f"timer_active={dash._stream_timer.isActive()} "
+            f"upsert={shared.get('upsert_calls')}/{shared.get('upsert_changed')} "
+            f"apply={shared.get('apply_calls')} paint={shared.get('paint_calls')} "
+            f"worker_alive={dash._worker is not None and dash._worker.isRunning()} "
+            f"progress={dash._progress.text()!r} warnings={shared.get('warnings')!r}"
+        ) from None
+
+
+def _wait_rows(dash: Any, shared: dict[str, Any], qtbot: Any, count: int) -> None:
+    _wait_for(qtbot, dash, shared, lambda: row_count(dash) >= count, f"painted rows >= {count}")
+
+
 def test_first_page_paints_before_crawl_finishes(qapp, qtbot, tmp_path, monkeypatch):
     env = _make_env(tmp_path, monkeypatch)
     dash = env.dash
@@ -202,7 +268,7 @@ def test_first_page_paints_before_crawl_finishes(qapp, qtbot, tmp_path, monkeypa
     dash.reload()
     try:
         assert env.shared["page1_done"].wait(15.0), "stub never delivered page 1"
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         pids = _painted_pids(dash)
         assert set(pids) == {PID_A, PID_B}, pids
         # The crawl is still blocked in discovery: nothing has finished.
@@ -233,11 +299,11 @@ def test_progressive_union_dedupes_and_never_loses_rows(qapp, qtbot, tmp_path, m
     qapp.processEvents()
     dash.reload()
     try:
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         before = set(_painted_pids(dash))
         assert before == {PID_A, PID_B}
         _release_page2(env)  # enrichment gate stays shut: still crawling
-        qtbot.waitUntil(lambda: row_count(dash) >= 3, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 3)
         after = _painted_pids(dash)
         assert set(after) == {PID_A, PID_B, PID_C}, after
         assert len(after) == len(set(after)), f"duplicate pids painted: {after}"
@@ -259,7 +325,7 @@ def test_enrichment_lands_in_place_without_blanking(qapp, qtbot, tmp_path, monke
     qapp.processEvents()
     dash.reload()
     try:
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         _release_page2(env)  # enrichment gate stays shut: blocks mid-enrichment
         assert env.shared["enrich_blocked"].wait(15.0), "stub never blocked in enrichment"
 
@@ -270,7 +336,7 @@ def test_enrichment_lands_in_place_without_blanking(qapp, qtbot, tmp_path, monke
                     return bool(ds.get("total_size_bytes") == 111)
             return False
 
-        qtbot.waitUntil(_enriched_visible, timeout=15000)
+        _wait_for(qtbot, dash, env.shared, _enriched_visible, "enriched row visible")
         assert dash._worker is not None
         assert dash._worker.isRunning()
         assert row_count(dash) >= 2, "enrichment must not blank the painted rows"
@@ -296,7 +362,7 @@ def test_final_reconciliation_and_save_after_paint(qapp, qtbot, tmp_path, monkey
     qapp.processEvents()
     dash.reload()
     try:
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         # Sort + selection + filter engaged mid-crawl must survive the finish.
         title_col = [
             k for k, _h, _v in __import__("ui.dashboard", fromlist=["COLUMNS"]).COLUMNS
@@ -350,7 +416,7 @@ def test_cancel_after_first_page_keeps_rows_and_clears_worker(qapp, qtbot, tmp_p
     qapp.processEvents()
     dash.reload()
     try:
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         worker = dash._worker
         assert worker is not None
         worker.requestInterruption()
@@ -376,7 +442,7 @@ def test_error_after_first_page_keeps_rows_and_shows_banner(qapp, qtbot, tmp_pat
     qapp.processEvents()
     dash.reload()
     try:
-        qtbot.waitUntil(lambda: row_count(dash) >= 2, timeout=15000)
+        _wait_rows(dash, env.shared, qtbot, 2)
         _release_all(env)
         _wait_worker_done(env, qtbot)
         assert row_count(dash) >= 2, "error must keep the rows already painted"
@@ -408,7 +474,7 @@ def test_warm_cache_rows_stay_visible_during_crawl(qapp, qtbot, tmp_path, monkey
             titles = {str(d.get("persistent_id")): d.get("title") for d in dash._all_datasets}
             return titles.get(PID_A) == "Zulu" and PID_B in _painted_pids(dash)
 
-        qtbot.waitUntil(_page1_visible, timeout=15000)
+        _wait_for(qtbot, dash, env.shared, _page1_visible, "page 1 visible over the warm cache")
         assert row_count(dash) >= 2, "warm refresh must not blank the queue"
         assert set(_painted_pids(dash)) >= {PID_A, PID_B}
         _release_page2(env)
