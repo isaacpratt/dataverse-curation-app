@@ -247,13 +247,28 @@ def _wait_for(
 
     iterations = 0
     start = time.monotonic()
+    timer = dash._stream_timer
+    timeline: list[str] = []
+
+    def _sample(tag: str) -> str:
+        return (
+            f"{tag}@{int((time.monotonic() - start) * 1000)}ms:"
+            f"rows={row_count(dash)},all={len(dash._all_datasets)},"
+            f"pend={len(dash._pending_discovered)},act={timer.isActive()},"
+            f"rem={timer.remainingTime()},int={timer.interval()}"
+        )
+
     while not predicate():
         if (time.monotonic() - start) * 1000.0 >= timeout:
             break
         iterations += 1
+        w0 = time.monotonic()
         qtbot.wait(10)
+        if iterations <= 12 or iterations % 50 == 0:
+            timeline.append(_sample(f"#{iterations}(wait={int((time.monotonic() - w0) * 1000)}ms)"))
     if predicate():
         return
+    before = _sample("before-probe")
     # At the moment of failure, does a brand-new timer on this thread fire?
     probe_hits: list[int] = []
     probe = QTimer()
@@ -266,22 +281,20 @@ def _wait_for(
     guard.setSingleShot(True)
     guard.setInterval(3000)
     guard.timeout.connect(loop.quit)
+    p0 = time.monotonic()
     probe.start()
     guard.start()
     loop.exec()
-    timer = dash._stream_timer
+    probe_ms = int((time.monotonic() - p0) * 1000)
+    after = _sample(f"after-probe({probe_ms}ms)")
     raise AssertionError(
-        f"{what} timed out ({timeout} ms, {iterations} waits): rows={row_count(dash)} "
-        f"all={len(getattr(dash, '_all_datasets', []))} "
-        f"pending={len(getattr(dash, '_pending_discovered', []))} "
-        f"timer_active={timer.isActive()} timer_interval={timer.interval()} "
-        f"timer_remaining={timer.remainingTime()} "
-        f"timer_on_this_thread={timer.thread() is QThread.currentThread()} "
+        f"{what} timed out ({timeout} ms, {iterations} waits): {before} | {after} | "
         f"probe_timer_fired={bool(probe_hits)} "
+        f"timer_on_this_thread={timer.thread() is QThread.currentThread()} "
         f"upsert={shared.get('upsert_calls')}/{shared.get('upsert_changed')} "
         f"apply={shared.get('apply_calls')} paint={shared.get('paint_calls')} "
         f"worker_alive={dash._worker is not None and dash._worker.isRunning()} "
-        f"progress={dash._progress.text()!r} warnings={shared.get('warnings')!r}"
+        f"warnings={shared.get('warnings')!r} | timeline={timeline}"
     )
 
 
