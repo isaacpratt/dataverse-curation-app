@@ -2,10 +2,13 @@
 
 Offscreen, against a throwaway workspace. Builds the shared AppDialog shell
 both in its standard dismissible form and its high-stakes form, then asserts
-the approved geometry: the surface is min(420/500/560, viewport - 40) wide
-and centred, the dim fills the screen, the close mark is a 28x28 button in
-the header's top-right (hidden for high-stakes), and the footer band reads
-secondary action, primary action, left-to-right, with the hint on the left.
+the approved geometry: the surface is min(420/500/560, window - 40) wide and
+centred on the app window, and the dim and stage cover exactly the app
+window - not the screen (dv-srle). Each window sits at a known position away
+from the screen's edge, so the checks can prove the dialog neither dims nor
+centres on the screen. The close mark is a 28x28 button in the header's
+top-right (hidden for high-stakes), and the footer band reads secondary
+action, primary action, left-to-right, with the hint on the left.
 
 This is the before/after instrument for the dialog-shell implementation; it
 asserts geometry in-process because a saved PNG proves nothing by itself.
@@ -18,7 +21,7 @@ from __future__ import annotations
 import sys
 
 from _common import Report, boot, save_artifact
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QLabel, QPushButton, QWidget
 
 
@@ -54,26 +57,50 @@ def main() -> int:
 
     report = Report("dialog shell geometry")
 
-    # One surface at each defined width, over the same host screen.
+    # One surface at each defined width, over the same host window. The
+    # window sits at a known position clear of the screen's edge, so the
+    # dialog can only cover and centre on the window (dv-srle).
     widths = AppDialog.SIZES
+    avail = app.primaryScreen().availableGeometry()
+    win_size = QSize(min(1100, avail.width() - 260), min(760, avail.height() - 200))
     for name, expected in widths.items():
         host = QWidget()
-        host.resize(1200, 800)
+        host.setGeometry(avail.x() + 120, avail.y() + 80, win_size.width(), win_size.height())
         host.show()
         app.processEvents()
+        window_rect = host.geometry()
         dlg = _dialog(app, host, width=name)
-        avail = dlg.screen().availableGeometry() if dlg.screen() else app.primaryScreen()
 
-        wanted = min(expected, avail.width() - 40)
+        # The stage spans exactly the app window, not the screen.
         report.check(
-            dlg.surface.width() == wanted,
-            f"the {name} surface is min({expected}, viewport - 40) wide",
-            f"surface={dlg.surface.width()} wanted={wanted}",
+            dlg.geometry() == window_rect,
+            f"the {name} dialog stage spans the app window",
+            f"stage={dlg.geometry()} window={window_rect}",
         )
         report.check(
-            abs(dlg.surface.x() - (avail.width() - dlg.surface.width()) // 2) <= 1,
-            f"the {name} surface is horizontally centred",
-            f"x={dlg.surface.x()}.",
+            dlg.scrim.geometry() == QRect(0, 0, window_rect.width(), window_rect.height()),
+            f"the {name} dim covers the app window, not the screen",
+            f"scrim={dlg.scrim.geometry()} window={window_rect.size()}",
+        )
+        outside = QPoint(window_rect.x() - 1, window_rect.y() - 1)
+        report.check(
+            not dlg.geometry().contains(outside),
+            f"the {name} dim stops at the window edge",
+            f"window@{window_rect.topLeft()} dim={dlg.geometry()}",
+        )
+
+        wanted = min(expected, window_rect.width() - 40)
+        report.check(
+            dlg.surface.width() == wanted,
+            f"the {name} surface is min({expected}, window - 40) wide",
+            f"surface={dlg.surface.width()} wanted={wanted}",
+        )
+        centre = dlg.surface.geometry().center()
+        report.check(
+            abs(centre.x() - window_rect.width() // 2) <= 1
+            and abs(centre.y() - window_rect.height() // 2) <= 1,
+            f"the {name} surface is centred on the app window",
+            f"centre={centre} window=({window_rect.width() // 2}, {window_rect.height() // 2})",
         )
         report.check(
             dlg.scrim.rect().contains(dlg.surface.geometry().center()),

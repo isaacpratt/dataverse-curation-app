@@ -3139,10 +3139,13 @@ class AppDialog(QDialog):
     - footer: a tinted band with a top hairline, right-aligned actions
       (secondary first, primary last) and an optional quiet hint.
 
-    Geometry (approved shell mockup): the surface is 420/500/560px wide
-    (``small``/``standard``/``wide``), clamped to the viewport minus 40,
-    centred on the screen that owns the trigger, and capped at viewport
-    height minus 40 with the body scrolling beyond that.
+    Geometry (dv-srle): the surface is 420/500/560px wide
+    (``small``/``standard``/``wide``), clamped to the app window minus
+    40, and the stage, dim and centred surface all cover the top-level
+    window that raised the dialog - not the whole screen. Headless or
+    probing without a parent window falls back to the trigger's
+    screen's available geometry. The body scrolls beyond the height cap
+    instead of growing the surface.
 
     Dismissal: Esc rejects always; a click on the dim outside the
     surface rejects a dismissible, non-high-stakes dialog; the close
@@ -3325,34 +3328,43 @@ class AppDialog(QDialog):
             self._restyle_geometry()
 
     def _restyle_geometry(self) -> None:
-        """Place the stage, dim and surface on the trigger's screen.
+        """Place the stage, dim and surface over the app window (dv-srle).
 
-        The dialog spans the screen's available geometry, the dim fills
-        it (the dim + backdrop surface), and the surface sits centred on
-        it: min(420/500/560, viewport - 40) wide, capped at viewport -
-        40 tall, with the body taking whatever the header and footer
-        leave and scrolling beyond it.
+        The dialog spans the top-level window that raised it, so the dim
+        covers only the app window's rectangle and the surface sits
+        centred on it: min(420/500/560, window - 40) wide, capped at
+        window - 40 tall, with the body taking whatever the header and
+        footer leave and scrolling beyond it. With no parent window
+        (headless/probe) it falls back to the trigger's screen's
+        available geometry. Computed at show time, so the dialog follows
+        the window wherever it was moved or resized before opening.
         """
         from PySide6.QtWidgets import QApplication
 
-        screen: QScreen | None = None
         candidate = self._trigger or self.parentWidget()
-        if candidate is not None and candidate.screen() is not None:
-            screen = candidate.screen()
-        if screen is None:
-            screen = self.screen() or QApplication.primaryScreen()
-        avail = screen.availableGeometry()
+        rect: QRect | None = None
+        if candidate is not None:
+            window = candidate.window()
+            if window is not None and window is not self:
+                rect = window.geometry()
+        if rect is None or rect.width() < 40 or rect.height() < 40:
+            screen = (
+                candidate.screen()
+                if candidate is not None and candidate.screen() is not None
+                else self.screen() or QApplication.primaryScreen()
+            )
+            rect = screen.availableGeometry() if screen is not None else QRect(0, 0, 640, 480)
 
-        self.setGeometry(avail)
+        self.setGeometry(rect)
         self.scrim.setGeometry(self.rect())
 
-        width = min(self.SIZES[self._width_name], avail.width() - 40)
+        width = min(self.SIZES[self._width_name], rect.width() - 40)
         width = int(max(200, width))
 
         header_h = self._header.sizeHint().height()
         footer_h = self.footer.sizeHint().height()
         content_h = self._body_widget.sizeHint().height() if self._body_widget is not None else 0
-        max_h = max(avail.height() - 40, 40)
+        max_h = max(rect.height() - 40, 40)
         body_max = int(max(0, max_h - header_h - footer_h))
         body_h = int(min(content_h + self.body_margins(), body_max))
         self.body.setFixedHeight(body_h)

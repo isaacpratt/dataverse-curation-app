@@ -234,6 +234,49 @@ def test_exec_end_deletes_the_dialog(qapp):
     assert not isValid(dlg), "the exec'd dialog must not survive its loop"
 
 
+# --- Geometry ------------------------------------------------------------
+
+
+def test_dialog_spans_and_centres_on_the_app_window(qapp):
+    """The stage, dim and surface cover the app window, not the screen (dv-srle).
+
+    The dialog opens over the top-level window that raised it: the dim
+    must not spill across the monitor, and the surface must hang on the
+    window's own centre.
+    """
+    screen = qapp.primaryScreen().availableGeometry()
+    host = QWidget()
+    host.setGeometry(
+        screen.x() + 60,
+        screen.y() + 40,
+        min(620, screen.width() - 120),
+        min(480, screen.height() - 80),
+    )
+    host.show()
+    qapp.processEvents()
+    try:
+        window_rect = host.geometry()
+        dlg = _show(qapp, host, title="Probe")
+        try:
+            assert dlg.geometry() == window_rect, (
+                "the stage must span the app window, not the screen"
+            )
+            assert dlg.scrim.size() == window_rect.size(), (
+                "the dim must cover exactly the app window"
+            )
+            assert not dlg.geometry().contains(
+                QPoint(window_rect.x() - 1, window_rect.y() - 1)
+            ), "the dim must not extend past the window's edge"
+            centre = dlg.surface.geometry().center()
+            assert abs(centre.x() - window_rect.width() // 2) <= 1
+            assert abs(centre.y() - window_rect.height() // 2) <= 1
+        finally:
+            _close(qapp, dlg)
+    finally:
+        host.close()
+        host.deleteLater()
+
+
 # --- Footer -------------------------------------------------------------
 
 
