@@ -1451,7 +1451,12 @@ def button_qss(
     )
 
 
-def page_background_qss(*names: str, theme: str | None = None) -> str:
+def page_background_qss(
+    *names: str,
+    theme: str | None = None,
+    page_radius: str | None = None,
+    page_surface: str | None = None,
+) -> str:
     """Build the page background rule for a view root.
 
     Every view sits on the page colour. A view sets it on its own root
@@ -1459,13 +1464,22 @@ def page_background_qss(*names: str, theme: str | None = None) -> str:
     into a nested card. The scroll areas come with it: a scroll area
     paints its own viewport, and without the rule the area shows the
     parent's colour around a white canvas.
+
+    ``page_radius`` rounds the named page roots to a radius token - the
+    settings tabs use it so the pale page fill matches the card radius
+    (dv-99lj). Default None keeps the fill square for every other caller
+    (main window pages, the review pane). ``page_surface`` swaps the
+    whole fill for a caller-chosen surface: the settings tabs run their
+    scroll lanes in the card surface so the clipped corners of the
+    rounded page blocks show the card, not a square pale slab.
     """
     theme = theme or ACTIVE_THEME
-    page = role("SURFACE_PAGE", theme)
+    page = role(page_surface or "SURFACE_PAGE", theme)
     parts = []
     if names:
         selectors = ", ".join(f"QWidget#{name}" for name in names)
-        parts.append(f"{selectors} {{ background: {page}; border: none; }}")
+        radius = f" border-radius: {page_radius};" if page_radius else ""
+        parts.append(f"{selectors} {{ background: {page}; border: none;{radius} }}")
     parts.append(f"QScrollArea {{ background: {page}; border: none; }}")
     return " ".join(parts)
 

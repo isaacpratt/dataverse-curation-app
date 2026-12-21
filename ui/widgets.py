@@ -377,8 +377,8 @@ _REBUILDERS: dict[str, Any] = {
         )
     ),
     # --- View-level sheets (dv-314). Colour args are role names. ---
-    "page_background": lambda w, names=(): w.setStyleSheet(
-        page_background_qss(*names, theme=_active_theme())
+    "page_background": lambda w, names=(), page_radius=None: w.setStyleSheet(
+        page_background_qss(*names, theme=_active_theme(), page_radius=page_radius)
     ),
     "surface_frame": lambda w, background, border, **kw: w.setStyleSheet(
         surface_frame_qss(background, border, theme=_active_theme(), **kw)
@@ -405,9 +405,11 @@ _REBUILDERS: dict[str, Any] = {
     # One sheet carrying both the page background and the lane: two
     # set_sheet calls on one widget would leave only the last sheet in
     # place (dv-f5yx follow-up, PanePageScroll).
-    "page_background_with_lane": lambda w, scope, surface="SURFACE_PAGE": w.setStyleSheet(
-        page_background_qss(theme=_active_theme())
-        + scrollbar_surface_qss(scope, surface, theme=_active_theme())
+    "page_background_with_lane": lambda w, scope, surface="SURFACE_PAGE", page_surface=None: (
+        w.setStyleSheet(
+            page_background_qss(theme=_active_theme(), page_surface=page_surface)
+            + scrollbar_surface_qss(scope, surface, theme=_active_theme())
+        )
     ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (

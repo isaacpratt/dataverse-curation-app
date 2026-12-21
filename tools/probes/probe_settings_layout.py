@@ -17,7 +17,11 @@ contract the approved mockups set:
 Then it checks the fixed-card geometry (dv-zif3): the settings card hangs
 on the window inset at any height, only the selected tab's content
 scrolls inside the card, and the overflow lives in that inner scroll
-area - never in a window-level scrollbar.
+area - never in a window-level scrollbar. It also checks the rounded pale
+page fill (dv-99lj): every tab's page root carries the themed
+``page_background`` sheet hook, and the frameless Help page's painted
+corner sits on the card surface instead of a square pale slab, in both
+light and dark.
 
 Finally it checks the Libraries content fit (dv-p05t): after the real
 versions land (resolved synchronously, the worker is stubbed), the
@@ -735,6 +739,81 @@ def main() -> int:
         f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
         f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
     )
+
+    # Rounded pale page fill (dv-99lj): each tab's page root paints the pale
+    # fill clipped to the card radius (the page_background sheet), so the
+    # scroll corner shows the card through the round clip instead of a square
+    # pale slab - the scroll lane itself cannot honour a QSS border-radius, so
+    # the fill moved to a root that can. The page root fills the viewport and
+    # carries the sheet's object-name hook; the frameless help page exposes
+    # the fill directly at its corner, so sample it there in both themes.
+    from PySide6.QtCore import Qt as _Qt
+    from PySide6.QtGui import QColor
+
+    from ui.theme import apply_theme, role, set_active_theme
+
+    page_root_names = {
+        "connection": "SettingsConnectionPage",
+        "libraries": "SettingsLibrariesPage",
+        "help": "SettingsHelpPage",
+        "about": "SettingsAboutPage",
+    }
+    roots_ok = True
+    for key, scroll in page_keys.items():
+        root = scroll.widget()
+        ok = (
+            root.objectName() == page_root_names[key]
+            and root.testAttribute(_Qt.WidgetAttribute.WA_StyledBackground)
+        )
+        roots_ok = roots_ok and ok
+        if not ok:
+            print(
+                f"  FAIL page root {key}: objectName={root.objectName()!r} "
+                f"styledBackground={root.testAttribute(_Qt.WidgetAttribute.WA_StyledBackground)}"
+            )
+    report.check(
+        roots_ok,
+        "every settings tab's page root carries the rounded-fill sheet hook",
+        "",
+    )
+
+    def _closer_to_card(img, theme_name: str) -> tuple[bool, bool, str, str]:
+        def _rgb(color: QColor) -> tuple[int, int, int]:
+            return (color.red(), color.green(), color.blue())
+
+        def _dist(a, b) -> int:
+            ca, cb = _rgb(a), _rgb(b)
+            return (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 + (ca[2] - cb[2]) ** 2
+
+        scroll = page_keys["help"]
+        w = scroll.width()
+        p_tl = scroll.mapTo(pane, QPoint(1, 1))
+        p_top = scroll.mapTo(pane, QPoint(w // 2, 6))
+        card = QColor(role("SURFACE_CARD", theme_name))
+        page = QColor(role("SURFACE_PAGE", theme_name))
+        corner = QColor(img.pixelColor(p_tl.x(), p_tl.y()))
+        top = QColor(img.pixelColor(p_top.x(), p_top.y()))
+        clipped = _dist(corner, card) < _dist(corner, page)
+        fill = top == page
+        return clipped, fill, corner.name(), top.name()
+
+    pane.resize(1152, 860)
+    for theme_name in ("light", "dark"):
+        set_active_theme(theme_name)
+        apply_theme(app, theme_name, retheme=True)
+        pane.select_page("help")
+        for _ in range(5):
+            app.processEvents()
+        clipped, fill, corner_name, top_name = _closer_to_card(pane.grab().toImage(), theme_name)
+        report.check(
+            clipped and fill,
+            f"help page fill rounds to the card in {theme_name}",
+            f"corner(1,1)={corner_name} top-edge={top_name} "
+            f"(card={role('SURFACE_CARD', theme_name).lower()} "
+            f"page={role('SURFACE_PAGE', theme_name).lower()})",
+        )
+    set_active_theme("light")
+    apply_theme(app, "light", retheme=True)
 
     # Libraries content fit (dv-p05t): single-drawn names + Version re-fit.
     _check_libraries_fit(pane, app, report)

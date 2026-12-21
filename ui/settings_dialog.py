@@ -67,6 +67,7 @@ from ui.theme import (
     FONT_SMALL,
     HINT_GAP,
     PAGE_PADDING,
+    RADIUS_LG,
     enable_table_copy,
     selectable_labels,
     transparent_surface_qss,
@@ -153,14 +154,31 @@ def _make_section_frame(object_name: str) -> tuple[QFrame, QFormLayout]:
     return frame, form
 
 
+def _round_settings_page(page: QWidget, object_name: str) -> QWidget:
+    """Give one settings tab's content root a rounded pale page fill (dv-99lj).
+
+    The tab scroll's own lane cannot honour a QSS ``border-radius`` (its
+    background fills square), so the pale page fill moves to the page
+    root that fills the viewport: a plain widget whose styled background
+    clips to the radius, leaving the card showing through the four
+    corners. The scroll lane behind it runs in the card surface.
+    """
+    page.setObjectName(object_name)
+    page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    set_sheet(page, "page_background", (object_name,), RADIUS_LG)
+    return page
+
+
 def _make_tab_scroll(object_name: str) -> QScrollArea:
     """Build the frameless scroll that owns one settings tab (dv-zif3).
 
     The card is a fixed frame in the window; only the selected tab's
     content scrolls, inside the card. One sheet carries the lane in the
     card-surface colour (so the scrollbar reads as part of the card, not
-    page) and the viewport background, keeping the inner page off the
-    page colour (two set_sheet calls would drop the first, dv-f5yx).
+    page) and the viewport background; the lane must not paint its own
+    square page fill, or the rounded corners of the tab's page block
+    would show a square pale slab behind them (dv-99lj). Two set_sheet
+    calls would drop the first (dv-f5yx).
     """
     scroll = QScrollArea()
     scroll.setObjectName(object_name)
@@ -168,10 +186,15 @@ def _make_tab_scroll(object_name: str) -> QScrollArea:
     scroll.setFrameShape(QFrame.Shape.NoFrame)
     scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    # The page fill lives on the tab's content root (see
+    # _round_settings_page); the lane paints the card surface behind it,
+    # so the white card shows through the page block's rounded corners
+    # instead of a square pale slab (dv-99lj).
     set_sheet(
         scroll,
         "page_background_with_lane",
         f"QScrollArea#{object_name}",
+        "SURFACE_CARD",
         "SURFACE_CARD",
     )
     return scroll
@@ -318,6 +341,10 @@ class SettingsPane(QWidget):
         # (dv-ub0: the Extensions page was rendering 640x480 inside a
         # 1016x693 stack, clipping the table's last row).
         connection_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # The whole tab page wears the rounded pale fill (dv-99lj); the
+        # scroll lane behind it is card-white so the four corners show the
+        # card, not a square pale slab.
+        _round_settings_page(connection_page, "SettingsConnectionPage")
         conn_lay = QVBoxLayout(connection_page)
         # One shared page inset on all four tabs (dv-yckw): the page adds
         # the same all-side padding the other tabs' panes get.
@@ -551,6 +578,8 @@ class SettingsPane(QWidget):
         # so nothing pushes rows out of line.
         ext_tab = QWidget()
         ext_tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # The rounded pale page fill, same as the other tabs (dv-99lj).
+        _round_settings_page(ext_tab, "SettingsLibrariesPage")
         ext_layout = QVBoxLayout(ext_tab)
         # The shared all-side page inset (dv-yckw), same as the other tabs.
         ext_layout.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
@@ -716,6 +745,8 @@ class SettingsPane(QWidget):
         self._about_pane = AboutPane(self)
         help_page = QWidget()
         help_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # The rounded pale page fill, same as the other tabs (dv-99lj).
+        _round_settings_page(help_page, "SettingsHelpPage")
         help_lay = QVBoxLayout(help_page)
         # The shared all-side page inset (dv-yckw), same as the other tabs.
         help_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
@@ -723,6 +754,8 @@ class SettingsPane(QWidget):
 
         about_page = QWidget()
         about_page.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # The rounded pale page fill, same as the other tabs (dv-99lj).
+        _round_settings_page(about_page, "SettingsAboutPage")
         about_lay = QVBoxLayout(about_page)
         # The shared all-side page inset (dv-yckw), same as the other tabs.
         about_lay.setContentsMargins(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING)
