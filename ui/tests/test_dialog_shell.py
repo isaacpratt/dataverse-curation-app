@@ -306,6 +306,36 @@ def test_footer_reads_hint_secondary_then_primary(qapp):
         _close(qapp, dlg)
 
 
+def test_footer_actions_are_right_aligned(qapp):
+    """The actions group at the footer's right edge; the hint stays left (dv-nix0)."""
+    from ui.widgets import AppDialog
+
+    dlg = AppDialog(title="Probe")
+    secondary = dlg.add_footer_action("Cancel", kind="secondary")
+    primary = dlg.add_footer_action("Confirm", kind="primary", default=True)
+    dlg.set_footer_hint("Quiet note")
+    dlg.show()
+    for _ in range(3):
+        qapp.processEvents()
+    try:
+        layout = dlg._footer_layout
+        assert layout.itemAt(1).spacerItem() is not None, (
+            "a stretch must hold the hint left and the actions right"
+        )
+        assert layout.indexOf(dlg._hint) == 0, "the hint stays on the far left"
+        assert layout.indexOf(secondary) < layout.indexOf(primary), (
+            "secondary reads before primary, left to right"
+        )
+        gap = dlg.footer.width() - (primary.x() + primary.width())
+        assert 0 <= gap <= 16, f"the primary must hug the footer's right edge (gap={gap})"
+        spacing = layout.spacing()
+        assert 0 <= primary.x() - (secondary.x() + secondary.width()) <= spacing, (
+            "the secondary must sit immediately left of the primary (within the layout spacing)"
+        )
+    finally:
+        _close(qapp, dlg)
+
+
 # --- Theme --------------------------------------------------------------
 
 

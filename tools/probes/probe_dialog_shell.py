@@ -8,7 +8,8 @@ window - not the screen (dv-srle). Each window sits at a known position away
 from the screen's edge, so the checks can prove the dialog neither dims nor
 centres on the screen. The close mark is a 28x28 button in the header's
 top-right (hidden for high-stakes), and the footer band reads secondary
-action, primary action, left-to-right, with the hint on the left.
+action, primary action, left-to-right, right-aligned in the band with the
+hint on the left (dv-nix0).
 
 This is the before/after instrument for the dialog-shell implementation; it
 asserts geometry in-process because a saved PNG proves nothing by itself.
@@ -149,6 +150,37 @@ def main() -> int:
             f"the {name} footer shows the quiet hint on the left",
             f"hint={hint is not None}",
         )
+
+        # The actions group at the footer's right edge: the primary hugs the
+        # right margin, the secondary sits flush to its left, and the hint
+        # stays on the far left (dv-nix0).
+        buttons = {
+            btn.objectName(): btn
+            for btn in dlg.footer.findChildren(QPushButton)
+            if btn.isVisible()
+        }
+        primary = buttons.get("PrimaryButton")
+        secondary = buttons.get("SecondaryButton")
+        if primary is not None and secondary is not None and hint is not None:
+            gap = dlg.footer.width() - (primary.x() + primary.width())
+            report.check(
+                0 <= gap <= 16,
+                f"the {name} primary action hugs the footer's right edge (dv-nix0)",
+                f"footer={dlg.footer.width()} right_gap={gap}",
+            )
+            spacing = dlg._footer_layout.spacing()
+            report.check(
+                0
+                <= primary.x() - (secondary.x() + secondary.width())
+                <= spacing,
+                f"the {name} secondary reads immediately left of the primary (dv-nix0)",
+                f"secondary={secondary.x()}+{secondary.width()} primary={primary.x()} spacing={spacing}",
+            )
+            report.check(
+                hint.x() < secondary.x(),
+                f"the {name} hint keeps the left of the actions (dv-nix0)",
+                f"hint_x={hint.x()} actions_x={secondary.x()}",
+            )
 
         path = save_artifact(dlg, f"dialog_shell_{name}.png")
         print(f"  [note] screenshot: {path.name}")

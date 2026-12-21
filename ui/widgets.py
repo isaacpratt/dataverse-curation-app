@@ -3295,7 +3295,7 @@ class AppDialog(QDialog):
             btn.clicked.connect(on_click)
         if default:
             btn.setDefault(True)
-        self._footer_layout.insertWidget(self._footer_layout.count() - 1, btn)
+        self._footer_layout.addWidget(btn)
         return btn
 
     def set_footer_hint(self, text: str) -> None:
