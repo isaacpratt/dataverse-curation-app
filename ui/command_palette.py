@@ -119,36 +119,41 @@ class CommandPalette(QDialog):
         self.surface, surface_layout = make_dialog_surface(self)
         stack.addWidget(self.surface)
 
-        # ---- header: dialog title over the search field; the 56px right
-        #      gutter gives the close mark its room ----
+        # ---- header: the dialog title on one row. The close mark floats
+        #      on the surface's top-right corner exactly like the modal
+        #      shell (dv-p61j): its room is the surface itself, so the
+        #      title keeps the plain 24px right margin.
         header = QWidget(self.surface)
         header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(24, 22, 56, 6)
+        header_layout.setContentsMargins(24, 22, 24, 6)
         header_layout.setSpacing(6)
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(8)
-        title_row.addWidget(make_dialog_title(t("command.palette.title")), 1)
-        close_mark = make_dialog_close_mark(
-            accessible_name=t("dialogs.close"),
-            tip=t("dialogs.close_tip"),
-            parent=header,
-        )
-        close_mark.clicked.connect(self.reject)
-        title_row.addWidget(close_mark, 0)
-        header_layout.addLayout(title_row)
-
-        self._search = make_search_field(t("command.palette.placeholder"), parent=header)
-        self._search.setMinimumWidth(0)
-        header_layout.addWidget(self._search)
+        header_layout.addWidget(make_dialog_title(t("command.palette.title")))
         surface_layout.addWidget(header)
 
-        self._list: QListWidget = make_list(parent=self)
-        self._list.setMinimumHeight(220)
-        surface_layout.addWidget(self._list, 1)
+        self._close_mark = make_dialog_close_mark(
+            accessible_name=t("dialogs.close"),
+            tip=t("dialogs.close_tip"),
+            parent=self.surface,
+        )
+        self._close_mark.clicked.connect(self.reject)
 
-        self._footer, footer_layout = make_dialog_footer(self.surface)
-        self._hint = make_caption_label(t("command.palette.hint"))
+        # ---- body: the search field over the list, both inside the body's
+        #      padding. The list is flush (no framed/rounded border), so the
+        #      header/body/footer joins read as straight lines (dv-p61j).
+        body = QWidget(self.surface)
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(24, 14, 24, 20)
+        body_layout.setSpacing(8)
+        self._search = make_search_field(t("command.palette.placeholder"), parent=body)
+        self._search.setMinimumWidth(0)
+        body_layout.addWidget(self._search)
+        self._list: QListWidget = make_list(flush=True, last=False, parent=body)
+        self._list.setMinimumHeight(220)
+        body_layout.addWidget(self._list, 1)
+        surface_layout.addWidget(body, 1)
+
+        self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
+        self._hint = make_caption_label(t("command.palette.hint"), wrap=False)
         footer_layout.addWidget(self._hint)
         footer_layout.addStretch(1)
         surface_layout.addWidget(self._footer)
@@ -327,29 +332,32 @@ class ShortcutOverlay(QDialog):
         self.surface, surface_layout = make_dialog_surface(self)
         stack.addWidget(self.surface)
 
-        # ---- header: the same dialog-title row as the palette ----
+        # ---- header: the same dialog title row as the palette; the close
+        #      mark floats on the surface's top-right corner (dv-p61j).
         header = QWidget(self.surface)
         header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(24, 22, 56, 6)
+        header_layout.setContentsMargins(24, 22, 24, 6)
         header_layout.setSpacing(6)
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(8)
-        title_row.addWidget(make_dialog_title(t("command.shortcuts.title")), 1)
-        close_mark = make_dialog_close_mark(
-            accessible_name=t("dialogs.close"),
-            tip=t("dialogs.close_tip"),
-            parent=header,
-        )
-        close_mark.clicked.connect(self.reject)
-        title_row.addWidget(close_mark, 0)
-        header_layout.addLayout(title_row)
+        header_layout.addWidget(make_dialog_title(t("command.shortcuts.title")))
         surface_layout.addWidget(header)
 
-        surface_layout.addWidget(build_shortcut_grid(registry, self), 1)
+        self._close_mark = make_dialog_close_mark(
+            accessible_name=t("dialogs.close"),
+            tip=t("dialogs.close_tip"),
+            parent=self.surface,
+        )
+        self._close_mark.clicked.connect(self.reject)
 
-        self._footer, footer_layout = make_dialog_footer(self.surface)
-        footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint")))
+        # ---- body: the shortcut grid on the body's padding, so the
+        #      grouped rows read straight between the header and footer.
+        body = QWidget(self.surface)
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(24, 14, 24, 20)
+        body_layout.addWidget(build_shortcut_grid(registry, body))
+        surface_layout.addWidget(body, 1)
+
+        self._footer, footer_layout = make_dialog_footer(self.surface, radius="0px")
+        footer_layout.addWidget(make_caption_label(t("command.shortcuts.hint"), wrap=False))
         footer_layout.addStretch(1)
         surface_layout.addWidget(self._footer)
 
@@ -416,6 +424,13 @@ def _place_overlay(
         width,
         height,
     )
+    # The close mark floats parented to the surface, so it tracks the
+    # surface's geometry: 14px inset from the surface's top-right corner,
+    # exactly where the modal shell pins its own mark (dv-p61j).
+    mark = dialog._close_mark
+    if mark is not None:
+        mark.move(surface_w - 28 - 14, 14)
+        mark.raise_()
     dialog.surface.raise_()
     dialog.raise_()
     dialog.activateWindow()
@@ -426,16 +441,20 @@ def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None
 
     The ``?`` overlay and the Help page both embed this grid, and the
     palette and the map already share the one registry, so the two can
-    never drift: same groups, same chords, same FIELD_GAP rhythm. Groups
-    whose commands carry no chord are skipped. Passed a live registry
-    (the main window builds one fresh per open), the map reflects the
-    commands that exist right now.
+    never drift: same groups, same chords, same FIELD_GAP rhythm. Group
+    headings and command labels share column 0 (left-aligned), and the
+    chords sit right-aligned in column 1, so the user's eye runs down one
+    straight left edge and one straight right edge. Groups whose commands
+    carry no chord are skipped. Passed a live registry (the main window
+    builds one fresh per open), the map reflects the commands that exist
+    right now.
     """
     grid_box = QWidget(parent)
     grid = QGridLayout(grid_box)
     grid.setContentsMargins(0, 0, 0, 0)
-    grid.setHorizontalSpacing(12)
+    grid.setHorizontalSpacing(16)
     grid.setVerticalSpacing(FIELD_GAP)
+    grid.setColumnStretch(0, 1)
     row = 0
     for group, commands in registry.by_group():
         chords = [c for c in commands if c.shortcut]
@@ -446,13 +465,13 @@ def build_shortcut_grid(registry: CommandRegistry, parent: QWidget | None = None
         grid.addWidget(title, row, 0, 1, 2)
         row += 1
         for command in chords:
+            label = QLabel(command.label)
+            label.setObjectName("BodySM")
+            grid.addWidget(label, row, 0)
             chord = QLabel(command.shortcut)
             chord.setObjectName("CaptionSM")
             chord.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            grid.addWidget(chord, row, 0)
-            label = QLabel(command.label)
-            label.setObjectName("BodySM")
-            grid.addWidget(label, row, 1)
+            grid.addWidget(chord, row, 1)
             row += 1
     return grid_box
 

@@ -3069,6 +3069,8 @@ def make_dialog_surface(
 
 def make_dialog_footer(
     parent: QWidget | None = None,
+    *,
+    radius: str = RADIUS_LG,
 ) -> tuple[QFrame, QHBoxLayout]:
     """Build the dialog footer: tinted band with a top hairline.
 
@@ -3076,6 +3078,11 @@ def make_dialog_footer(
     ``DIALOG_BORDER``), and the 16/12 margins with 8px spacing are its
     rhythm: both the modal shell's actions and the palette's hint sit on
     the same line.
+
+    ``radius`` is the band's bottom-corner radius. The modal shell keeps
+    the kit default (``RADIUS_LG``, matching the surface's own radius);
+    an overlay whose footer must meet the surface's bottom edge with
+    straight lines passes ``"0px"`` (dv-p61j).
     """
     footer = QFrame(parent)
     footer.setObjectName("DialogFooter")
@@ -3086,6 +3093,7 @@ def make_dialog_footer(
         "DIALOG_BORDER",
         edge="top",
         selector="#DialogFooter",
+        radius=radius,
     )
     layout = QHBoxLayout(footer)
     layout.setContentsMargins(16, 12, 16, 12)

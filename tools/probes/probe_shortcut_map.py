@@ -84,6 +84,163 @@ def check_heading_ink(palette: CommandPalette, report: Report) -> None:
     )
 
 
+def _footer_join_failures(footer, report, theme_name: str) -> list[str]:
+    """Return straight-line violations of a dialog footer band (dv-p61j).
+
+    The retest saw corner radii where the sections meet: the footer band's
+    RADIUS_LG bottom corners left the surface fill peeking through at the
+    corners, and a rounded hairline would break the straight horizontal
+    separator. The band must now run its top hairline edge to edge and
+    fill its bottom corners square (0px) — checked as painted pixels, per
+    theme.
+    """
+    from ui import theme as _theme
+
+    failures: list[str] = []
+    foot = _theme.role("DIALOG_FOOTER", theme_name).lower()
+    edge = _theme.role("DIALOG_BORDER", theme_name).lower()
+    img = footer.grab().toImage()
+    w, h = footer.width(), footer.height()
+    if w < 6 or h < 3:
+        failures.append(f"footer too small to sample ({w}x{h})")
+        return failures
+    hairline = img.pixelColor(w // 2, 0).name().lower()
+    left_sq = img.pixelColor(2, 0).name().lower()
+    right_sq = img.pixelColor(w - 3, 0).name().lower()
+    if not (left_sq == right_sq == hairline == edge):
+        failures.append(f"hairline not straight ({left_sq}/{hairline}/{right_sq})")
+    bottom_left = img.pixelColor(2, h - 1).name().lower()
+    bottom_right = img.pixelColor(w - 3, h - 1).name().lower()
+    if bottom_left != foot or bottom_right != foot:
+        failures.append(f"bottom corners not square ({bottom_left}/{bottom_right})")
+    return failures
+
+
+def _check_close_mark(dialog, report, what: str) -> None:
+    """Float the close mark 14px in from the surface's top-right corner (dv-p61j).
+
+    The mark used to sit inside a 56px title gutter, which the retest
+    called out. It is now parented to the surface and pinned by
+    ``_place_overlay`` at ``(width - 28 - 14, 14)``, the same corner the
+    modal shell uses, checked on the live window geometry.
+    """
+    failures: list[str] = []
+    mark = getattr(dialog, "_close_mark", None)
+    if mark is None:
+        failures.append("no close mark")
+    else:
+        surface = dialog.surface
+        if mark.parent() is not surface:
+            failures.append("mark not parented to the surface")
+        x, y = mark.geometry().x(), mark.geometry().y()
+        right = x + mark.geometry().width()
+        if abs(right - (surface.width() - 14)) > 2:
+            failures.append(f"right edge {right} not 14px in from {surface.width()}")
+        if abs(y - 14) > 2:
+            failures.append(f"top {y} not 14px")
+        if not mark.isVisible():
+            failures.append("mark not visible")
+    report.check(
+        not failures,
+        f"{what} close mark floats on the surface's top-right corner",
+        "; ".join(failures[:3]),
+    )
+
+
+def _check_search_below_header(palette: CommandPalette, report) -> None:
+    """Keep the palette search in the body, below the header's bottom edge (dv-p61j).
+
+    The search is parented to the body container, so its ``geometry()`` is
+    body-relative; both are compared on the surface so the check holds
+    regardless of who parents the search.
+    """
+    from PySide6.QtCore import QPoint as _QPoint
+
+    failures: list[str] = []
+    layout = palette.surface.layout()
+    header = layout.itemAt(0).widget()
+    search = palette._search
+    if search.parent() is header:
+        failures.append("search still lives in the header")
+    search_top = search.mapTo(palette.surface, _QPoint(0, 0)).y()
+    header_bottom = header.height() + header.mapTo(palette.surface, _QPoint(0, 0)).y()
+    if search_top <= header_bottom:
+        failures.append(f"search top {search_top} not below header bottom {header_bottom}")
+    report.check(
+        not failures,
+        "the palette search sits in the body below the header",
+        "; ".join(failures),
+    )
+
+
+def _check_footer_hint_one_line(dialog, report, what: str) -> None:
+    """Keep the footer hint a wrap=False caption that paints on one line (dv-p61j)."""
+    failures: list[str] = []
+    hint = getattr(dialog, "_hint", None)
+    if hint is None:
+        item = dialog._footer.layout().itemAt(0)
+        hint = item.widget()
+    if hint is None:
+        failures.append("no footer hint label")
+    else:
+        if hint.wordWrap():
+            failures.append("hint may wrap (wrap=True)")
+        line = hint.fontMetrics().height()
+        if hint.height() > line + 4:
+            failures.append(f"hint height {hint.height()} exceeds one line {line}")
+    report.check(
+        not failures,
+        f"{what} footer hint stays on one line",
+        "; ".join(failures),
+    )
+
+
+def _check_shortcut_grid_alignment(overlay: ShortcutOverlay, report, what: str) -> None:
+    """Pad the ? grid body and align headings/labels left, chords right (dv-p61j).
+
+    Scoped to the grid host widget: the overlay also owns a footer hint
+    that wears the CaptionSM object name, and searching the whole overlay
+    would read that outside-the-grid label as a misaligned chord.
+    """
+    from PySide6.QtWidgets import QLabel as _QLabel
+
+    failures: list[str] = []
+    body = overlay.surface.layout().itemAt(1).widget()
+    grid_host = None
+    if body is not None and body.layout() is not None:
+        margins = body.layout().getContentsMargins()
+        if tuple(margins) != (24, 14, 24, 20):
+            failures.append(f"grid body padding {margins}")
+        for i in range(body.layout().count()):
+            widget = body.layout().itemAt(i).widget()
+            if widget is not None and widget is not getattr(overlay, "_search", None):
+                grid_host = widget
+                break
+    if grid_host is None:
+        failures.append("no grid host in the body")
+    else:
+        labels = [w for w in grid_host.findChildren(_QLabel) if w.objectName() == "BodySM"]
+        headings = [w for w in grid_host.findChildren(_QLabel) if w.objectName() == "StateMD"]
+        chords = [w for w in grid_host.findChildren(_QLabel) if w.objectName() == "CaptionSM"]
+        if not labels or not headings or not chords:
+            failures.append("grid rows not rendered")
+        else:
+            if len({label.x() for label in labels}) != 1:
+                failures.append("labels do not share a left edge")
+            if {heading.x() for heading in headings} != {labels[0].x()}:
+                failures.append("headings do not align with the labels")
+            widest = max(label.x() + label.width() for label in labels)
+            if not all(chord.x() > widest for chord in chords):
+                failures.append("chords do not sit right of the labels")
+            if len({chord.x() + chord.width() for chord in chords}) != 1:
+                failures.append("chords are not right-aligned")
+    report.check(
+        not failures,
+        f"{what} grid pads and aligns headings/labels left, chords right",
+        "; ".join(failures[:4]),
+    )
+
+
 def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: str) -> None:
     """Check the palette wears the shared dialog chrome, with no scrim (dv-4w4g).
 
@@ -92,7 +249,9 @@ def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: st
     switch repaints the card in place; the top hairline and the footer
     band are checked as painted pixels, not just as stylesheet text. A
     leftover ``DialogOverlay`` would mean a modal dim over the app, which
-    the non-modal palette must never have.
+    the non-modal palette must never have. The footer's straight joins
+    and the palette list's flush (borderless, 0px) face are checked here
+    too (dv-p61j).
     """
     from PySide6.QtWidgets import QFrame as _QFrame
 
@@ -123,6 +282,16 @@ def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: st
         mid = img.pixelColor(footer.width() // 2, footer.height() // 2).name().lower()
         if mid != foot:
             failures.append(f"footer paints {mid} not {foot}")
+        failures.extend(_footer_join_failures(footer, report, theme_name))
+    # The palette list is flush: borderless and 0px corners, so the body
+    # reads as straight full-width separators between header and footer
+    # (dv-p61j). A framed rounded box would paint its 1px border at the
+    # right edge here.
+    list_img = palette._list.grab().toImage()
+    list_mid = list_img.pixelColor(palette._list.width() - 1, palette._list.height() // 2)
+    card = _theme.role("SURFACE_CARD", theme_name).lower()
+    if list_mid.name().lower() != card:
+        failures.append(f"list right edge paints {list_mid.name()} not {card} (a frame)")
     if palette.findChild(_QFrame, "DialogOverlay") is not None:
         failures.append("a DialogOverlay scrim dims the app behind the palette")
     report.check(
@@ -301,6 +470,13 @@ def main() -> int:
     _pump(app, 8)
     check_palette_chrome(palette, report, "light")
 
+    # The p61j re-draw: close mark floats top-right on the surface, the
+    # search lives in the body below the header, and the footer hint stays
+    # on one line.
+    _check_close_mark(palette, report, "the palette")
+    _check_search_below_header(palette, report)
+    _check_footer_hint_one_line(palette, report, "the palette")
+
     # Group headings are theme-role ink on a real palette (dv-6mzn).
     check_heading_ink(palette, report)
 
@@ -369,6 +545,24 @@ def main() -> int:
     _check_overlay_drawn(overlay, window, report, "the ? map", min_height=150)
     save_artifact(overlay, "shortcut_map.png")
     check_map_group_titles(overlay, report)
+
+    # The p61j re-draw of the ? map: same close-mark corner, straight
+    # footer joins, one-line hint, and the padded right-aligned grid.
+    from PySide6.QtWidgets import QFrame as _QFrame
+
+    ov_footer = overlay.findChild(_QFrame, "DialogFooter")
+    if ov_footer is None:
+        report.check(False, "the ? map has a DialogFooter band (dv-p61j)")
+    else:
+        join_failures = _footer_join_failures(ov_footer, report, "light")
+        report.check(
+            not join_failures,
+            "the ? map footer joins are straight (dv-p61j)",
+            "; ".join(join_failures[:3]),
+        )
+    _check_close_mark(overlay, report, "the ? map")
+    _check_footer_hint_one_line(overlay, report, "the ? map")
+    _check_shortcut_grid_alignment(overlay, report, "the ? map")
     labels = [label.text() for label in overlay.findChildren(QLabel)]
     missing = [
         command.id

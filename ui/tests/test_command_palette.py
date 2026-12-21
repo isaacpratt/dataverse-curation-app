@@ -14,7 +14,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QWidget
 
 from ui.commands import Command, CommandRegistry
 
@@ -216,6 +216,219 @@ def test_shortcut_overlay_draws_real_and_centred_on_the_window(win, qapp):
     assert win_rect.contains(geo), f"overlay {geo} escapes window {win_rect}"
     assert abs((geo.x() - win_rect.x()) - (win_rect.width() - geo.width()) // 2) <= 3
     assert abs((geo.y() - win_rect.y()) - (win_rect.height() - geo.height()) // 2) <= 3
+    overlay.close()
+
+
+def test_palette_close_mark_floats_on_the_surface_top_right(win, qapp):
+    """The close mark hangs off the surface's top-right corner, not a title gutter (dv-p61j).
+
+    The old build parked the mark inside a 56px title gutter, and the
+    retest put it in the wrong place. It is now parented to the surface
+    itself and pinned 14px from the surface's top-right corner — the same
+    recipe as the modal shell's own mark — with the title keeping a plain
+    24px right margin.
+    """
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    win.resize(1200, 800)
+    for _ in range(4):
+        qapp.processEvents()
+    palette = build_command_palette(registry, win)
+    palette.show()
+    for _ in range(6):
+        qapp.processEvents()
+
+    mark = palette._close_mark
+    assert mark is not None, "the palette must own a close mark"
+    assert mark.parent() is palette.surface, "the mark floats on the surface, not inside the header"
+    # Placed by _place_overlay at show: right edge 14px in, top 14px down.
+    assert mark.x() + mark.width() == palette.surface.width() - 14, (
+        mark.x() + mark.width(),
+        palette.surface.width(),
+    )
+    assert mark.y() == 14, mark.y()
+    assert mark.isVisible()
+
+    # The title header keeps the plain margin now the gutter is gone.
+    surface_layout = palette.surface.layout()
+    assert surface_layout is not None
+    header_item = surface_layout.itemAt(0)
+    assert header_item is not None
+    header = header_item.widget()
+    assert isinstance(header, QWidget), "the header must be a widget"
+    header_layout = header.layout()
+    assert header_layout is not None
+    margins = header_layout.getContentsMargins()
+    assert margins == (24, 22, 24, 6), margins
+    palette.close()
+
+
+def test_shortcut_overlay_close_mark_floats_on_the_surface_top_right(win, qapp):
+    """The ? map pins its close mark the same way as the palette (dv-p61j)."""
+    from ui.command_palette import build_shortcut_overlay
+
+    registry, _calls = _registry()
+    win.resize(1200, 800)
+    for _ in range(4):
+        qapp.processEvents()
+    overlay = build_shortcut_overlay(registry, win)
+    overlay.show()
+    for _ in range(6):
+        qapp.processEvents()
+
+    mark = overlay._close_mark
+    assert mark is not None
+    assert mark.parent() is overlay.surface, "the mark floats on the surface, not inside the header"
+    assert mark.x() + mark.width() == overlay.surface.width() - 14, (
+        mark.x() + mark.width(),
+        overlay.surface.width(),
+    )
+    assert mark.y() == 14, mark.y()
+    overlay.close()
+
+
+def test_palette_search_and_list_live_in_the_padded_body(win, qapp):
+    """The search moved out of the header into the body that also holds the list (dv-p61j).
+
+    The retest asked for the search bar below the header, inside the body.
+    Both the search and the flush list now share one body container padded
+    with the kit's 24/14/24/20 body rhythm, so they read as one panel.
+    """
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    palette = build_command_palette(registry)
+
+    surface_layout = palette.surface.layout()
+    assert surface_layout is not None, "the surface must carry a layout"
+    header_item = surface_layout.itemAt(0)
+    assert header_item is not None
+    header = header_item.widget()
+    body_item = surface_layout.itemAt(1)
+    assert body_item is not None, "the surface must carry a body container"
+    body = body_item.widget()
+    assert isinstance(body, QWidget), "the surface must carry a body container"
+    assert body is not header
+    assert palette._search.parent() is body, "the search must live in the body, not the header"
+    assert palette._list.parent() is body, "the list must share the body with the search"
+    body_layout = body.layout()
+    assert body_layout is not None, "the body must carry a layout"
+    margins = body_layout.getContentsMargins()
+    assert margins == (24, 14, 24, 20), margins
+    palette.close()
+
+
+def test_palette_list_joins_are_straight_and_borderless(qapp):
+    """The list is flush: no frame, no rounded corners between header and body (dv-p61j).
+
+    framed_list_style() painted a 1px rounded box between the header and
+    footer, which is how the joins picked up corner radii. make_list(
+    flush=True, last=False) paints the list edge to edge with 0px corners,
+    so the header/body/footer separators read as straight lines.
+    """
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    palette = build_command_palette(registry)
+    sheet = palette._list.styleSheet()
+
+    assert "border-top-left-radius: 0px" in sheet
+    assert "border-top-right-radius: 0px" in sheet
+    assert "border-bottom-left-radius: 0px" in sheet
+    assert "border-bottom-right-radius: 0px" in sheet
+    assert "border: none" in sheet, "the flush list must not carry a frame"
+    assert "border: 1px solid" not in sheet, "no framed border between the joins"
+    assert "border-radius:" not in sheet, "no shared rounded radius (dv-p61j)"
+    palette.close()
+
+
+def test_palette_and_overlay_footers_meet_the_surface_straight_and_hint_stays_one_line(qapp):
+    """Footer corners sit flat on the surface and the hint never wraps (dv-p61j).
+
+    The footer band's bottom corners must lie straight on the surface's
+    XL radius (no mismatch peeking between sections), and the 'Press ? …'
+    hint stays on one line — word wrapping would split it.
+    """
+    from ui.command_palette import build_command_palette, build_shortcut_overlay
+
+    registry, _calls = _registry()
+
+    palette = build_command_palette(registry)
+    assert "border-bottom-left-radius: 0px" in palette._footer.styleSheet()
+    assert "border-bottom-right-radius: 0px" in palette._footer.styleSheet()
+    assert palette._hint.wordWrap() is False, "the footer hint must stay on one line"
+    palette.close()
+
+    overlay = build_shortcut_overlay(registry)
+    assert "border-bottom-left-radius: 0px" in overlay._footer.styleSheet()
+    assert "border-bottom-right-radius: 0px" in overlay._footer.styleSheet()
+    footer_layout = overlay._footer.layout()
+    assert footer_layout is not None
+    hint_item = footer_layout.itemAt(0)
+    assert hint_item is not None
+    hint = hint_item.widget()
+    assert isinstance(hint, QLabel), "the ? footer must carry a hint label"
+    assert hint.wordWrap() is False, "the ? hint must stay on one line"
+    overlay.close()
+
+
+def test_shortcut_grid_headings_and_labels_share_one_left_edge(qapp):
+    """Group headings and labels run down one left edge; chords right-align (dv-p61j).
+
+    The retest: 'Application' sat way left of its shortcuts, which floated
+    in a middle gap. Headings and command labels now share column 0
+    (straight left edge), the chords right-align in column 1 (straight
+    right edge), and the grid keeps the kit's FIELD_GAP vertical rhythm.
+    """
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from ui.command_palette import build_shortcut_grid
+
+    registry, _calls = _registry()
+    host = QWidget()
+    host.resize(460, 400)
+    layout = QVBoxLayout(host)
+    layout.addWidget(build_shortcut_grid(registry, host))
+    host.show()
+    for _ in range(5):
+        qapp.processEvents()
+
+    labels = [w for w in host.findChildren(QLabel) if w.objectName() == "BodySM"]
+    headings = [w for w in host.findChildren(QLabel) if w.objectName() == "StateMD"]
+    chords = [w for w in host.findChildren(QLabel) if w.objectName() == "CaptionSM"]
+    assert labels, "the grid must render command labels"
+    assert headings, "the grid must render group headings"
+    assert chords, "the grid must render chords"
+
+    # One straight left edge down the group headings and the command labels.
+    first_x = labels[0].x()
+    assert {heading.x() for heading in headings} == {first_x}
+    assert all(label.x() == first_x for label in labels)
+
+    # Chords start right of every label's right edge and share one right edge.
+    widest_label_right = max(label.x() + label.width() for label in labels)
+    assert all(chord.x() > widest_label_right for chord in chords)
+    assert len({chord.x() + chord.width() for chord in chords}) == 1, "the chords right-align"
+    host.close()
+
+
+def test_shortcut_overlay_pads_its_body(qapp):
+    """The ? map's body carries the same non-zero padding as the palette (dv-p61j)."""
+    from ui.command_palette import build_shortcut_overlay
+
+    registry, _calls = _registry()
+    overlay = build_shortcut_overlay(registry)
+    surface_layout = overlay.surface.layout()
+    assert surface_layout is not None
+    body_item = surface_layout.itemAt(1)
+    assert body_item is not None
+    body = body_item.widget()
+    assert isinstance(body, QWidget)
+    body_layout = body.layout()
+    assert body_layout is not None
+    margins = body_layout.getContentsMargins()
+    assert margins == (24, 14, 24, 20), margins
     overlay.close()
 
 
