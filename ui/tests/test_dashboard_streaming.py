@@ -191,7 +191,7 @@ def _make_env(tmp_path: Any, monkeypatch: Any) -> _Env:
 
     dash._upsert_discovered_rows = _upsert  # type: ignore[method-assign]
     dash._apply_filter = _apply  # type: ignore[method-assign]
-    dash._paint_rows_virtual = _paint  # type: ignore[method-assign]
+    dash._paint_rows_virtual = _paint  # type: ignore[assignment]
     return _Env(dash, shared)
 
 
