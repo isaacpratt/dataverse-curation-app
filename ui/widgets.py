@@ -46,7 +46,6 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPen,
     QResizeEvent,
-    QScreen,
     QShowEvent,
     QWheelEvent,
 )

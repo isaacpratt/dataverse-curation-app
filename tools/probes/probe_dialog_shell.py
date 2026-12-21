@@ -155,9 +155,7 @@ def main() -> int:
         # right margin, the secondary sits flush to its left, and the hint
         # stays on the far left (dv-nix0).
         buttons = {
-            btn.objectName(): btn
-            for btn in dlg.footer.findChildren(QPushButton)
-            if btn.isVisible()
+            btn.objectName(): btn for btn in dlg.footer.findChildren(QPushButton) if btn.isVisible()
         }
         primary = buttons.get("PrimaryButton")
         secondary = buttons.get("SecondaryButton")
@@ -170,9 +168,7 @@ def main() -> int:
             )
             spacing = dlg._footer_layout.spacing()
             report.check(
-                0
-                <= primary.x() - (secondary.x() + secondary.width())
-                <= spacing,
+                0 <= primary.x() - (secondary.x() + secondary.width()) <= spacing,
                 f"the {name} secondary reads immediately left of the primary (dv-nix0)",
                 f"secondary={secondary.x()}+{secondary.width()} primary={primary.x()} spacing={spacing}",
             )

@@ -523,6 +523,183 @@ def _check_widget_fit(pane, app, report) -> None:
     )
 
 
+def _check_nav_face(pane, report) -> None:
+    """Check the nav items render at their own 14px semibold and fit the rail (dv-hwrp)."""
+    from PySide6.QtGui import QFont, QFontMetrics
+
+    from ui.theme import FONT_FAMILY, FONT_NAV, global_qss
+
+    nav_qss = global_qss().split("QListWidget#SettingsNav::item", 1)
+    nav_rule = nav_qss[1].split("}", 1)[0] if len(nav_qss) > 1 else ""
+    nav_throws = f"font-size: {FONT_NAV}px" in nav_rule and "font-size: 13" not in nav_rule
+    nav_weight = "font-weight: 600" in nav_rule
+    nav = pane._nav
+    nav_font = QFont(FONT_FAMILY)
+    nav_font.setPixelSize(FONT_NAV)
+    nav_font.setWeight(QFont.Weight.DemiBold)
+    nav_fm = QFontMetrics(nav_font)
+    worst_label = max(nav_fm.horizontalAdvance(nav.item(r).text()) for r in range(nav.count()))
+    nav_fits = worst_label + 16 + 24 <= nav.width()
+    report.check(
+        nav_throws and nav_weight and nav_fits,
+        "settings nav: items render at their own 14px semibold and fit the 200px rail",
+        f"rule {'14px/600' if nav_throws and nav_weight else 'wrong face'}; "
+        f"widest label {worst_label}px +16 glyph +24 padding = "
+        f"{worst_label + 16 + 24}px vs a {nav.width()}px rail",
+    )
+
+
+def _check_page_inset(page_keys, report) -> None:
+    """Check every tab's inner page pane pads by PAGE_PADDING on all sides (dv-yckw)."""
+    from ui.theme import PAGE_PADDING
+
+    for key, page in page_keys.items():
+        inner = page.widget()
+        margins = inner.layout().contentsMargins()
+        sides = (margins.left(), margins.top(), margins.right(), margins.bottom())
+        report.check(
+            all(side == PAGE_PADDING for side in sides),
+            f"{key}: page pane padded by PAGE_PADDING on all four sides",
+            f"margins {sides}, expected {PAGE_PADDING}",
+        )
+
+
+def _check_card_frame_fixed(pane, app, report) -> None:
+    """Check the card hangs fixed on the window inset at the tall height (dv-zif3)."""
+    pane.resize(1152, 860)
+    for _ in range(10):
+        app.processEvents()
+    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
+    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
+    report.check(
+        (card_tl.x(), card_tl.y()) == (24, 20)
+        and card_tl.y() + pane._card.height() <= pane.height() - 20
+        and save_tl.y() + pane._save_status.height() <= pane.height() - 20,
+        "the card is a fixed frame on the window inset (24,20)",
+        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
+        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
+    )
+
+
+def _check_short_window_overflow(pane, page_keys, app, report) -> None:
+    """Check each tab overflows its own scroll at a short height (dv-zif3)."""
+    pane.resize(1152, 480)
+    for _ in range(10):
+        app.processEvents()
+    all_scroll = True
+    overflow_exact = True
+    no_hbar = True
+    for key, page in page_keys.items():
+        pane.select_page(key)
+        for _ in range(5):
+            app.processEvents()
+        vbar = page.verticalScrollBar()
+        all_scroll = all_scroll and vbar.maximum() > 0
+        expected_max = max(0, page.widget().height() - page.viewport().height())
+        overflow_exact = overflow_exact and vbar.maximum() == expected_max
+        no_hbar = no_hbar and not page.horizontalScrollBar().isVisible()
+    overflow_notes = [
+        f"{key}: max={page_keys[key].verticalScrollBar().maximum()}" for key in page_keys
+    ]
+    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
+    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
+    card_stays = (
+        (card_tl.x(), card_tl.y()) == (24, 20)
+        and card_tl.y() + pane._card.height() <= (pane.height() - 20)
+        and save_tl.y() + pane._save_status.height() <= pane.height() - 20
+    )
+    report.check(
+        all_scroll,
+        "short window: every tab scrolls inside its card",
+        " " + "; ".join(overflow_notes),
+    )
+    report.check(
+        overflow_exact and no_hbar,
+        "overflow lives in the inner scroll only (exact max, no horizontal bar)",
+        " ".join(overflow_notes),
+    )
+    report.check(
+        card_stays,
+        "the card does not move or leave the window at a short height",
+        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
+        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
+    )
+
+
+def _check_page_root_fills(page_keys, report) -> None:
+    """Check every settings tab's page root carries the rounded-fill hook (dv-99lj)."""
+    from PySide6.QtCore import Qt as _Qt
+
+    page_root_names = {
+        "connection": "SettingsConnectionPage",
+        "libraries": "SettingsLibrariesPage",
+        "help": "SettingsHelpPage",
+        "about": "SettingsAboutPage",
+    }
+    roots_ok = True
+    for key, scroll in page_keys.items():
+        root = scroll.widget()
+        ok = root.objectName() == page_root_names[key] and root.testAttribute(
+            _Qt.WidgetAttribute.WA_StyledBackground
+        )
+        roots_ok = roots_ok and ok
+        if not ok:
+            print(
+                f"  FAIL page root {key}: objectName={root.objectName()!r} "
+                f"styledBackground={root.testAttribute(_Qt.WidgetAttribute.WA_StyledBackground)}"
+            )
+    report.check(
+        roots_ok,
+        "every settings tab's page root carries the rounded-fill sheet hook",
+        "",
+    )
+
+
+def _check_help_fill_rounds(pane, page_keys, app, report) -> None:
+    """Check the frameless Help page's fill rounds to the card in both themes (dv-99lj)."""
+    from PySide6.QtGui import QColor
+
+    from ui.theme import apply_theme, role, set_active_theme
+
+    def _closer_to_card(img, theme_name: str) -> tuple[bool, bool, str, str]:
+        def _rgb(color: QColor) -> tuple[int, int, int]:
+            return (color.red(), color.green(), color.blue())
+
+        def _dist(a, b) -> int:
+            ca, cb = _rgb(a), _rgb(b)
+            return (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 + (ca[2] - cb[2]) ** 2
+
+        scroll = page_keys["help"]
+        w = scroll.width()
+        p_tl = scroll.mapTo(pane, QPoint(1, 1))
+        p_top = scroll.mapTo(pane, QPoint(w // 2, 6))
+        card = QColor(role("SURFACE_CARD", theme_name))
+        page = QColor(role("SURFACE_PAGE", theme_name))
+        corner = QColor(img.pixelColor(p_tl.x(), p_tl.y()))
+        top = QColor(img.pixelColor(p_top.x(), p_top.y()))
+        clipped = _dist(corner, card) < _dist(corner, page)
+        fill = top == page
+        return clipped, fill, corner.name(), top.name()
+
+    pane.resize(1152, 860)
+    for theme_name in ("light", "dark"):
+        set_active_theme(theme_name)
+        apply_theme(app, theme_name, retheme=True)
+        pane.select_page("help")
+        for _ in range(5):
+            app.processEvents()
+        clipped, fill, corner_name, top_name = _closer_to_card(pane.grab().toImage(), theme_name)
+        report.check(
+            clipped and fill,
+            f"help page fill rounds to the card in {theme_name}",
+            f"corner(1,1)={corner_name} top-edge={top_name} "
+            f"(card={role('SURFACE_CARD', theme_name).lower()} "
+            f"page={role('SURFACE_PAGE', theme_name).lower()})",
+        )
+    set_active_theme("light")
+    apply_theme(app, "light", retheme=True)
+
+
 def main() -> int:
     app, cfg = boot()
 
@@ -538,7 +715,7 @@ def main() -> int:
     from ui.about_pane import AboutPane
     from ui.i18n import t
     from ui.settings_dialog import SettingsPane
-    from ui.theme import PAGE_PADDING, SECTION_GAP
+    from ui.theme import SECTION_GAP
 
     SettingsPane._start_probe_worker = lambda self, **kwargs: None
     AboutPane._start_changelog_load = lambda self, **kwargs: None
@@ -641,179 +818,17 @@ def main() -> int:
         f"HeadlineLG sizes: {sorted(heading_sizes.get('HeadlineLG', set()))}",
     )
 
-    # Settings nav labels step to their own FONT_NAV face (dv-hwrp): the
-    # nav item rule declares that face semibold - not the 13px FONT_BODY -
-    # and the collected content (glyph + label + the item's 12px side
-    # padding) still fits the fixed 200px rail at that larger face.
-    from PySide6.QtGui import QFont, QFontMetrics
+    _check_nav_face(pane, report)
 
-    from ui.theme import FONT_FAMILY, FONT_NAV, global_qss
+    _check_page_inset(page_keys, report)
 
-    nav_qss = global_qss().split("QListWidget#SettingsNav::item", 1)
-    nav_rule = nav_qss[1].split("}", 1)[0] if len(nav_qss) > 1 else ""
-    nav_throws = f"font-size: {FONT_NAV}px" in nav_rule and "font-size: 13" not in nav_rule
-    nav_weight = "font-weight: 600" in nav_rule
-    nav = pane._nav
-    _nav_font = QFont(FONT_FAMILY)
-    _nav_font.setPixelSize(FONT_NAV)
-    _nav_font.setWeight(QFont.Weight.DemiBold)
-    _nav_fm = QFontMetrics(_nav_font)
-    worst_label = max(_nav_fm.horizontalAdvance(nav.item(r).text()) for r in range(nav.count()))
-    nav_fits = worst_label + 16 + 24 <= nav.width()
-    report.check(
-        nav_throws and nav_weight and nav_fits,
-        "settings nav: items render at their own 14px semibold and fit the 200px rail",
-        f"rule {'14px/600' if nav_throws and nav_weight else 'wrong face'}; "
-        f"widest label {worst_label}px +16 glyph +24 padding = "
-        f"{worst_label + 16 + 24}px vs a {nav.width()}px rail",
-    )
+    _check_card_frame_fixed(pane, app, report)
 
-    # One shared page inset on all four tabs (dv-yckw): the scroll's inner
-    # widget carries the all-side padding (the scroll area itself has none).
-    for key, page in page_keys.items():
-        inner = page.widget()
-        margins = inner.layout().contentsMargins()
-        sides = (margins.left(), margins.top(), margins.right(), margins.bottom())
-        report.check(
-            all(side == PAGE_PADDING for side in sides),
-            f"{key}: page pane padded by PAGE_PADDING on all four sides",
-            f"margins {sides}, expected {PAGE_PADDING}",
-        )
+    _check_short_window_overflow(pane, page_keys, app, report)
 
-    # Fixed-card geometry (dv-zif3): the card hangs on the window's outer
-    # inset and only the selected tab's content scrolls, inside the card.
-    # The pane's own layout uses the 24x20x24x20 inset (settings_dialog).
-    pane.resize(1152, 860)
-    for _ in range(10):
-        app.processEvents()
-    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
-    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
-    report.check(
-        (card_tl.x(), card_tl.y()) == (24, 20)
-        and card_tl.y() + pane._card.height() <= pane.height() - 20
-        and save_tl.y() + pane._save_status.height() <= pane.height() - 20,
-        "the card is a fixed frame on the window inset (24,20)",
-        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
-        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
-    )
+    _check_page_root_fills(page_keys, report)
 
-    # Short window: every tab's content overflows its own scroll area - the
-    # overflow is exactly widget minus viewport, with the horizontal bar off -
-    # and the card stays put on the window frame.
-    pane.resize(1152, 480)
-    for _ in range(10):
-        app.processEvents()
-    all_scroll = True
-    overflow_exact = True
-    no_hbar = True
-    for key, page in page_keys.items():
-        pane.select_page(key)
-        for _ in range(5):
-            app.processEvents()
-        vbar = page.verticalScrollBar()
-        all_scroll = all_scroll and vbar.maximum() > 0
-        expected_max = max(0, page.widget().height() - page.viewport().height())
-        overflow_exact = overflow_exact and vbar.maximum() == expected_max
-        no_hbar = no_hbar and not page.horizontalScrollBar().isVisible()
-    card_tl = pane._card.mapTo(pane, QPoint(0, 0))
-    save_tl = pane._save_status.mapTo(pane, QPoint(0, 0))
-    card_stays = (
-        (card_tl.x(), card_tl.y()) == (24, 20)
-        and card_tl.y() + pane._card.height() <= (pane.height() - 20)
-        and save_tl.y() + pane._save_status.height() <= pane.height() - 20
-    )
-    report.check(
-        all_scroll,
-        "short window: every tab scrolls inside its card",
-        " "
-        + "; ".join(f"{k}: max={page_keys[k].verticalScrollBar().maximum()}" for k in page_keys),
-    )
-    report.check(
-        overflow_exact and no_hbar,
-        "overflow lives in the inner scroll only (exact max, no horizontal bar)",
-        " ".join(f"{k}: {page_keys[k].verticalScrollBar().maximum()}" for k in page_keys),
-    )
-    report.check(
-        card_stays,
-        "the card does not move or leave the window at a short height",
-        f"card ({card_tl.x()},{card_tl.y()}) {pane._card.width()}x{pane._card.height()} "
-        f"window {pane.width()}x{pane.height()} save bottom {save_tl.y() + pane._save_status.height()}",
-    )
-
-    # Rounded pale page fill (dv-99lj): each tab's page root paints the pale
-    # fill clipped to the card radius (the page_background sheet), so the
-    # scroll corner shows the card through the round clip instead of a square
-    # pale slab - the scroll lane itself cannot honour a QSS border-radius, so
-    # the fill moved to a root that can. The page root fills the viewport and
-    # carries the sheet's object-name hook; the frameless help page exposes
-    # the fill directly at its corner, so sample it there in both themes.
-    from PySide6.QtCore import Qt as _Qt
-    from PySide6.QtGui import QColor
-
-    from ui.theme import apply_theme, role, set_active_theme
-
-    page_root_names = {
-        "connection": "SettingsConnectionPage",
-        "libraries": "SettingsLibrariesPage",
-        "help": "SettingsHelpPage",
-        "about": "SettingsAboutPage",
-    }
-    roots_ok = True
-    for key, scroll in page_keys.items():
-        root = scroll.widget()
-        ok = (
-            root.objectName() == page_root_names[key]
-            and root.testAttribute(_Qt.WidgetAttribute.WA_StyledBackground)
-        )
-        roots_ok = roots_ok and ok
-        if not ok:
-            print(
-                f"  FAIL page root {key}: objectName={root.objectName()!r} "
-                f"styledBackground={root.testAttribute(_Qt.WidgetAttribute.WA_StyledBackground)}"
-            )
-    report.check(
-        roots_ok,
-        "every settings tab's page root carries the rounded-fill sheet hook",
-        "",
-    )
-
-    def _closer_to_card(img, theme_name: str) -> tuple[bool, bool, str, str]:
-        def _rgb(color: QColor) -> tuple[int, int, int]:
-            return (color.red(), color.green(), color.blue())
-
-        def _dist(a, b) -> int:
-            ca, cb = _rgb(a), _rgb(b)
-            return (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 + (ca[2] - cb[2]) ** 2
-
-        scroll = page_keys["help"]
-        w = scroll.width()
-        p_tl = scroll.mapTo(pane, QPoint(1, 1))
-        p_top = scroll.mapTo(pane, QPoint(w // 2, 6))
-        card = QColor(role("SURFACE_CARD", theme_name))
-        page = QColor(role("SURFACE_PAGE", theme_name))
-        corner = QColor(img.pixelColor(p_tl.x(), p_tl.y()))
-        top = QColor(img.pixelColor(p_top.x(), p_top.y()))
-        clipped = _dist(corner, card) < _dist(corner, page)
-        fill = top == page
-        return clipped, fill, corner.name(), top.name()
-
-    pane.resize(1152, 860)
-    for theme_name in ("light", "dark"):
-        set_active_theme(theme_name)
-        apply_theme(app, theme_name, retheme=True)
-        pane.select_page("help")
-        for _ in range(5):
-            app.processEvents()
-        clipped, fill, corner_name, top_name = _closer_to_card(pane.grab().toImage(), theme_name)
-        report.check(
-            clipped and fill,
-            f"help page fill rounds to the card in {theme_name}",
-            f"corner(1,1)={corner_name} top-edge={top_name} "
-            f"(card={role('SURFACE_CARD', theme_name).lower()} "
-            f"page={role('SURFACE_PAGE', theme_name).lower()})",
-        )
-    set_active_theme("light")
-    apply_theme(app, "light", retheme=True)
+    _check_help_fill_rounds(pane, page_keys, app, report)
 
     # Libraries content fit (dv-p05t): single-drawn names + Version re-fit.
     _check_libraries_fit(pane, app, report)

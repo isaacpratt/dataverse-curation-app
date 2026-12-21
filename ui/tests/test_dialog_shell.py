@@ -264,9 +264,9 @@ def test_dialog_spans_and_centres_on_the_app_window(qapp):
             assert dlg.scrim.size() == window_rect.size(), (
                 "the dim must cover exactly the app window"
             )
-            assert not dlg.geometry().contains(
-                QPoint(window_rect.x() - 1, window_rect.y() - 1)
-            ), "the dim must not extend past the window's edge"
+            assert not dlg.geometry().contains(QPoint(window_rect.x() - 1, window_rect.y() - 1)), (
+                "the dim must not extend past the window's edge"
+            )
             centre = dlg.surface.geometry().center()
             assert abs(centre.x() - window_rect.width() // 2) <= 1
             assert abs(centre.y() - window_rect.height() // 2) <= 1
@@ -319,10 +319,14 @@ def test_footer_actions_are_right_aligned(qapp):
         qapp.processEvents()
     try:
         layout = dlg._footer_layout
-        assert layout.itemAt(1).spacerItem() is not None, (
+        spacer = layout.itemAt(1)
+        assert spacer is not None, "the stretch must be present"
+        assert spacer.spacerItem() is not None, (
             "a stretch must hold the hint left and the actions right"
         )
-        assert layout.indexOf(dlg._hint) == 0, "the hint stays on the far left"
+        hint = dlg._hint
+        assert hint is not None, "the footer carries a hint label"
+        assert layout.indexOf(hint) == 0, "the hint stays on the far left"
         assert layout.indexOf(secondary) < layout.indexOf(primary), (
             "secondary reads before primary, left to right"
         )
