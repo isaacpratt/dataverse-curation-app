@@ -612,6 +612,13 @@ class DashboardView(QWidget):
         # streamed mid-crawl do not rewrite what "changed" means.
         self._stream_timer = QTimer(self)
         self._stream_timer.setSingleShot(True)
+        # Precise, not the default coarse type (dv-6qo6): on Windows the
+        # coarse path delivers through a WM_TIMER message, which can stay
+        # undelivered while a tight event loop only drains posted events
+        # (a waiting test spins short timers; a busy UI does the same). The
+        # precise path posts a timer event that every event-loop turn
+        # drains, and it honours the 75ms coalescing window more closely.
+        self._stream_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._stream_timer.setInterval(self._STREAM_FLUSH_MS)
         self._stream_timer.timeout.connect(self._on_stream_timer)
         self._pending_discovered: list[dict[str, Any]] = []
