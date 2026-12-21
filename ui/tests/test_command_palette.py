@@ -860,6 +860,92 @@ def test_palette_object_names_resolve_to_sheet_rules():
     assert not unresolved, f"object names with no sheet rule: {unresolved}"
 
 
+def test_palette_selection_qss_picks_the_per_theme_band():
+    """The palette's selected-row band is per-theme, TEXT_PRIMARY ink (dv-zw5x).
+
+    The shared item-view selection face paints ACCENT_SECONDARY in both
+    themes: a strong blue that reads too dark under black row ink in light
+    mode, and a band louder than the dashboard table's quiet hover in dark
+    mode. The palette's own face uses the pale ACCENT_SECONDARY on light
+    and SURFACE_SUBTLE (the dashboard hover) on dark, ink TEXT_PRIMARY on
+    both, and repeats the rules so the row keeps its face out of focus.
+    """
+    from ui import theme
+
+    light = theme.palette_selection_qss("QListWidget", theme="light")
+    assert theme.role("ACCENT_SECONDARY", "light").lower() in light.lower()
+    assert theme.role("TEXT_PRIMARY", "light").lower() in light.lower()
+    assert "QListWidget::item:selected {" in light
+    assert "QListWidget::item:selected:!active {" in light
+
+    dark = theme.palette_selection_qss("QListWidget", theme="dark")
+    assert theme.role("SURFACE_SUBTLE", "dark").lower() in dark.lower()
+    assert theme.role("TEXT_PRIMARY", "dark").lower() in dark.lower()
+    assert "QListWidget::item:selected {" in dark
+    assert "QListWidget::item:selected:!active {" in dark
+
+    # The two faces are not the same band: the dark fill is the quiet
+    # table hover, not the brighter shared selection fill.
+    assert theme.role("SURFACE_SUBTLE", "dark") != theme.role("ACCENT_SECONDARY", "dark")
+
+
+def test_palette_list_carries_the_selection_band_in_its_own_sheet(qapp):
+    """The palette list's local sheet holds the selection rules (dv-zw5x).
+
+    The palette list carries no objectName (its row widgets lay it out and
+    the labels wear BodySM/CaptionSM), so the rules cannot ride an app-sheet
+    name. They live in the list's own flush stylesheet instead - scoped to
+    ``QListWidget``, so no other list in the app picks them up.
+    """
+    from ui.command_palette import build_command_palette
+    from ui.widgets import make_list
+
+    registry, _calls = _registry()
+    palette = build_command_palette(registry)
+    sheet = palette._list.styleSheet()
+    assert "QListWidget::item:selected {" in sheet
+    assert sheet != make_list().styleSheet(), "a plain list must keep the shared face"
+
+    # There is no objectName for these rules to hide behind.
+    from PySide6.QtWidgets import QListWidget
+
+    assert not isinstance(palette._list.objectName(), str) or not palette._list.objectName()
+    assert palette._list.objectName() != "CommandList"
+    assert isinstance(palette._list, QListWidget)
+
+
+def test_palette_selection_band_rebuilds_on_a_live_switch(qapp):
+    """The palette's selection band repaints on a live theme switch (dv-zw5x).
+
+    The list's sheet is a scoped-sheet rebuild (``flush_list_style`` with
+    the selection rules, re-resolved against the new role table), so the
+    highlight follows the theme like every other component - and the probe
+    reads the real row pixels, not just the sheet string.
+    """
+    from ui import theme
+    from ui.command_palette import build_command_palette
+
+    registry, _calls = _registry()
+    palette = build_command_palette(registry)
+    palette.show()
+    qapp.processEvents()
+
+    original = theme.ACTIVE_THEME
+    try:
+        for name in ("light", "dark"):
+            theme.set_active_theme(name)
+            theme.apply_theme(qapp, name, retheme=True)
+            qapp.processEvents()
+            fill = theme.palette_selection_qss("QListWidget", theme=name)
+            band = theme.role("SURFACE_SUBTLE" if name == "dark" else "ACCENT_SECONDARY", name)
+            assert band.lower() in palette._list.styleSheet().lower(), name
+            assert band.lower() in fill.lower(), name
+    finally:
+        theme.set_active_theme(original)
+        theme.apply_theme(qapp, original, retheme=True)
+    palette.close()
+
+
 def _close_and_drain(widget, qapp) -> None:
     """Close a self-deleting dialog and let its deferred destruction land."""
     widget.close()

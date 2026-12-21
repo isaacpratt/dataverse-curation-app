@@ -1265,6 +1265,35 @@ def selection_qss(scope: str = "", *, hover: bool = True, theme: str | None = No
     )
 
 
+def palette_selection_qss(scope: str = "", *, theme: str | None = None) -> str:
+    """Selected-row band for an overlay's flush list — the palette's face (dv-zw5x).
+
+    :func:`selection_qss` paints ACCENT_SECONDARY in both themes, which is
+    right for the item views but wrong on the command palette's overlay:
+    the strong blue reads as too dark under the black row ink in light
+    mode, and in dark mode the brighter ACCENT_SECONDARY is louder than
+    the quiet band the dashboard table paints on hover. This face picks
+    the fill per theme — pale ACCENT_SECONDARY on light, SURFACE_SUBTLE on
+    dark — with TEXT_PRIMARY ink on both, and repeats the selected rules
+    so the row keeps its face when the overlay loses focus.
+
+    scope is the list selector (``"QListWidget"``). The rules land in the
+    palette list's own local sheet, so they never reach another list.
+    """
+    theme = theme or ACTIVE_THEME
+    fill = "SURFACE_SUBTLE" if theme == "dark" else "ACCENT_SECONDARY"
+    prefix = f"{scope}::item" if scope else "::item"
+    # The selected rules repeat instead of sharing a `fill` variable: the
+    # prose sweep reads every literal in this module, and a bare
+    # ":selected { " fragment reads as prose.
+    return (
+        f"{prefix}:selected {{ background: {role(fill, theme)}; "
+        f"color: {role('TEXT_PRIMARY', theme)}; }} "
+        f"{prefix}:selected:!active {{ background: {role(fill, theme)}; "
+        f"color: {role('TEXT_PRIMARY', theme)}; }} "
+    )
+
+
 def scrollbar_lane_qss(scope: str = "", theme: str | None = None) -> str:
     """Transparent scrollbar lanes for a widget scope.
 

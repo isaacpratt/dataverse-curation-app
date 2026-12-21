@@ -147,7 +147,11 @@ class CommandPalette(QDialog):
         self._search = make_search_field(t("command.palette.placeholder"), parent=body)
         self._search.setMinimumWidth(0)
         body_layout.addWidget(self._search)
-        self._list: QListWidget = make_list(flush=True, last=False, parent=body)
+        # Selection band rides this list's own local sheet (dv-zw5x):
+        # flush_list_style(selection=True) appends the per-theme
+        # ``::item:selected`` rules, so the highlight repaints with the
+        # theme and needs no objectName on the list.
+        self._list: QListWidget = make_list(flush=True, last=False, selection=True, parent=body)
         self._list.setMinimumHeight(220)
         body_layout.addWidget(self._list, 1)
         surface_layout.addWidget(body, 1)

@@ -301,6 +301,55 @@ def check_palette_chrome(palette: CommandPalette, report: Report, theme_name: st
     )
 
 
+def _check_selection_band(palette, app, report, theme_name: str) -> None:
+    """Paint the selected palette row with the per-theme fill, not the shared blue (dv-zw5x).
+
+    The highlight used to fall back to the shared item-view selection —
+    ACCENT_SECONDARY in both themes — through the QPalette: a strong blue
+    that reads too dark under the black row ink in light mode, and a band
+    louder than the dashboard table's hover in dark mode. The palette
+    list's own sheet now paints pale ACCENT_SECONDARY on light and
+    SURFACE_SUBTLE on dark. This reads the real row pixels — a stylesheet
+    alone could be dead — and asserts the band is this theme's fill, not
+    the other theme's.
+    """
+    from PySide6.QtGui import QColor
+
+    from ui import theme as _theme
+
+    list_widget = palette._list
+    row = next(
+        (i for i, command in enumerate(palette._rows) if command is not None),
+        0,
+    )
+    item = list_widget.item(row)
+    item.setSelected(True)
+    list_widget.setCurrentItem(item)
+    _pump(app, 8)
+
+    fill = QColor(
+        _theme.role("SURFACE_SUBTLE" if theme_name == "dark" else "ACCENT_SECONDARY", theme_name)
+    )
+    other = QColor(
+        _theme.role("ACCENT_SECONDARY" if theme_name == "dark" else "SURFACE_SUBTLE", theme_name)
+    )
+    report.check(fill != other, f"the {theme_name} band differs from the other theme's fill")
+
+    img = list_widget.grab().toImage()
+    rect = list_widget.visualItemRect(item)
+    y = rect.center().y()
+    hits = total = 0
+    for x in range(rect.left() + rect.width() // 4, rect.right() - rect.width() // 4, 2):
+        total += 1
+        if img.pixelColor(x, y) == fill:
+            hits += 1
+    report.check(
+        hits >= total // 2,
+        f"the selected row paints the {theme_name} band ({fill.name()})",
+        f"{hits}/{total} band pixels",
+    )
+
+
 def _pump(app, rounds: int = 8) -> None:
     for _ in range(rounds):
         app.processEvents()
@@ -461,10 +510,12 @@ def main() -> int:
 
     _pump(app, 4)
     check_palette_chrome(palette, report, "light")
+    _check_selection_band(palette, app, report, "light")
     _theme.set_active_theme("dark")
     _theme.apply_theme(app, "dark", retheme=True)
     _pump(app, 8)
     check_palette_chrome(palette, report, "dark")
+    _check_selection_band(palette, app, report, "dark")
     _theme.set_active_theme("light")
     _theme.apply_theme(app, "light", retheme=True)
     _pump(app, 8)

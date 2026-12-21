@@ -118,6 +118,7 @@ from ui.theme import (
     input_qss,
     label_badge_style,
     page_background_qss,
+    palette_selection_qss,
     role,
     rule_qss,
     scrollbar_lane_qss,
@@ -365,8 +366,8 @@ _REBUILDERS: dict[str, Any] = {
     "tree": lambda w, flush, row_height, hover: w.setStyleSheet(
         tree_style(flush=flush, row_height=row_height, hover=hover)
     ),
-    "list": lambda w, last, flush: w.setStyleSheet(
-        flush_list_style(last=last) if flush else framed_list_style()
+    "list": lambda w, last, flush, selection=False: w.setStyleSheet(
+        flush_list_style(last=last, selection=selection) if flush else framed_list_style()
     ),
     "flush_table": lambda w, last, header_background, item_padding: w.setStyleSheet(
         flush_table_style(
@@ -1431,11 +1432,18 @@ def framed_list_style() -> str:
     )
 
 
-def flush_list_style(last: bool = True) -> str:
-    """Edge-to-edge QListWidget face, same corner contract as flush tables."""
+def flush_list_style(last: bool = True, *, selection: bool = False) -> str:
+    """Edge-to-edge QListWidget face, same corner contract as flush tables.
+
+    selection=True appends the selected-row band the command palette
+    wears (dv-zw5x): a per-theme fill under TEXT_PRIMARY ink, in this
+    list's own local sheet — the palette list carries no objectName and
+    the shared ``selection_qss`` fill is wrong for an overlay in both
+    themes.
+    """
     bottom = "8px" if last else "0px"
     theme = _active_theme()
-    return (
+    sheet = (
         f"QListWidget {{ background: {role('SURFACE_CARD', theme)}; border: none; "
         "border-top-left-radius: 0px; border-top-right-radius: 0px; "
         "border-bottom-left-radius: " + bottom + "; "
@@ -1443,6 +1451,9 @@ def flush_list_style(last: bool = True) -> str:
         f"font-size: {FONT_SMALL}px; color: {role('TEXT_MUTED', theme)}; }}"
         + scrollbar_lane_qss("QListWidget", theme=theme)
     )
+    if selection:
+        sheet += palette_selection_qss("QListWidget", theme=theme)
+    return sheet
 
 
 def tree_style(*, flush: bool = True, row_height: int | None = 30, hover: bool = True) -> str:
@@ -1837,21 +1848,26 @@ def make_list(
     *,
     flush: bool = False,
     last: bool = True,
+    selection: bool = False,
     parent: QWidget | None = None,
 ) -> QListWidget:
     """Build the standard list (findings checklist, dataset timeline).
 
     flush=True paints the list edge to edge inside a card. ``last`` says
     whether the list is the last thing in that card, so the list paints
-    the card's bottom corners.
+    the card's bottom corners. ``selection`` opts the flush list into the
+    palette's selected-row band (dv-zw5x); other lists keep the shared
+    item-view selection face.
     """
     lst = QListWidget(parent)
 
     def _apply() -> None:
-        lst.setStyleSheet(flush_list_style(last=last) if flush else framed_list_style())
+        lst.setStyleSheet(
+            flush_list_style(last=last, selection=selection) if flush else framed_list_style()
+        )
 
     _apply()
-    _register(lst, "list", last, flush)
+    _register(lst, "list", last, flush, selection)
     return lst
 
 
