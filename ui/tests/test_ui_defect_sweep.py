@@ -536,13 +536,13 @@ def test_pane_page_wrap_keeps_page_background_and_lane(qapp):
 
 
 def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path):
-    """Both sidebar headers wear the blue tint band (dv-j4z1, dv-ckli).
+    """Both sidebar headers are the one kit-default card header (dv-j4z1, dv-ckli).
 
-    Same builder (`make_card_top_bar`) and the same SURFACE_TINT band
-    registration, so the computed values match: stylesheet (resolved
-    palette), contents margins and spacing. Heights follow each header's
-    standard button: the dataset toggle/tabs are md (36px, dv-ckli), the
-    Response collapse stays sm (32px).
+    Same builder (`make_card_top_bar`), no view re-dressing (dv-gs3c): the
+    computed values match by construction - stylesheet (resolved palette),
+    contents margins and spacing. Heights follow each header's standard
+    button: the dataset toggle/tabs are md (36px, dv-ckli), the Response
+    collapse stays sm (32px).
     """
     from PySide6.QtWidgets import QFrame
 
@@ -782,14 +782,15 @@ def test_sidebar_buttons_share_standard_height_and_full_labels(qapp, tmp_path):
         view.deleteLater()
 
 
-def test_sidebar_header_no_bleed_no_underline_and_blue(qapp, tmp_path):
-    """Rendered pixels: tint band, no bleed between/right of tabs, no underline (dv-ckli 3-5).
+def test_sidebar_header_no_bleed_no_underline_and_pale(qapp, tmp_path):
+    """Rendered pixels: pale header, no bleed between/right of tabs, no underline (dv-ckli 3-5).
 
-    Dark is asserted on the registered band spec's computed sheet (the
-    live dark-switch pixel proof runs in probe_ui_persistent's own
-    process; switching the app theme here pollutes xdist workers).
+    The header wears the kit's default pale face now (no view re-dressing,
+    dv-gs3c), so the dark repaint is asserted live in the Log header test,
+    which runs the same ``_reapply_card`` path; switching the app theme here
+    would pollute xdist workers.
     """
-    from ui.theme import band_qss, role
+    from ui.theme import role
 
     def _pump() -> None:
         for _ in range(10):
@@ -805,15 +806,15 @@ def test_sidebar_header_no_bleed_no_underline_and_blue(qapp, tmp_path):
         band = view._sidebar_header_band
         tab_bar = view._side_tab_bar
         mid = band.height() // 2
-        tint_light = role("SURFACE_TINT", "light").lower()
-        # The band itself is the blue tint (left inset area), light…
-        assert _px(band, 8, mid) == tint_light
+        page_light = role("SURFACE_PAGE", "light").lower()
+        # The band itself is the pale page surface (left inset area), light…
+        assert _px(band, 8, mid) == page_light
         # …and no band colour between the faces or right of the last tab:
         # faces are contiguous and fill the tab bar at this width.
         img = band.grab().toImage()
         for i in range(tab_bar.count() - 1):
             x_between = tab_bar.x() + tab_bar.tabRect(i).right()
-            assert img.pixelColor(x_between, mid).name().lower() != tint_light, i
+            assert img.pixelColor(x_between, mid).name().lower() != page_light, i
         assert tab_bar.tabRect(tab_bar.count() - 1).right() == tab_bar.width() - 1
         # No bottom highlight on the selected tab: its bottom border row is
         # the standard control edge, not the accent.
@@ -823,31 +824,21 @@ def test_sidebar_header_no_bleed_no_underline_and_blue(qapp, tmp_path):
         bottom = timg.pixelColor(cx, sel.bottom()).name().lower()
         assert bottom == role("BORDER_CONTROL", "light").lower(), bottom
         assert bottom != role("ACCENT_PRIMARY", "light").lower()
-        # The Response sidebar header renders the same blue (light pixels)…
+        # The Response sidebar header renders the same pale face (light pixels)…
         resp_top = view._response_composer._sidebar_card.findChild(type(band), "CardTopBar")
         assert resp_top is not None
         view._show_response_page()
         _pump()
-        assert _px(resp_top, 8, resp_top.height() // 2) == tint_light
-        # …and both bands carry the SURFACE_TINT spec whose dark repaint is
-        # the dark tint (computed; rendered pixels in the probe).
+        assert _px(resp_top, 8, resp_top.height() // 2) == page_light
+        # …and neither header carries a view-registered "band" spec: the
+        # kit's own repaint (``_reapply_card``) owns the face in both themes.
         from ui import theme as _theme
 
         for top in (band, resp_top):
             specs = getattr(top, _theme.RETHEME_ATTR, None) or []
-            assert (
-                "band",
-                ("SURFACE_TINT", "BORDER_SUBTLE"),
-                {"selector": "QFrame#CardTopBar", "edge": "bottom"},
-            ) in specs, specs
-        dark_sheet = band_qss(
-            "SURFACE_TINT",
-            "BORDER_SUBTLE",
-            selector="QFrame#CardTopBar",
-            edge="bottom",
-            theme="dark",
-        )
-        assert role("SURFACE_TINT", "dark").lower() in dark_sheet.lower()
+            assert not any(
+                isinstance(s, tuple) and len(s) == 3 and s[0] == "band" for s in specs
+            ), specs
     finally:
         view.close()
         view.deleteLater()
@@ -884,11 +875,13 @@ def test_sidebar_container_single_outline_filled_corners(qapp, tmp_path):
         card_bg = role("SURFACE_CARD", "light").lower()
         for x, y in ((8, h - 5), (12, h - 3), (w - 9, h - 5), (w - 13, h - 3)):
             assert img.pixelColor(x, y).name().lower() == card_bg, (x, y)
-        # Band/panel junction: one border row (the band's bottom edge).
+        # Band/panel junction: one seam row — the kit default header's
+        # SURFACE_SUBTLE bottom hairline (dv-gs3c), not a doubled edge.
+        band_edge = role("SURFACE_SUBTLE", "light").lower()
         col = [img.pixelColor(xmid, yy).name().lower() for yy in range(h)]
         band_bottom = view._sidebar_header_band.y() + view._sidebar_header_band.height() - 1
         junction = list(range(band_bottom - 3, band_bottom + 4))
-        assert [yy for yy in junction if col[yy] == border] == [band_bottom]
+        assert [yy for yy in junction if col[yy] == band_edge] == [band_bottom]
     finally:
         view.close()
         view.deleteLater()
@@ -971,8 +964,8 @@ def test_log_page_is_a_standard_card(qapp):
         page.deleteLater()
 
 
-def test_log_card_header_wears_the_shared_tint(qapp):
-    """The Log card header band wears the shared tint (dv-q4lc)."""
+def test_log_card_header_wears_the_shared_pale(qapp):
+    """The Log card header is the kit-default pale band, live-repainted (dv-q4lc, dv-gs3c)."""
     from PySide6.QtWidgets import QFrame
 
     from ui import theme
@@ -984,11 +977,13 @@ def test_log_card_header_wears_the_shared_tint(qapp):
         top = page._card.findChild(QFrame, "CardTopBar")
         assert top is not None
         sheet = top.styleSheet()
-        assert role("SURFACE_TINT") in sheet, sheet
+        assert role("SURFACE_PAGE") in sheet, sheet
         assert "border-bottom: 1px solid" in sheet, sheet
-        # The band override is registered for a live theme switch.
+        # The header is not re-dressed by the view: no "band" spec of its own.
         specs = getattr(top, theme.RETHEME_ATTR, None) or []
-        assert any(s[0] == "band" for s in specs), specs
+        assert not any(isinstance(s, tuple) and len(s) == 3 and s[0] == "band" for s in specs), (
+            specs
+        )
         page.show()
         for _ in range(5):
             qapp.processEvents()
@@ -998,8 +993,8 @@ def test_log_card_header_wears_the_shared_tint(qapp):
             theme.apply_theme(qapp, "dark", retheme=True)
             for _ in range(5):
                 qapp.processEvents()
-            dark_surface = role("SURFACE_TINT", "dark")
-            dark_border = role("BORDER_SUBTLE", "dark")
+            dark_surface = role("SURFACE_PAGE", "dark")
+            dark_border = role("SURFACE_SUBTLE", "dark")
             assert dark_surface in top.styleSheet(), top.styleSheet()
             assert f"border-bottom: 1px solid {dark_border}" in top.styleSheet(), top.styleSheet()
         finally:

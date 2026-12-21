@@ -554,8 +554,9 @@ class DatasetDetailView(
         side_wrap.setContentsMargins(0, 0, 0, 0)
         self._side_wrap = side_wrap
 
-        # The sidebar header is the shared card top bar, tinted blue below:
-        # tab buttons plus the close toggle at its right end (dv-ckli).
+        # The sidebar header is the shared card top bar, on the kit's
+        # default pale face (dv-gs3c): tab buttons plus the close toggle at
+        # its right end (dv-ckli).
         side_band, side_band_lay = make_card_top_bar()
         self._sidebar_header_band = side_band
         self._sidebar_header_lay = side_band_lay
@@ -601,15 +602,6 @@ class DatasetDetailView(
         side_card_lay.addWidget(self._side_stack)
         # Registered after the band is in, so theme switches re-dress it.
         set_sheet(side_card, "card")
-        # Blue band (SURFACE_TINT, as the Response sidebar's), registered on itself.
-        set_sheet(
-            side_band,
-            "band",
-            "SURFACE_TINT",
-            "BORDER_SUBTLE",
-            selector="QFrame#CardTopBar",
-            edge="bottom",
-        )
         try:
             from ui.theme import apply_elevation
 

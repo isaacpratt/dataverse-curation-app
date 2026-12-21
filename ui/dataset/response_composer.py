@@ -23,7 +23,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QFrame,
     QHBoxLayout,
     QScrollArea,
     QScrollBar,
@@ -65,7 +64,6 @@ from ui.widgets import (
     make_empty_state,
     make_icon_button,
     make_small_body_label,
-    set_sheet,
 )
 
 #: Collapse re-anchor bounds (see ``_settle_anchor``). The reflow is
@@ -211,17 +209,8 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def _build_sidebar(self) -> QWidget:
         card, body, _title, header = make_card(t("detail.response.recommendations"))
         self._sidebar_card = card
-        # The blue header band (SURFACE_TINT), as on the dataset sidebar (dv-ckli).
-        _top = card.findChild(QFrame, "CardTopBar")
-        if _top is not None:
-            set_sheet(
-                _top,
-                "band",
-                "SURFACE_TINT",
-                "BORDER_SUBTLE",
-                selector="QFrame#CardTopBar",
-                edge="bottom",
-            )
+        # The header keeps the kit's default pale CardTopBar face (dv-gs3c),
+        # as on the dataset sidebar.
         card.setMinimumWidth(360)
         card.setMaximumWidth(420)
         card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)

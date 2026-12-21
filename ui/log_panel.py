@@ -27,7 +27,6 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QFrame,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -73,18 +72,8 @@ class LogPage(TimerOwnerMixin, QWidget):
         self._card = card
         # The card title keeps the one HeadlineLG token for this page.
         card_title.setObjectName("HeadlineLG")
-        # The card header band wears the shared tint, not a raw hex,
-        # and stays in step with a live theme switch (dv-q4lc).
-        top = card.findChild(QFrame, "CardTopBar")
-        if top is not None:
-            set_sheet(
-                top,
-                "band",
-                "SURFACE_TINT",
-                "BORDER_SUBTLE",
-                selector="QFrame#CardTopBar",
-                edge="bottom",
-            )
+        # The header keeps the kit's default pale CardTopBar face (dv-gs3c):
+        # no view re-dressing, so every card header wears the same surface.
         # Severity legend: one QLabel with rich-text spans, one colour
         # per severity (dv-fzwl). Ordinary text, not badges (dv-wp1):
         # colour is the only decoration - no uppercase, tracking, weight

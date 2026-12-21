@@ -189,8 +189,8 @@ def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, mo
         pane.deleteLater()
 
 
-def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch):
-    """The header band is the shared role, not a raw hex (dv-p2jr)."""
+def test_settings_card_header_wears_the_shared_pale(qapp, tmp_path, monkeypatch):
+    """The header is the kit-default pale band, not a raw hex (dv-p2jr, dv-gs3c)."""
     from PySide6.QtWidgets import QFrame
 
     from curation.config import Config
@@ -204,8 +204,8 @@ def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch)
     try:
         top = pane._card.findChild(QFrame, "CardTopBar")
         assert top is not None
-        # The sheet is built from the role, so it resolves to the role's colour.
-        assert role("SURFACE_TINT") in top.styleSheet()
+        # The sheet is the kit default, so it carries the pale page role.
+        assert role("SURFACE_PAGE") in top.styleSheet()
     finally:
         pane.close()
         pane.deleteLater()

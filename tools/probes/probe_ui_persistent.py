@@ -173,7 +173,7 @@ def _check_toggle(app, view, report) -> None:
 
 
 def _check_tab_header(view, report) -> None:
-    """Item 2 (dv-ckli): the blue band carries contiguous standard-height tabs."""
+    """Item 2 (dv-ckli): the pale header band carries contiguous standard-height tabs."""
     from ui import theme
 
     tab_bar = view._side_tab_bar
@@ -193,18 +193,18 @@ def _check_tab_header(view, report) -> None:
     )
     # dv-ckli 3: faces are contiguous and fill the tab bar — no band
     # colour between neighbours or right of the last tab (painted pixels).
-    tint = theme.role("SURFACE_TINT", "light").lower()
+    page = theme.role("SURFACE_PAGE", "light").lower()
     band_img = _grab(band)
     mid = band.height() // 2
     between_ok = all(
-        band_img.pixelColor(tab_bar.x() + tab_bar.tabRect(i).right(), mid).name().lower() != tint
+        band_img.pixelColor(tab_bar.x() + tab_bar.tabRect(i).right(), mid).name().lower() != page
         for i in range(tab_bar.count() - 1)
     )
     report.check(
         between_ok and tab_bar.tabRect(tab_bar.count() - 1).right() == tab_bar.width() - 1,
         "no header background bleeds between or right of the tab faces",
         f"between_ok={between_ok} last_right={tab_bar.tabRect(tab_bar.count() - 1).right()} "
-        f"tabbar_w={tab_bar.width()} tint={tint}",
+        f"tabbar_w={tab_bar.width()} page={page}",
     )
     # dv-ckli 4: no accent underline under the selected tab.
     timg = _grab(tab_bar)
@@ -219,8 +219,8 @@ def _check_tab_header(view, report) -> None:
     )
 
 
-def _check_sidebar_blue_outline(app, view, report) -> None:
-    """dv-ckli 5-6: rendered blue bands (light+dark) and one outline."""
+def _check_sidebar_header_and_outline(app, view, report) -> None:
+    """dv-ckli 5-6: rendered pale headers (light+dark) and one outline."""
     from PySide6.QtWidgets import QFrame
 
     from ui import theme
@@ -231,32 +231,33 @@ def _check_sidebar_blue_outline(app, view, report) -> None:
     def _px(widget, x, y):
         return _grab(widget).pixelColor(x, y).name().lower()
 
-    tint_light = theme.role("SURFACE_TINT", "light").lower()
+    page_light = theme.role("SURFACE_PAGE", "light").lower()
     report.check(
-        _px(band, 8, band.height() // 2) == tint_light,
-        "dataset sidebar band renders the blue tint (light)",
-        f"pixel={_px(band, 8, band.height() // 2)} tint={tint_light}",
+        _px(band, 8, band.height() // 2) == page_light,
+        "dataset sidebar header renders the pale page surface (light)",
+        f"pixel={_px(band, 8, band.height() // 2)} page={page_light}",
     )
     view._show_response_page()
     _pump(app, 10)
     report.check(
-        _px(resp_top, 8, resp_top.height() // 2) == tint_light,
-        "Response sidebar band renders the same blue tint (light)",
+        _px(resp_top, 8, resp_top.height() // 2) == page_light,
+        "Response sidebar header renders the same pale page surface (light)",
         f"pixel={_px(resp_top, 8, resp_top.height() // 2)}",
     )
-    # Switch dark while on Response: both bands repaint deferred on show.
+    # Switch dark while on Response: both headers repaint deferred on show
+    # through the kit's card retheme (dv-gs3c: no view band spec left).
     theme.set_active_theme("dark")
     theme.apply_theme(app, "dark", retheme=True)
     _pump(app, 10)
-    tint_dark = theme.role("SURFACE_TINT", "dark").lower()
+    page_dark = theme.role("SURFACE_PAGE", "dark").lower()
     resp_dark = _px(resp_top, 8, resp_top.height() // 2)
     view._show_review_page()
     _pump(app, 10)
     band_dark = _px(band, 8, band.height() // 2)
     report.check(
-        resp_dark == tint_dark and band_dark == tint_dark,
-        "both sidebar bands render the blue tint (dark, deferred repaint)",
-        f"response={resp_dark} dataset={band_dark} tint={tint_dark}",
+        resp_dark == page_dark and band_dark == page_dark,
+        "both sidebar headers render the pale page surface (dark, deferred repaint)",
+        f"response={resp_dark} dataset={band_dark} page={page_dark}",
     )
     theme.set_active_theme("light")
     theme.apply_theme(app, "light", retheme=True)
@@ -781,7 +782,7 @@ def main() -> int:
 
     _check_toggle(app, view, report)
     _check_tab_header(view, report)
-    _check_sidebar_blue_outline(app, view, report)
+    _check_sidebar_header_and_outline(app, view, report)
     _check_rail(app, view, report)
     _check_tables(app, report)
     _check_lanes(app, view, report)

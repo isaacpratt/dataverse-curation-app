@@ -837,23 +837,13 @@ class SettingsPane(QWidget):
         QTimer.singleShot(0, self._start_probe_worker)
 
     def _build_card(self, tabs: QTabWidget) -> QFrame:
-        """Build the settings card: pale-blue header, nav column, page host (dv-p2jr)."""
+        """Build the settings card: pale header, nav column, page host (dv-p2jr)."""
         card, body, title_lbl, header = make_card(t("settings.title"))
         self._card = card
         # The page heading contract: one HeadlineLG label per page.
         title_lbl.setObjectName("HeadlineLG")
-        top = card.findChild(QFrame, "CardTopBar")
-        if top is not None:
-            # The band wears the shared tint role, not a raw hex, and stays
-            # in step with a live theme switch.
-            set_sheet(
-                top,
-                "band",
-                "SURFACE_TINT",
-                "BORDER_SUBTLE",
-                selector="QFrame#CardTopBar",
-                edge="bottom",
-            )
+        # The header keeps the kit's default pale CardTopBar face (dv-gs3c):
+        # no view re-dressing, so every card header wears the same surface.
         subtitle = QLabel(t("settings.subtitle"))
         subtitle.setObjectName("CaptionSM")
         header.addWidget(subtitle)
