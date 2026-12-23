@@ -105,8 +105,10 @@ def test_tech_stack_reference_matches_the_lock() -> None:
     for declaration in declarations:
         name = declaration.partition(">=")[0].partition("==")[0].strip()
         assert f"`{name}`" in block, f"{name} absent from the generated stack table"
-    assert "`3.11`" in block
-    assert "`10.0.404`" in block
+    python_pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+    sdk_pin = json.loads((ROOT / "global.json").read_text(encoding="utf-8"))["sdk"]["version"]
+    assert f"`{python_pin}`" in block
+    assert f"`{sdk_pin}`" in block
 
 
 def test_documented_api_endpoints_exist_in_source() -> None:
