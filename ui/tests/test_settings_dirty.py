@@ -23,10 +23,14 @@ def pane(qapp, tmp_path, monkeypatch):
     from ui.settings_dialog import SettingsPane
 
     monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self: None)
+    # Entering a token schedules an identity refresh against the real
+    # instance; these tests are about autosave, not identity (dv-vroq).
+    monkeypatch.setattr(SettingsPane, "_refresh_user_info", lambda self: None)
     # Theme application repaints every live widget; these tests are about
     # persistence, not painting.
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
+    cfg.source_path = tmp_path / "config.json"
     cfg.dataverse.base_url = "https://demo.borealisdata.ca"
     cfg.dataverse.api_token = ""
     cfg.dataverse.collection = "dv"
@@ -166,8 +170,10 @@ def test_preset_change_autosaves_the_rewritten_url(pane, qapp, tmp_path, monkeyp
     from ui.settings_dialog import SettingsPane
 
     monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_refresh_user_info", lambda self: None)
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     cfg = Config()
+    cfg.source_path = tmp_path / "config.json"
     cfg.dataverse.base_url = "https://example.org"
     cfg.dataverse.api_token = ""
     cfg.app.workspace = tmp_path
@@ -228,11 +234,13 @@ def test_theme_toggle_persists_immediately_and_survives_readback(pane, qapp, tmp
     "QWidgetEffectSourcePrivate::pixmap: Painter not active",
 )
 def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch):
-    """Real Config.save fast path: no keyring/ACL work, under 100 ms (dv-l8wf).
+    """Real Config.save fast path: no keyring/ACL work (dv-l8wf).
 
     Only the credential-store/ACL boundary is stubbed (a counting keyring
-    that sleeps if written, a counting subprocess.run); Config.save and
-    _apply_theme are real, so the timing measures the actual fast path.
+    that sleeps 2 s if written, a counting subprocess.run); Config.save and
+    _apply_theme are real. The generous upper bound stays well below the
+    stubbed keyring delay so a regressed full save still fails, without
+    turning a loaded runner's 200 ms save into a flake (dv-vroq).
     """
     import json
     import subprocess
@@ -292,7 +300,7 @@ def test_theme_only_save_skips_the_credential_store(qapp, tmp_path, monkeypatch)
 
         assert keyring.set_calls == 0, "theme-only save touched the credential store"
         assert acl_calls == [], "theme-only save ran the ACL subprocess"
-        assert elapsed_ms < 100, f"theme autosave took {elapsed_ms:.0f}ms"
+        assert elapsed_ms < 1500, f"theme autosave took {elapsed_ms:.0f}ms"
         raw = json.loads(path.read_text(encoding="utf-8"))
         assert raw["app"]["theme_mode"] == "dark"
         assert raw["dataverse"]["api_token"] == ""
@@ -355,9 +363,11 @@ def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, m
     qapp.processEvents()
     try:
         # Start the dark fade; during fade-out the palette is still light.
+        # Assert synchronously: processEvents() here can run long enough on a
+        # loaded runner to finish the 140 ms fade and swap dark before the
+        # toggle-back below (dv-vroq).
         cfg.app.theme_mode = "dark"
         pane._apply_theme()
-        qapp.processEvents()
         assert theme_mod.ACTIVE_THEME == "light"
         assert pane.window().graphicsEffect() is not None
 
@@ -381,10 +391,8 @@ def test_rapid_toggle_back_during_fade_ends_on_requested_theme(qapp, tmp_path, m
         # fade-out does not retheme synchronously, and the fade completes.
         cfg.app.theme_mode = "dark"
         pane._apply_theme()
-        qapp.processEvents()
         assert theme_mod.ACTIVE_THEME == "light"
         pane._apply_theme()
-        qapp.processEvents()
         assert theme_mod.ACTIVE_THEME == "light", "same-theme fade was re-applied synchronously"
         deadline = time.perf_counter() + 2.5
         while time.perf_counter() < deadline and theme_mod.ACTIVE_THEME != "dark":
