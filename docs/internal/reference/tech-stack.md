@@ -59,6 +59,6 @@ Resolution marker: `python_full_version >= '3.11.5' and python_full_version < '3
 | Component | Source | Version |
 | --- | --- | --- |
 | Python | `.python-version` | `3.11` |
-| .NET SDK (Velopack packaging) | `global.json` | `10.0.404` |
+| .NET SDK (Velopack packaging) | `global.json` | `10.0.405` |
 
 <!-- END GENERATED TECH STACK -->
