@@ -8,6 +8,7 @@ here one hop at a time and the key is dropped as soon as the origin changes.
 
 import random
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -212,7 +213,7 @@ def _request_following_redirects(
     next_json = json
     response: requests.Response | None = None
     for _ in range(_MAX_REDIRECTS + 1):
-        send = getattr(session, next_method.lower())
+        send: Callable[..., requests.Response] = getattr(session, next_method.lower())
         kwargs: dict[str, Any] = {
             "params": next_params,
             "headers": request_headers,
