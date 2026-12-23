@@ -24,12 +24,13 @@ def test_human_size_all_call_sites_share():
     from ui.dashboard import _human_size as dash_size
     from ui.dataset.helpers import _human_size as detail_size
     from ui.download_dialog import _human_size as dl_size
-    from ui.settings_dialog import SettingsPane
 
     for fn in (checks_size, dash_size, detail_size, dl_size):
         assert fn(1000) == "1.0 KB"
         assert fn(512) == "512 B"
-    assert SettingsPane._humanize_bytes(2048) == human_size(2048)
+    # Settings lost its own size pass (the package sizes are resolved by
+    # the extension probe instead), so it shares the one helper like
+    # the other views.
 
 
 def test_human_size_gb_and_tb():

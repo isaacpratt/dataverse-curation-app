@@ -19,7 +19,7 @@ import re
 import textwrap
 import weakref
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 from PySide6.QtCore import (
     QAbstractItemModel,
@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -64,6 +65,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpacerItem,
     QSpinBox,
@@ -97,6 +99,7 @@ from ui.theme import (
     ON_SURFACE_VARIANT,
     RADIUS_LG,
     RADIUS_SM,
+    SECTION_HEADING_TOP,
     STATE_ERROR_GRAPHIC,
     STATE_SUCCESS_GRAPHIC,
     SURFACE_TINT,
@@ -106,11 +109,17 @@ from ui.theme import (
     button_qss,
     caption_button_qss,
     colour,
+    danger_button_qss,
+    dialog_body_qss,
+    dialog_close_qss,
+    dialog_frame_qss,
+    dialog_overlay_qss,
     enable_table_copy,
     header_section_qss,
     input_qss,
     label_badge_style,
     page_background_qss,
+    palette_selection_qss,
     role,
     rule_qss,
     scrollbar_lane_qss,
@@ -211,12 +220,31 @@ def ancestor_named(widget: QWidget, object_name: str) -> QWidget | None:
 def _reapply_card(card: QWidget) -> None:
     """Repaint a card and its top bar (one face, two widgets)."""
     theme = _active_theme()
-    card.setStyleSheet(
-        f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
-        f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
-    )
+    if card.property("flushCard"):
+        # A panel flush inside a host card (the dataset sidebar's stacked
+        # panels): the host owns the one outline, so this face carries a
+        # transparent edge and only its bottom corners round — to the same
+        # 8px the host arc uses, inset by the edge it replaces (dv-ckli).
+        card.setStyleSheet(
+            f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
+            "border: 1px solid transparent; border-top-left-radius: 0px; "
+            "border-top-right-radius: 0px; border-bottom-left-radius: 8px; "
+            "border-bottom-right-radius: 8px; }"
+        )
+    else:
+        card.setStyleSheet(
+            f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
+            f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
+        )
     top = card.findChild(QFrame, "CardTopBar")
-    if top is not None:
+    # A top bar carrying its own "band" spec (the tinted sidebar/log headers)
+    # repaints itself; restyling it here would clobber the tint whenever this
+    # reapply happens to run after the band's own repaint (dv-ckli).
+    _band_specs = getattr(top, _theme.RETHEME_ATTR, None) if top is not None else None
+    if top is not None and not (
+        isinstance(_band_specs, list)
+        and any(len(s) == 3 and s[0] == "band" for s in _band_specs if isinstance(s, tuple))
+    ):
         # A card nested directly under a tab bar meets it edge to edge:
         # curved top corners would read as a notch in the sidebar (dv-0aoh).
         corner = "0px" if card.property("nestedCard") else "8px"
@@ -339,8 +367,8 @@ _REBUILDERS: dict[str, Any] = {
     "tree": lambda w, flush, row_height, hover: w.setStyleSheet(
         tree_style(flush=flush, row_height=row_height, hover=hover)
     ),
-    "list": lambda w, last, flush: w.setStyleSheet(
-        flush_list_style(last=last) if flush else framed_list_style()
+    "list": lambda w, last, flush, selection=False: w.setStyleSheet(
+        flush_list_style(last=last, selection=selection) if flush else framed_list_style()
     ),
     "flush_table": lambda w, last, header_background, item_padding: w.setStyleSheet(
         flush_table_style(
@@ -350,8 +378,8 @@ _REBUILDERS: dict[str, Any] = {
         )
     ),
     # --- View-level sheets (dv-314). Colour args are role names. ---
-    "page_background": lambda w, names=(): w.setStyleSheet(
-        page_background_qss(*names, theme=_active_theme())
+    "page_background": lambda w, names=(), page_radius=None: w.setStyleSheet(
+        page_background_qss(*names, theme=_active_theme(), page_radius=page_radius)
     ),
     "surface_frame": lambda w, background, border, **kw: w.setStyleSheet(
         surface_frame_qss(background, border, theme=_active_theme(), **kw)
@@ -362,11 +390,33 @@ _REBUILDERS: dict[str, Any] = {
     "rule": lambda w, selector, background: w.setStyleSheet(
         rule_qss(selector, background, theme=_active_theme())
     ),
+    # --- Dialog shell (dv-hb00) -----------------------------------------
+    # The scrim, the surface and the close mark each carry one scoped
+    # sheet, so a live theme switch repaints a dialog in place.
+    "dialog_overlay": lambda w: w.setStyleSheet(dialog_overlay_qss(theme=_active_theme())),
+    "dialog_frame": lambda w: w.setStyleSheet(dialog_frame_qss(theme=_active_theme())),
+    # The dialog body is a scroll area on the dialog's own surface, so it
+    # carries DIALOG_SURFACE in one sheet (background + scrollbar lane);
+    # the app-wide ``QScrollArea`` page rule must not leak in (dv-wvbd).
+    "dialog_body": lambda w, scope="QScrollArea#DialogBody": w.setStyleSheet(
+        dialog_body_qss(scope=scope, theme=_active_theme())
+    ),
+    "dialog_close": lambda w: w.setStyleSheet(dialog_close_qss(theme=_active_theme())),
+    "danger_button": lambda w: w.setStyleSheet(danger_button_qss(theme=_active_theme())),
     # A scroll area's lane takes the colour of the surface behind it: page,
     # card or tinted panel (dv-nvt4). The sheet stays in step with a live
     # theme switch.
     "scrollbar_surface": lambda w, scope, surface="SURFACE_CARD": w.setStyleSheet(
         scrollbar_surface_qss(scope, surface, theme=_active_theme())
+    ),
+    # One sheet carrying both the page background and the lane: two
+    # set_sheet calls on one widget would leave only the last sheet in
+    # place (dv-f5yx follow-up, PanePageScroll).
+    "page_background_with_lane": lambda w, scope, surface="SURFACE_PAGE", page_surface=None: (
+        w.setStyleSheet(
+            page_background_qss(theme=_active_theme(), page_surface=page_surface)
+            + scrollbar_surface_qss(scope, surface, theme=_active_theme())
+        )
     ),
     "search_field": lambda w: w.setStyleSheet(_search_field_qss()),
     "badge": lambda w, label, background, foreground, border, mono, font_size, padding: (
@@ -392,12 +442,13 @@ _REBUILDERS: dict[str, Any] = {
     "workflow_rail": lambda w: w._retheme(),
     "toggle_switch": lambda w: w._retheme(),
     # --- Response composer (findings beside one editable letter) ---
-    # The letter's text rows are frameless editors: the row carries the
-    # surface, the editor only carries type and selection.
+    # The letter is one frameless editor surface (dv-jc5i): it carries type
+    # and selection for the whole response, plus the single light-grey
+    # outline that says it is editable (dv-yptv).
     "response_text": lambda w, font_size, mono: w.setStyleSheet(
         _response_text_qss(font_size, mono)
     ),
-    # Rebuilds the inline chip formats inside a letter row's document; it
+    # Rebuilds the inline chip formats inside the letter document; it
     # paints no sheet of its own, so the widget keeps its response_text face.
     "response_lead": lambda w: w._apply_lead_formats(),
     "response_card": lambda w, background, border, border_style: w.setStyleSheet(
@@ -409,27 +460,26 @@ _REBUILDERS: dict[str, Any] = {
             theme=_active_theme(),
         )
     ),
-    "response_tint": lambda w, background, selector, alpha: w.setStyleSheet(
-        surface_frame_qss(
-            background,
-            background,
-            selector=selector,
-            alpha=alpha,
-            theme=_active_theme(),
-        )
-    ),
 }
 
 
 def _response_text_qss(font_size: int, mono: bool) -> str:
-    """Frameless editor face for one letter row (or its intro/closing)."""
+    """Frameless editor face for the letter surface.
+
+    The editor keeps its transparent face, but it carries a light-grey
+    outline (the subtle border token, ``BORDER_SUBTLE``), so the curator
+    can tell the letter is editable without a heavy control edge. The
+    small padding keeps the text off that
+    outline; ``AutoText`` fits its height around the border-plus-padding
+    chrome the viewport reports.
+    """
     theme = _active_theme()
     family = f"font-family: {MONO_FAMILY}; " if mono else ""
     return (
         # The letter rows are QTextEdit now (inline chips, dv-u24z), so the
         # rule must name that class or the global input box paints over the
         # row's tint.
-        "QTextEdit { background: transparent; border: none; padding: 0; "
+        f"QTextEdit {{ background: transparent; border: 1px solid {role('BORDER_SUBTLE', theme)}; padding: 4px 8px; "
         f"{family}font-size: {font_size}px; "
         f"color: {role('TEXT_PRIMARY', theme)}; "
         f"selection-background-color: {role('ACCENT_TINT', theme)}; "
@@ -594,6 +644,7 @@ __all__ = [
     "SEARCH_DEBOUNCE_MS",
     "AppButton",
     "AppCheckBox",
+    "AppDialog",
     "AppTable",
     "AppTree",
     "AppTreeWidget",
@@ -604,6 +655,7 @@ __all__ = [
     "StatusWidget",
     "ToggleSwitch",
     "WorkflowRail",
+    "add_card_footer",
     "add_info_tip",
     "ancestor_named",
     "fit_tree_height",
@@ -615,10 +667,15 @@ __all__ = [
     "make_body_label",
     "make_caption_label",
     "make_card",
+    "make_card_footer",
     "make_card_title",
+    "make_card_top_bar",
     "make_cell_control",
     "make_checkbox",
     "make_combo",
+    "make_dialog_close_mark",
+    "make_dialog_desc",
+    "make_dialog_title",
     "make_elided_label",
     "make_field_label",
     "make_icon_button",
@@ -629,6 +686,7 @@ __all__ = [
     "make_multiline_input",
     "make_number_field",
     "make_page_heading",
+    "make_page_section_heading",
     "make_plain_text_view",
     "make_progress_bar",
     "make_refresh_button",
@@ -1191,15 +1249,19 @@ class AppTable(TimerOwnerMixin, QTableWidget):
             hdr.setStretchLastSection(False)
             count = self.columnCount()
             targets: dict[int, int] = {}
-            # Stretch sections are not content-sized; reserve their current
-            # width so the downscale below never crushes them to zero.
-            stretch_reserve = 0
+            # Stretch sections are not content-sized; they absorb slack, so
+            # reserve only their floor. Content columns keep their natural
+            # width for the widest real cell plus its padding, and the
+            # stretch column yields to make room (dv-p05t) — the ratio
+            # downscale below still kicks in when the content cannot fit
+            # beside the stretch floor.
+            stretch_floor = 0
             for i in range(count):
                 if hdr.isSectionHidden(i):
                     continue
                 mode = hdr.sectionResizeMode(i)
                 if mode == QHeaderView.ResizeMode.Stretch:
-                    stretch_reserve += max(min_width, min(max_width, int(hdr.sectionSize(i))))
+                    stretch_floor += min_width
                     continue
                 if mode != QHeaderView.ResizeMode.Interactive:
                     continue
@@ -1214,12 +1276,18 @@ class AppTable(TimerOwnerMixin, QTableWidget):
                         hint = col_hint
                 except Exception:
                     pass
+                # Qt lays cell widgets out in the item *content box*, which
+                # the stylesheet's item padding insets by 2× the horizontal
+                # value — so a widget column must be sized past that carve
+                # (sizeHint + padding) or the widget ends up 16px narrower
+                # than measured and its text/badge clips (dv-alir).
+                widget_pad = 2 * int(getattr(self, "_kit_item_pad_x", 12))
                 for row in range(self.rowCount()):
                     cell = self.cellWidget(row, i)
                     if cell is None:
                         continue
                     try:
-                        w = int(cell.sizeHint().width()) + 8
+                        w = int(cell.sizeHint().width()) + widget_pad
                         if w > hint:
                             hint = w
                     except Exception:
@@ -1227,7 +1295,7 @@ class AppTable(TimerOwnerMixin, QTableWidget):
                 if hint <= 0:
                     continue
                 targets[i] = max(min_width, min(max_width, hint))
-            usable = self.viewport().width() - stretch_reserve
+            usable = self.viewport().width() - stretch_floor
             total = sum(targets.values())
             if usable > 0 and total > usable:
                 ratio = usable / total
@@ -1300,6 +1368,30 @@ def flush_table_style(
     )
 
 
+def _item_padding_x(item_padding: str | None) -> int:
+    """Horizontal half-padding (px) of a ``QTableWidget::item`` padding string.
+
+    Qt derives a cell *widget's* geometry from the item's content box, so
+    a widget column that fits to a widget's ``sizeHint`` must add back the
+    item padding the content box carves out — otherwise the widget is laid
+    out 2× the horizontal padding narrower than measured (dv-alir).
+    Understands the CSS 1/2/3/4-value forms; a missing value means the
+    global table face (``10px 12px``).
+    """
+    tokens = [t for t in (item_padding or "10px 12px").split() if t]
+    if not tokens:
+        return 12
+    if len(tokens) == 1:
+        horizontal = tokens[0]
+    elif len(tokens) == 4:
+        left = int(tokens[3].replace("px", ""))
+        right = int(tokens[1].replace("px", ""))
+        return left + right
+    else:  # 2 or 3 values: the horizontal component is the second token.
+        horizontal = tokens[1]
+    return int(horizontal.replace("px", ""))
+
+
 def set_flush_table_style(
     table: QTableWidget,
     *,
@@ -1313,6 +1405,11 @@ def set_flush_table_style(
     it on the old palette (dv-4jm.7). Views call this instead of
     ``table.setStyleSheet(flush_table_style(...))``.
     """
+    # The content-fit pass needs the raw item padding (not just its CSS
+    # text) to size widget columns past the content-box carve-out (dv-alir).
+    # Dynamic per-table attribute; mypy under --strict rejects it as an
+    # unknown QTableWidget attribute, so it is ignored like label_half below.
+    table._kit_item_pad_x = _item_padding_x(item_padding)  # type: ignore[attr-defined]
 
     def _apply() -> None:
         table.setStyleSheet(
@@ -1342,11 +1439,18 @@ def framed_list_style() -> str:
     )
 
 
-def flush_list_style(last: bool = True) -> str:
-    """Edge-to-edge QListWidget face, same corner contract as flush tables."""
+def flush_list_style(last: bool = True, *, selection: bool = False) -> str:
+    """Edge-to-edge QListWidget face, same corner contract as flush tables.
+
+    selection=True appends the selected-row band the command palette
+    wears (dv-zw5x): a per-theme fill under TEXT_PRIMARY ink, in this
+    list's own local sheet — the palette list carries no objectName and
+    the shared ``selection_qss`` fill is wrong for an overlay in both
+    themes.
+    """
     bottom = "8px" if last else "0px"
     theme = _active_theme()
-    return (
+    sheet = (
         f"QListWidget {{ background: {role('SURFACE_CARD', theme)}; border: none; "
         "border-top-left-radius: 0px; border-top-right-radius: 0px; "
         "border-bottom-left-radius: " + bottom + "; "
@@ -1354,6 +1458,9 @@ def flush_list_style(last: bool = True) -> str:
         f"font-size: {FONT_SMALL}px; color: {role('TEXT_MUTED', theme)}; }}"
         + scrollbar_lane_qss("QListWidget", theme=theme)
     )
+    if selection:
+        sheet += palette_selection_qss("QListWidget", theme=theme)
+    return sheet
 
 
 def tree_style(*, flush: bool = True, row_height: int | None = 30, hover: bool = True) -> str:
@@ -1748,21 +1855,26 @@ def make_list(
     *,
     flush: bool = False,
     last: bool = True,
+    selection: bool = False,
     parent: QWidget | None = None,
 ) -> QListWidget:
     """Build the standard list (findings checklist, dataset timeline).
 
     flush=True paints the list edge to edge inside a card. ``last`` says
     whether the list is the last thing in that card, so the list paints
-    the card's bottom corners.
+    the card's bottom corners. ``selection`` opts the flush list into the
+    palette's selected-row band (dv-zw5x); other lists keep the shared
+    item-view selection face.
     """
     lst = QListWidget(parent)
 
     def _apply() -> None:
-        lst.setStyleSheet(flush_list_style(last=last) if flush else framed_list_style())
+        lst.setStyleSheet(
+            flush_list_style(last=last, selection=selection) if flush else framed_list_style()
+        )
 
     _apply()
-    _register(lst, "list", last, flush)
+    _register(lst, "list", last, flush, selection)
     return lst
 
 
@@ -2318,6 +2430,23 @@ def make_section_heading(title: str) -> QLabel:
     return lbl
 
 
+def make_page_section_heading(title: str) -> QLabel:
+    """Section heading for the Settings pages (dv-sf2d).
+
+    Same ``HeadlineMD`` face as :func:`make_section_heading`, plus the top
+    margin that turns the host layout's FIELD_GAP spacing into SECTION_GAP
+    of visible space above the heading — the one rhythm the four Settings
+    tabs share. Pages must lay rows out with FIELD_GAP spacing for the
+    arithmetic to hold.
+    """
+    lbl = make_section_heading(title)
+    lbl.setContentsMargins(0, SECTION_HEADING_TOP, 0, 0)
+    # Marks the label as a page section heading so the Settings rhythm
+    # probe can tell section headings apart from other HeadlineMD labels.
+    lbl.setProperty("sectionHeading", True)
+    return lbl
+
+
 def make_body_label(text: str = "", *, wrap: bool = True) -> QLabel:
     """Body text (``BodyMD`` token)."""
     lbl = QLabel(text)
@@ -2361,6 +2490,51 @@ def make_text_label(
     if tip:
         lbl.setToolTip(tip)
     return lbl
+
+
+class LinkLabel(QLabel):
+    """A clickable link-styled label that opens a URL in the browser (dv-winm).
+
+    Drawn with the ``AccentSM`` face and a pointing-hand cursor, with the
+    URL as the tooltip so a hover tells the curator where the link goes
+    before they click. The Qt GUI imports stay lazy so merely building a
+    view never drags the desktop-services plumbing in.
+    """
+
+    def __init__(self, text: str = "", url: str = "") -> None:
+        super().__init__(text)
+        self._url = url
+        self.setObjectName("AccentSM")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if url:
+            self.setToolTip(url)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._open_url()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _open_url(self) -> None:
+        if not self._url:
+            return
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(self._url))
+        except Exception:
+            pass
+
+
+def make_link_label(text: str, url: str) -> LinkLabel:
+    """Build a clickable accent link label for a package/tool name (dv-winm).
+
+    The visible ``text`` is the link face, ``url`` the browser target and
+    the tooltip. Used in the Settings Libraries tables' name cells.
+    """
+    return LinkLabel(text, url)
 
 
 def severity_legend_text(words: Sequence[tuple[str, str]]) -> str:
@@ -2617,6 +2791,43 @@ def make_reset_columns_button(
     )
 
 
+def make_card_top_bar(parent: QWidget | None = None) -> tuple[QFrame, QHBoxLayout]:
+    """Build the one card header band: pale (blue) page surface, 8px top radii.
+
+    Returns (band, header_layout). This is the band ``make_card`` puts over
+    every card body — and the band the dataset sidebar builds its tab row
+    into — so the two headers share one palette, one set of contents
+    margins (16/12/16/12) and one spacing (12) by construction and cannot
+    drift apart. The band keeps its content height: in a stretched card it
+    must not absorb half the extra height and float its controls mid-card.
+
+    The band repaints on a live theme switch through the card that hosts
+    it: ``_reapply_card`` finds the first ``CardTopBar`` inside the
+    registered card and re-dresses it, so a caller must place the band in
+    a card registered with the ``"card"`` sheet (as ``make_card`` and the
+    dataset sidebar's card both are).
+    """
+    top = QFrame(parent)
+    # Scoped (#id): a bare `QFrame {...}` rule would restyle every QFrame
+    # below this bar - inline scope beats app-level rules subtree-wide.
+    top.setObjectName("CardTopBar")
+    top.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+
+    def _apply() -> None:
+        theme = _active_theme()
+        top.setStyleSheet(
+            f"QFrame#CardTopBar {{ background: {role('SURFACE_PAGE', theme)}; "
+            f"border-bottom: 1px solid {role('SURFACE_SUBTLE', theme)}; "
+            "border-top-left-radius: 8px; border-top-right-radius: 8px; }"
+        )
+
+    _apply()
+    top_lay = QHBoxLayout(top)
+    top_lay.setContentsMargins(16, 12, 16, 12)
+    top_lay.setSpacing(12)
+    return top, top_lay
+
+
 def make_card(
     title: str, parent: QWidget | None = None
 ) -> tuple[QFrame, QVBoxLayout, QLabel, QHBoxLayout]:
@@ -2630,34 +2841,19 @@ def make_card(
     outer = QVBoxLayout(card)
     outer.setContentsMargins(0, 0, 0, 0)
     outer.setSpacing(0)
-    top = QFrame()
-    # Scoped (#id): a bare `QFrame {...}` rule would restyle every QFrame
-    # below this bar - inline scope beats app-level rules subtree-wide.
-    top.setObjectName("CardTopBar")
-    # The title bar keeps its content height: in a stretched card (the
-    # response composer's letter grows to match the taller sidebar) it must
-    # not absorb half the extra height and float the title mid-card.
-    top.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+    top, top_lay = make_card_top_bar()
 
-    def _apply() -> None:
+    def _apply_card() -> None:
         theme = _active_theme()
         card.setStyleSheet(
             f"QFrame#Card {{ background: {role('SURFACE_CARD', theme)}; "
             f"border: 1px solid {role('BORDER_SUBTLE', theme)}; border-radius: 8px; }}"
         )
-        top.setStyleSheet(
-            f"QFrame#CardTopBar {{ background: {role('SURFACE_PAGE', theme)}; "
-            f"border-bottom: 1px solid {role('SURFACE_SUBTLE', theme)}; "
-            "border-top-left-radius: 8px; border-top-right-radius: 8px; }"
-        )
 
-    _apply()
+    _apply_card()
     # One registration covers both faces: they are one card. The top bar is
     # found through the card, so the spec stays plain data.
     _register(card, "card")
-    top_lay = QHBoxLayout(top)
-    top_lay.setContentsMargins(16, 12, 16, 12)
-    top_lay.setSpacing(12)
     title_lbl = QLabel(title)
     title_lbl.setObjectName("CardTitle")
     top_lay.addWidget(title_lbl)
@@ -2673,6 +2869,37 @@ def make_card(
     outer.addWidget(wrap)
     apply_elevation(card)
     return card, body, title_lbl, top_lay
+
+
+def make_card_footer(
+    *,
+    background: str = "SURFACE_PAGE",
+    border: str = "SURFACE_SUBTLE",
+    edge: str = "top",
+) -> tuple[QFrame, QHBoxLayout]:
+    """Build a card footer frame: the File checks card footer shape.
+
+    The frame wears the light page surface and carries the subtle
+    hairline along its top edge (``edge="top"``), with the same
+    content margins (16/10/16/10) as the File checks card footer, by
+    construction. Returns (footer, layout).
+    """
+    footer = QFrame()
+    footer.setObjectName("CardFooter")
+    set_sheet(footer, "band", background, border, edge=edge)
+    fl = QHBoxLayout(footer)
+    fl.setContentsMargins(16, 10, 16, 10)
+    return footer, fl
+
+
+def add_card_footer(card: QFrame, footer: QFrame) -> QFrame:
+    """Place a footer frame below a card's body wrap and return it.
+
+    The card's outer layout is flush, so the footer keeps the card's
+    bottom radius (the band itself carries its bottom corners).
+    """
+    cast(QVBoxLayout, card.layout()).addWidget(footer)
+    return footer
 
 
 class EmptyStateCard(QFrame):
@@ -2786,6 +3013,467 @@ def make_empty_state(
 ) -> EmptyStateCard:
     """Build the shared empty/error block (see :class:`EmptyStateCard`)."""
     return EmptyStateCard(icon, title, body, action_label, action, parent)
+
+
+def make_dialog_title(
+    text: str = "", *, wrap: bool = True, parent: QWidget | None = None
+) -> QLabel:
+    """Build a modal dialog's heading (``DialogTitle`` token, dv-hb00).
+
+    One step up from a card title in the same Fraunces voice, so a modal
+    reads as the next level of the app's hierarchy. The face comes from
+    the app-level ``QLabel#DialogTitle`` rule: the header never sits
+    under a widget-styled container that would mask it, so the label
+    carries no scoped sheet of its own.
+    """
+    lbl = QLabel(text, parent)
+    lbl.setObjectName("DialogTitle")
+    lbl.setWordWrap(wrap)
+    return lbl
+
+
+def make_dialog_desc(text: str = "", *, wrap: bool = True, parent: QWidget | None = None) -> QLabel:
+    """Build a modal dialog's description line (``CaptionSM``, muted).
+
+    Quieter than the title it sits under; the caption token already
+    carries that voice, so the label just wears the object name.
+    """
+    lbl = make_caption_label(text, wrap=wrap)
+    if parent is not None:
+        lbl.setParent(parent)
+    return lbl
+
+
+def make_dialog_close_mark(
+    *,
+    accessible_name: str = "Close",
+    tip: str = "",
+    parent: QWidget | None = None,
+) -> AppButton:
+    """Build the dialog's close mark: a quiet 28x28 ghost button.
+
+    28px is a deliberate exception to the 32px hit-target floor: the
+    approved shell mockup pins the mark to 28x28, so the exception is
+    made here, in the kit, instead of drifting into a call site. The
+    face is the ``dialog_close`` sheet: transparent, muted ink, a soft
+    hover tint and the shared focus ring.
+    """
+    btn = AppButton("", kind="ghost", size=None, parent=parent)
+    btn.setObjectName("DialogClose")
+    btn.setFixedSize(28, 28)
+    btn.setAccessibleName(accessible_name)
+    set_icon(btn, "close")
+    if tip:
+        btn.setToolTip(tip)
+    set_sheet(btn, "dialog_close")
+    return btn
+
+
+def make_dialog_surface(
+    parent: QWidget | None = None,
+) -> tuple[QFrame, QVBoxLayout]:
+    """Build the dialog surface: rounded fill, hairline and elevation.
+
+    One surface for every dialog - the modal shell and the non-modal
+    palette and shortcut map - so they all wear the same
+    DIALOG_SURFACE/DIALOG_BORDER face and the shared elevator. The empty
+    0-margin layout is the recipe's skeleton: header, body and footer go
+    into it in order.
+    """
+    surface = QFrame(parent)
+    surface.setObjectName("DialogSurface")
+    set_sheet(surface, "dialog_frame")
+    apply_elevation(surface)
+    layout = QVBoxLayout(surface)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    return surface, layout
+
+
+def make_dialog_footer(
+    parent: QWidget | None = None,
+    *,
+    radius: str = RADIUS_LG,
+) -> tuple[QFrame, QHBoxLayout]:
+    """Build the dialog footer: tinted band with a top hairline.
+
+    The band is the recipe's footer (``DIALOG_FOOTER`` fill over
+    ``DIALOG_BORDER``), and the 16/12 margins with 8px spacing are its
+    rhythm: both the modal shell's actions and the palette's hint sit on
+    the same line.
+
+    ``radius`` is the band's bottom-corner radius only: its top corners
+    stay square, so the hairline join above always reads straight
+    (dv-p61j). The modal shell keeps the kit default (``RADIUS_LG``); a
+    non-modal overlay passes ``RADIUS_XL`` — the same radius its
+    ``DialogSurface`` wears — so the band's rounded bottom coincides with
+    the surface's curve and no square fill paints past it (dv-ia96).
+    """
+    footer = QFrame(parent)
+    footer.setObjectName("DialogFooter")
+    set_sheet(
+        footer,
+        "band",
+        "DIALOG_FOOTER",
+        "DIALOG_BORDER",
+        edge="top",
+        selector="#DialogFooter",
+        radius=radius,
+    )
+    layout = QHBoxLayout(footer)
+    layout.setContentsMargins(16, 12, 16, 12)
+    layout.setSpacing(8)
+    return footer, layout
+
+
+class _DialogScrim(QFrame):
+    """The full-rect dim layer behind a dialog, and its backdrop clicks.
+
+    The scrim is the stage's first child, painted under the surface, so
+    a press on it is a press outside the surface. Only a dismissible,
+    non-high-stakes dialog lets a backdrop click reject it: a high
+    stakes dialog keeps dismissal explicit (dv-hb00).
+    """
+
+    def __init__(self, dialog: "AppDialog") -> None:
+        super().__init__(dialog)
+        self._dialog = dialog
+        self.setObjectName("DialogOverlay")
+        set_sheet(self, "dialog_overlay")
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        dialog = self._dialog
+        surface = dialog.surface
+        if surface.isVisible():
+            point = surface.mapFromGlobal(event.globalPosition().toPoint())
+            if surface.rect().contains(point):
+                event.ignore()
+                super().mousePressEvent(event)
+                return
+        if dialog.dismissible and not dialog.high_stakes:
+            dialog.reject()
+            event.accept()
+            return
+        event.ignore()
+        super().mousePressEvent(event)
+
+
+class AppDialog(QDialog):
+    """The kit's shared modal-dialog shell (dv-hb00).
+
+    One bottomless surface for every dialog the app shows - message,
+    confirm, form, prompt, crash guard - so no call site composes a
+    dialog from scratch. Three parts float over a dim:
+
+    - header: a 19px Fraunces title over a muted description;
+    - body: the only scrolling window, padded 14 top / 24 sides / 20
+      bottom;
+    - footer: a tinted band with a top hairline, right-aligned actions
+      (secondary first, primary last) and an optional quiet hint.
+
+    Geometry (dv-srle): the surface is 420/500/560px wide
+    (``small``/``standard``/``wide``), clamped to the app window minus
+    40, and the stage, dim and centred surface all cover the top-level
+    window that raised the dialog - not the whole screen. Headless or
+    probing without a parent window falls back to the trigger's
+    screen's available geometry. The body scrolls beyond the height cap
+    instead of growing the surface.
+
+    Dismissal: Esc rejects always; a click on the dim outside the
+    surface rejects a dismissible, non-high-stakes dialog; the close
+    mark hides for high-stakes or no-dismiss dialogs. Focus returns to
+    the trigger widget on close.
+
+    Lifetime: the dialog deletes itself when closed and when ``exec()``
+    ends, so ``AppDialog(...).exec()`` cannot leak its native object -
+    the foundation the dv-kjvj exec-site cleanups build on.
+    """
+
+    SIZES: ClassVar[dict[str, int]] = {"small": 420, "standard": 500, "wide": 560}
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        title: str = "",
+        desc: str = "",
+        high_stakes: bool = False,
+        dismissible: bool = True,
+        width: str = "standard",
+        trigger: QWidget | None = None,
+        modal: bool = True,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("AppDialog")
+        self.high_stakes = high_stakes
+        self.dismissible = dismissible
+        self._trigger = trigger if trigger is not None else parent
+        self._width_name = width if width in self.SIZES else "standard"
+        self._freed = False
+
+        # A frameless, translucent stage: the dim and the surface are
+        # children, so the dialog itself never paints a face.
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        if modal:
+            self.setWindowModality(Qt.WindowModality.ApplicationModal)
+
+        stack = QVBoxLayout(self)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(0)
+        self.scrim = _DialogScrim(self)
+        stack.addWidget(self.scrim)
+
+        # ---- the surface: rounded fill, hairline and elevation ----
+        self.surface, surface_layout = make_dialog_surface(self.scrim)
+
+        # ---- header: title over description; the right gutter gives the
+        #      close mark 24px of room, or shrinks to the body margin ----
+        right = 24 if (high_stakes or not dismissible) else 56
+        self._header = QWidget(self.surface)
+        self.title_label = make_dialog_title(title, parent=self._header)
+        self.desc_label = make_dialog_desc(desc, parent=self._header)
+        self.desc_label.setVisible(bool(desc))
+        header_layout = QVBoxLayout(self._header)
+        header_layout.setContentsMargins(24, 22, right, 6)
+        header_layout.setSpacing(6)
+        header_layout.addWidget(self.title_label)
+        header_layout.addWidget(self.desc_label)
+        surface_layout.addWidget(self._header)
+
+        # ---- body: the only scrolling window ----
+        self.body = QScrollArea(self.surface)
+        self.body.setWidgetResizable(True)
+        self.body.setFrameShape(QFrame.Shape.NoFrame)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # One sheet, not the generic page lane: the body sits on the dialog
+        # surface, so it paints DIALOG_SURFACE (background and scrollbar
+        # lane) and the header/body join reads as one surface (dv-wvbd).
+        self.body.setObjectName("DialogBody")
+        set_sheet(self.body, "dialog_body", "QScrollArea#DialogBody")
+        self._body_widget: QWidget | None = None
+        self._body_container: QWidget | None = None
+        surface_layout.addWidget(self.body, 1)
+
+        # ---- footer: tinted band with a top hairline ----
+        self.footer, self._footer_layout = make_dialog_footer(self.surface)
+        self._footer_layout.addStretch(1)
+        self._hint: QLabel | None = None
+        surface_layout.addWidget(self.footer)
+
+        # ---- the close mark floats in the header's top-right corner ----
+        self.close_mark: AppButton | None = None
+        if not high_stakes and dismissible:
+            self.close_mark = make_dialog_close_mark(
+                accessible_name=t("dialogs.close"),
+                tip=t("dialogs.close_tip"),
+                parent=self.surface,
+            )
+            self.close_mark.clicked.connect(self.reject)
+        self._make_text_selectable()
+
+    def _make_text_selectable(self) -> None:
+        """Let every dialog word be copied, with the themed selection.
+
+        The surface is the static, non-interactive part of the shell - no
+        palette list, no rebuilt rows - so its labels are safe to make
+        selectable (the selection is painted from the role table so it
+        survives a live theme switch, dv-y72w). Runs again whenever body
+        content or a footer hint arrives, because those labels are created
+        after ``__init__``.
+        """
+        try:
+            _theme.selectable_labels(self.surface)
+        except Exception:
+            pass
+
+    # ---- body ---------------------------------------------------------
+
+    def set_body(self, widget: QWidget | None) -> None:
+        """Put ``widget`` in the dialog's body window.
+
+        Padded 14 top / 24 sides / 20 bottom (approved shell mockup).
+        The body is the dialog's only scrolling region; tall content
+        scrolls inside it instead of growing the surface.
+        """
+        self._body_widget = widget
+        container = QWidget(self.body)
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(24, 14, 24, 20)
+        lay.setSpacing(0)
+        if widget is not None:
+            widget.setParent(container)
+            lay.addWidget(widget)
+            lay.addStretch(1)
+        self._body_container = container
+        self.body.setWidget(container)
+        # ``QScrollArea.setWidget`` forces autoFillBackground on the content
+        # widget, which paints the app palette's page colour over the body's
+        # DIALOG_SURFACE sheet; switch the fill off again so the themed sheet
+        # (one paint for background + scrollbar lane, re-tinted on switch)
+        # shows through and the header/body join stays one surface (dv-wvbd).
+        container.setAutoFillBackground(False)
+        self._make_text_selectable()
+
+    def body_margins(self) -> int:
+        """Return the height this body adds over its content.
+
+        That is the vertical padding (top 14 + bottom 20), which the
+        geometry pass accounts for when it sizes the surface.
+        """
+        return 34
+
+    # ---- footer -------------------------------------------------------
+
+    def add_footer_action(
+        self,
+        text: str,
+        *,
+        kind: str = "secondary",
+        dangerous: bool = False,
+        on_click: Callable[[], None] | None = None,
+        default: bool = False,
+    ) -> AppButton:
+        """Append a right-aligned action to the footer band.
+
+        Actions read secondary first, primary last, in call order.
+        ``dangerous`` paints a destructive primary (a high-stakes
+        confirm), overriding ``kind``; ``default`` makes the action the
+        dialog's default (Enter). ``on_click`` is connected but does not
+        close the dialog - a call site that wants click-to-close
+        connects ``lambda: (hook(), dialog.accept())`` itself, so the
+        shell never assumes an action ends the dialog.
+        """
+        if dangerous:
+            kind = "primary"
+        btn = make_action_button(text, kind=kind, size="md", parent=self.footer)
+        if dangerous:
+            btn.setStyleSheet(danger_button_qss(selector="QPushButton", theme=_active_theme()))
+            _register(btn, "danger_button")
+        if on_click is not None:
+            btn.clicked.connect(on_click)
+        if default:
+            btn.setDefault(True)
+        self._footer_layout.addWidget(btn)
+        return btn
+
+    def set_footer_hint(self, text: str) -> None:
+        """Show a quiet note on the left of the actions (``HintSM`` voice).
+
+        The approved mockup asked for 11.5px faint ink; the kit has no
+        11.5px token, so the hint wears the nearest existing face
+        (``HintSM``, muted) instead of raw styling.
+        """
+        label = make_text_label(str(text), object_name="HintSM", wrap=True)
+        self._hint = label
+        self._footer_layout.insertWidget(0, label)
+        self._make_text_selectable()
+
+    def set_text(self, title: str, desc: str = "") -> None:
+        """Replace the header words, keeping layout and focus intact."""
+        self.title_label.setText(str(title or ""))
+        self.desc_label.setText(str(desc or ""))
+        self.desc_label.setVisible(bool(desc))
+
+    # ---- geometry -----------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._freed:
+            self._restyle_geometry()
+
+    def relayout(self) -> None:
+        """Recompute the shell geometry after body content changes."""
+        if not self._freed and self.isVisible():
+            self._restyle_geometry()
+
+    def _restyle_geometry(self) -> None:
+        """Place the stage, dim and surface over the app window (dv-srle).
+
+        The dialog spans the top-level window that raised it, so the dim
+        covers only the app window's rectangle and the surface sits
+        centred on it: min(420/500/560, window - 40) wide, capped at
+        window - 40 tall, with the body taking whatever the header and
+        footer leave and scrolling beyond it. With no parent window
+        (headless/probe) it falls back to the trigger's screen's
+        available geometry. Computed at show time, so the dialog follows
+        the window wherever it was moved or resized before opening.
+        """
+        from PySide6.QtWidgets import QApplication
+
+        candidate = self._trigger or self.parentWidget()
+        rect: QRect | None = None
+        if candidate is not None:
+            window = candidate.window()
+            if window is not None and window is not self:
+                rect = window.geometry()
+        if rect is None or rect.width() < 40 or rect.height() < 40:
+            screen = (
+                candidate.screen()
+                if candidate is not None and candidate.screen() is not None
+                else self.screen() or QApplication.primaryScreen()
+            )
+            rect = screen.availableGeometry() if screen is not None else QRect(0, 0, 640, 480)
+
+        self.setGeometry(rect)
+        self.scrim.setGeometry(self.rect())
+
+        width = min(self.SIZES[self._width_name], rect.width() - 40)
+        width = int(max(200, width))
+
+        header_h = self._header.sizeHint().height()
+        footer_h = self.footer.sizeHint().height()
+        content_h = self._body_widget.sizeHint().height() if self._body_widget is not None else 0
+        max_h = max(rect.height() - 40, 40)
+        body_max = int(max(0, max_h - header_h - footer_h))
+        body_h = int(min(content_h + self.body_margins(), body_max))
+        self.body.setFixedHeight(body_h)
+
+        height = int(header_h + body_h + footer_h)
+        self.surface.setFixedSize(width, height)
+        self.surface.move(
+            (self.scrim.width() - width) // 2,
+            (self.scrim.height() - height) // 2,
+        )
+        self.surface.raise_()
+        mark = self.close_mark
+        if mark is not None:
+            mark.move(width - 28 - 14, 14)
+            mark.raise_()
+
+    # ---- dismissal and lifetime ---------------------------------------
+
+    def done(self, r: int) -> None:
+        super().done(r)
+        self._restore_focus()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        super().closeEvent(event)
+        self._restore_focus()
+        self._schedule_free()
+
+    def _restore_focus(self) -> None:
+        trigger = self._trigger
+        if trigger is not None:
+            trigger.setFocus()
+
+    def _schedule_free(self) -> None:
+        """Delete this dialog on a later event-loop turn (once).
+
+        ``deleteLater`` is idempotent while the native object lives, so
+        this is safe whether close or ``exec()`` end was reached first.
+        """
+        if self._freed:
+            return
+        self._freed = True
+        self.deleteLater()
+
+    def exec(self) -> int:
+        """Run the dialog modally and free it when the loop ends."""
+        try:
+            return QDialog.exec(self)
+        finally:
+            self._schedule_free()
 
 
 def _wrap_tip(*paragraphs: str, width: int = 76) -> str:

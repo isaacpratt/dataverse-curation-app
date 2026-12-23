@@ -162,6 +162,23 @@ def test_file_manifest_actions_live_on_the_header_row(detail):
     assert not hasattr(detail, "_file_reset_btn")
 
 
+def test_file_checks_title_row_keeps_the_info_tip(detail):
+    """dv-z52k: the File checks card's (i) comes back on its title row.
+
+    fffb023 deleted the ``add_info_tip`` as dead chrome, but the Download
+    Dataset tool on the row only explains that *action* — nothing else says
+    what the File checks card covers (staged vs inventory, the
+    folder > file > check tree, where dataset-level results live). The (i)
+    is the card's own explanation, so it sits back next to the title and no
+    other action button (the tools ride the separate tools row).
+    """
+    title_row = _title_row(detail._file_card)
+    actions = _buttons_in(title_row)
+    assert [b.objectName() for b in actions] == ["InfoTip"], (
+        "File checks title row must hold the InfoTip and no other action buttons"
+    )
+
+
 def test_section_title_insets_match(detail):
     """dv-elzo: the Dataset checks and File checks titles share one inset.
 

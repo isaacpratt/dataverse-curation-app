@@ -70,8 +70,57 @@ _keyring = _LazyKeyring()
 
 PRESETS: dict[str, str] = {
     "Borealis Demo — demo.borealisdata.ca": "https://demo.borealisdata.ca",
+    "Borealis — borealisdata.ca": "https://borealisdata.ca",
     "Custom…": "",
 }
+
+
+@dataclass
+class UserPreset:
+    """A curator-named preset: base URL plus collection alias.
+
+    The API token for a preset is never stored here - it lives in the OS
+    credential store keyed by base URL (see `save_user_preset`), exactly
+    like a hand-entered token.
+    """
+
+    base_url: str
+    collection: str = ""
+
+
+def load_user_presets(path: Path | None = None) -> dict[str, UserPreset]:
+    """Read user-saved presets from the config file's ``presets`` section.
+
+    A missing or unreadable config yields no presets rather than an error:
+    the preset list is a convenience, never a hard dependency.
+    """
+    try:
+        return dict(Config.load(path).user_presets)
+    except Exception:
+        return {}
+
+
+def save_user_preset(
+    name: str,
+    base_url: str,
+    collection: str = "",
+    path: Path | None = None,
+) -> None:
+    """Save a named preset; the token for ``base_url`` stays in the store."""
+    cfg = Config.load(path)
+    cfg.user_presets[name] = UserPreset(
+        base_url=normalise_base_url(base_url),
+        collection=collection,
+    )
+    cfg.save(path)
+
+
+def all_preset_entries(path: Path | None = None) -> list[tuple[str, str]]:
+    """Every known preset as ``(label, base_url)``, built-ins first."""
+    entries: list[tuple[str, str]] = list(PRESETS.items())
+    for name, preset in load_user_presets(path).items():
+        entries.append((name, preset.base_url))
+    return entries
 
 
 _PRINCIPAL_CACHE: dict[str, str] = {}
@@ -447,6 +496,8 @@ class Config:
     #: writes back here, so a caller that loaded an explicit path does not
     #: silently persist to the default one.
     source_path: Path | None = field(default=None, compare=False)
+    #: Curator-named user presets (see `save_user_preset`).
+    user_presets: dict[str, UserPreset] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Config:  # noqa: C901 - grandfathered; complexity burns down as config schema validation lands (dv-hcg.10)
@@ -491,6 +542,15 @@ class Config:
             validate_raw(raw)
         except ValueError as exc:
             raise ValueError(f"config unreadable ({cfg_path}): {exc}") from exc
+        user_presets: dict[str, UserPreset] = {}
+        raw_presets = raw.get("presets")
+        if isinstance(raw_presets, dict):
+            for preset_name, entry in raw_presets.items():
+                if isinstance(entry, dict) and isinstance(entry.get("base_url"), str):
+                    user_presets[preset_name] = UserPreset(
+                        base_url=str(entry["base_url"]),
+                        collection=str(entry.get("collection") or ""),
+                    )
         dv = raw.get("dataverse", {}) if isinstance(raw.get("dataverse", {}), dict) else {}
         app_raw = raw.get("app", {}) if isinstance(raw.get("app", {}), dict) else {}
         engine_block = raw.get("engine", {}) if isinstance(raw.get("engine", {}), dict) else {}
@@ -532,6 +592,7 @@ class Config:
             ),
             source_path=cfg_path,
         )
+        cfg.user_presets = user_presets
         # Keyring holds the token when the config says so (or when a stale
         # source marker names it); a stored plaintext token wins whenever
         # the store is empty/unreadable (pre-migration or fallback case).
@@ -658,6 +719,10 @@ class Config:
                 }
             },
         }
+        payload["presets"] = {
+            name: {"base_url": preset.base_url, "collection": preset.collection}
+            for name, preset in self.user_presets.items()
+        }
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         data = json.dumps(payload, indent=2)
         fd, tmp_name = tempfile.mkstemp(
@@ -713,7 +778,7 @@ class Config:
                 _warn_acl_failure(f"icacls could not be run: {exc}")
 
     def preset_label(self) -> str:
-        for label, url in PRESETS.items():
+        for label, url in all_preset_entries():
             if url and url.rstrip("/") == self.dataverse.base_url.rstrip("/"):
                 return label
         return "Custom…"

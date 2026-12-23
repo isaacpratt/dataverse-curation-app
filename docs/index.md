@@ -24,14 +24,8 @@ report and a response draft.
 
 ## Install at a glance
 
-```powershell
-# From a release (Windows): download DataverseDocent-win-Setup.exe and SHA256SUMS.txt
-Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
-# Or from source (Python 3.11+ and uv required):
-uv sync
-uv run python main.py
-```
+1. Download the latest release from [GitHub Releases](https://github.com/isaacpratt/dataverse-curation-app/releases).
+2. Run `DataverseDocent-win-Setup.exe` — or unzip `DataverseDocent-win-Portable.zip` and run `DataverseDocent.exe`.
+3. Optional: before running it, verify the download by comparing its SHA-256 hash with the line for that file in `SHA256SUMS.txt` — the [installation guide](how-to/install.md) shows the one command.
 
-The released build is unsigned, so Windows SmartScreen warns on first run;
-[verify the checksum](how-to/install.md), then choose **More info → Run anyway**.
-Full instructions are in the [installation guide](how-to/install.md).
+The released build is unsigned, so Windows SmartScreen warns on first run; [verify the checksum](how-to/install.md), then choose **More info → Run anyway**. Building from source is a developer task, covered in the installation guide's [Run from source](how-to/install.md#run-from-source) section.

@@ -2,8 +2,9 @@
 
 The rail is the single navigation home and stays visible at every
 window width and in both sidebar fold states. The sidebar Sections
-card and the top-bar Sections button are gone; the header toggle
-folds and restores the sidebar.
+card and the top-bar Sections button are gone; the sidebar toggle
+(in the sidebar header while open, in the Dataset checks header
+while closed) folds and restores the sidebar.
 
 Run: python tools/probes/probe_rail_nav.py
 """
@@ -42,8 +43,10 @@ def main() -> int:
     # The sidebar Sections card and top-bar Sections button are gone.
     for attr in ("_nav_card", "_sections_btn", "_sections_menu", "_sidebar_collapse_btn"):
         report.check(not hasattr(view, attr), f"{attr} is gone")
+    # The rail-pinned toggle host (dv-j4z1 supersedes dv-2kty) is gone.
+    report.check(not hasattr(view, "_rail_toggle_host"), "_rail_toggle_host is gone")
 
-    # The header toggle is the one sidebar control and starts visible.
+    # The toggle is the one sidebar control and starts visible.
     toggle = getattr(view, "_sidebar_toggle_btn", None)
     report.check(toggle is not None, "the header sidebar toggle exists")
     if toggle is None:
@@ -63,43 +66,40 @@ def main() -> int:
         app.processEvents()
     report.check(view._side_scroll.isHidden(), "the sidebar folds via the toggle")
     report.check(not view._rail.isHidden(), "the rail is visible while folded")
+    from PySide6.QtWidgets import QFrame as _QFrame
+
+    meta_top = view._meta_card.findChild(_QFrame, "CardTopBar")
     report.check(
-        toggle.parentWidget() is view._rail_toggle_host and not view._scroll.isAncestorOf(toggle),
-        "the folded toggle is pinned in the rail band, outside the scrolling column",
+        meta_top is not None and toggle.parentWidget() is meta_top and toggle.isVisible(),
+        "the folded toggle sits in the Dataset checks header (not the rail)",
+        f"parent={toggle.parentWidget().objectName() if toggle.parentWidget() else None}",
     )
-    view._scroll.verticalScrollBar().setValue(view._scroll.verticalScrollBar().maximum())
-    for _ in range(4):
-        app.processEvents()
-    report.check(toggle.isVisible(), "the folded toggle stays visible after scrolling")
     log_card = getattr(view, "_dataset_log_card", None)
     if log_card is not None:
         found_in_main = any(
             view._main_wrap.itemAt(i).widget() is log_card for i in range(view._main_wrap.count())
         )
-        found_in_side = view._side_tabs.indexOf(log_card) >= 0
+        found_in_side = view._side_stack.indexOf(log_card) >= 0
         report.check(
             not found_in_main and found_in_side,
             "the dataset log stays a sidebar tab when folded (hidden with it)",
         )
 
-    # Unfold: the sidebar returns; the rail stays. The toggle is pinned in
-    # the rail band in both states (dv-2kty): the tab corner clipped the
-    # old 50x36 button and overlapped the last tab at narrow widths.
+    # Unfold: the sidebar returns; the rail stays. The toggle rides back
+    # in the sidebar header band beside the tab buttons (dv-j4z1).
     view._toggle_sidebar()
     for _ in range(8):
         app.processEvents()
     report.check(not view._side_scroll.isHidden(), "the sidebar unfolds via the toggle")
     report.check(not view._rail.isHidden(), "the rail is visible while unfolded")
-    from PySide6.QtCore import Qt as _Qt
-
     report.check(
-        view._side_tabs.cornerWidget(_Qt.Corner.TopRightCorner) is None
-        and toggle.parentWidget() is view._rail_toggle_host,
-        "the unfolded toggle stays pinned in the rail band (no tab corner)",
+        toggle.parentWidget() is view._sidebar_header_band
+        and view._sidebar_header_band.isAncestorOf(view._side_tab_bar),
+        "the unfolded toggle sits in the sidebar header band beside the tabs",
     )
     report.check(
-        (toggle.width(), toggle.height()) == (32, 32) and toggle.isVisible(),
-        "the toggle is a fixed 32px visible button",
+        (toggle.width(), toggle.height()) == (36, 36) and toggle.isVisible(),
+        "the toggle is a fixed standard-height (36px) visible button",
         f"size={toggle.width()}x{toggle.height()} visible={toggle.isVisible()}",
     )
 

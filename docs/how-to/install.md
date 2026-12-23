@@ -11,26 +11,27 @@ Dataverse Docent is a Windows desktop app for curating datasets in a [Dataverse 
 ## Before you begin
 
 - Windows is recommended. A released build needs no Python installation.
-- To run from source you need Python 3.11+ and [uv](https://docs.astral.sh/uv/), a Python package and environment manager.
 - Get the release assets from [GitHub Releases](https://github.com/isaacpratt/dataverse-curation-app/releases).
 
 ## Install with Setup.exe
 
-1. Download `DataverseDocent-win-Setup.exe` and `SHA256SUMS.txt` from the latest release.
+1. Download `DataverseDocent-win-Setup.exe` from the latest release.
 
-2. Verify the download before running it. Open PowerShell in the folder that holds the installer and run:
+2. Run `DataverseDocent-win-Setup.exe`. The install is per-user: it does not ask for administrator rights and adds Start menu and desktop shortcuts. Remove it later through **Apps & Features**.
 
-   ```powershell
-   Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
-   ```
+3. On first launch, Windows SmartScreen may show **Windows protected your PC**. The current build is unsigned, so choose **More info → Run anyway** only after you have verified the download (see *Verify the download* below). Releases will be signed once the SignPath secrets are configured; until a signed release ships, Windows shows an unknown publisher.
 
-   Compare the hash with the line for `DataverseDocent-win-Setup.exe` in `SHA256SUMS.txt`. Do not run the installer if they differ.
+4. Open the app and follow [configure your instance](configure-instance.md).
 
-3. Run `DataverseDocent-win-Setup.exe`. The install is per-user: it does not ask for administrator rights and adds Start menu and desktop shortcuts. Remove it later through **Apps & Features**.
+### Verify the download (optional)
 
-4. On first launch, Windows SmartScreen may show **Windows protected your PC**. The current build is unsigned, so choose **More info → Run anyway** only after you have verified the checksum. Releases will be signed once the SignPath secrets are configured; until a signed release ships, Windows shows an unknown publisher.
+If you want to check the installer before running it, open PowerShell in the folder that holds it and run:
 
-5. Open the app and follow [configure your instance](configure-instance.md).
+```powershell
+Get-FileHash -Algorithm SHA256 .\DataverseDocent-win-Setup.exe
+```
+
+Compare the hash with the line for `DataverseDocent-win-Setup.exe` in `SHA256SUMS.txt` (also from the release). Do not run the installer if they differ.
 
 ## Install the portable build
 
@@ -41,6 +42,8 @@ Dataverse Docent is a Windows desktop app for curating datasets in a [Dataverse 
 3. Unzip the archive and run `DataverseDocent.exe` from the extracted folder. Nothing is installed; the app creates `config.json` in the portable folder's root (the executable's parent), as described in the [configuration reference](../reference/configuration.md).
 
 ## Run from source
+
+To run from source you need Python 3.11+ and [uv](https://docs.astral.sh/uv/), a Python package and environment manager.
 
 1. Clone the repository and open PowerShell in its root.
 

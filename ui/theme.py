@@ -221,6 +221,18 @@ BADGE_SAND_BG = "#f5efe6"
 BADGE_SAND_TEXT = "#713f12"
 BADGE_SAND_BORDER = "#e7d5b7"
 
+# --- Dialog shell (dv-hb00) ---------------------------------------------
+# The four surfaces a dialog is made of: the surface holds the whole
+# dialog, the border frames it, the footer band carries the actions, and
+# hover is the subtle face under the close mark. All four pair to
+# existing palette hits, so a theme switch needs no new colours:
+#   light: #ffffff / #c3c6d8 / #eaedff / raised #e2e7ff
+#   dark:  #191c25 / #343a4b / #232735 / raised #2a3040
+DIALOG_SURFACE = SURFACE_CONTAINER_LOWEST
+DIALOG_BORDER = OUTLINE_VARIANT
+DIALOG_FOOTER = SURFACE_CONTAINER
+DIALOG_HOVER = SURFACE_RAISED
+
 # --- Role tables: one mapping per theme ---------------------------------
 # The role layer is data. A role name maps to the colour that role
 # wears *in a theme*, so switching theme is a table swap: the palette
@@ -336,6 +348,10 @@ _ROLE_NAMES: tuple[str, ...] = (
     "BADGE_SAND_BG",
     "BADGE_SAND_TEXT",
     "BADGE_SAND_BORDER",
+    "DIALOG_SURFACE",
+    "DIALOG_BORDER",
+    "DIALOG_FOOTER",
+    "DIALOG_HOVER",
 )
 
 # The light table: today's colours, read from the aliases above so
@@ -441,6 +457,10 @@ DARK_ROLE_TABLE: dict[str, str] = {
     "BADGE_SAND_BG": "#3d2f1c",
     "BADGE_SAND_TEXT": "#e7d5b7",
     "BADGE_SAND_BORDER": "#713f12",
+    "DIALOG_SURFACE": "#191c25",
+    "DIALOG_BORDER": "#343a4b",
+    "DIALOG_FOOTER": "#232735",
+    "DIALOG_HOVER": "#2a3040",
 }
 
 # Every theme the app can select.
@@ -813,11 +833,34 @@ MARGIN_PAGE = 24  # outer view padding
 MARGIN_CARD_H = 16  # card header/body horizontal padding
 MARGIN_CARD_V = 12  # card header/body vertical padding
 
+# --- Settings page rhythm (dv-sf2d) ---
+# The one spacing scale the four Settings tabs share, so the pages cannot
+# drift apart. Pages lay rows out on a stack (QVBoxLayout / QFormLayout)
+# spaced FIELD_GAP apart; a section heading carries SECTION_HEADING_TOP of
+# top margin, so the visible space above a heading is exactly SECTION_GAP
+# (FIELD_GAP of layout spacing + the margin). HINT_GAP is the tighter
+# interval between a field and its hint line, set inside the field's cell.
+SECTION_GAP = SP_LG  # 16: space above a section heading
+FIELD_GAP = SP_MD  # 12: space between rows in a page stack
+HINT_GAP = SP_XS  # 4: space between a field and its hint line
+SECTION_HEADING_TOP = SECTION_GAP - FIELD_GAP  # 4: heading top margin
+# Padding on all four sides of a Settings page's main pane; one shared value
+# (dv-yckw) so every tab keeps the same breathing room around its content.
+PAGE_PADDING = SP_LG  # 16: inset between the pane edge and its content
+
 # --- Type scale (px) ---
 FONT_HEADLINE = 22
 FONT_TITLE = 16
 FONT_BODY = 13
 FONT_SMALL = 12
+# The dialog title (dv-hb00) sits between HeadlineMD and CardTitle: a
+# modal reads as a step above a card, so its title carries the same
+# Fraunces voice at a size that fits a 420–560px surface.
+FONT_DIALOG_TITLE = 19
+# The Settings nav (dv-hwrp) keeps its own step between the 13px body face
+# and the 16px card title: destinations lead somewhere, so they read a step
+# larger than form text without raising FONT_BODY for every body label.
+FONT_NAV = 14
 
 # --- Shadows (simulated via border) ---
 CARD_BORDER = f"1px solid {OUTLINE_VARIANT}"
@@ -923,6 +966,13 @@ CONTRAST_PAIRS: tuple[tuple[str, str, str, str, float], ...] = (
     ("control edge on the page", BORDER_CONTROL, SURFACE_PAGE, "graphic", 3.0),
     ("placeholder text on a field", TEXT_PLACEHOLDER, SURFACE_CONTAINER_LOWEST, "text", 4.5),
     ("focus ring on a card", ACCENT_FOCUS_RING, SURFACE_CARD, "graphic", 3.0),
+    ("body text on a dialog", TEXT_PRIMARY, DIALOG_SURFACE, "text", 4.5),
+    ("muted text on a dialog", TEXT_MUTED, DIALOG_SURFACE, "text", 4.5),
+    ("body text on a dialog footer", TEXT_PRIMARY, DIALOG_FOOTER, "text", 4.5),
+    ("muted text on a dialog footer", TEXT_MUTED, DIALOG_FOOTER, "text", 4.5),
+    ("muted text on a dialog hover", TEXT_MUTED, DIALOG_HOVER, "text", 4.5),
+    ("subtle hint text on a dialog hover", TEXT_SUBTLE, DIALOG_HOVER, "text", 4.5),
+    ("focus ring on a dialog", ACCENT_FOCUS_RING, DIALOG_SURFACE, "graphic", 3.0),
 )
 
 # Dark theme contrast pairs: same semantic pairings, dark role table.
@@ -981,6 +1031,13 @@ CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str, str, float], ...] = (
     ("control edge on the page", "BORDER_CONTROL", "SURFACE_PAGE", "graphic", 3.0),
     ("placeholder text on a field", "TEXT_PLACEHOLDER", "SURFACE_CARD", "text", 4.5),
     ("focus ring on a card", "ACCENT_FOCUS_RING", "SURFACE_CARD", "graphic", 3.0),
+    ("body text on a dialog", "TEXT_PRIMARY", "DIALOG_SURFACE", "text", 4.5),
+    ("muted text on a dialog", "TEXT_MUTED", "DIALOG_SURFACE", "text", 4.5),
+    ("body text on a dialog footer", "TEXT_PRIMARY", "DIALOG_FOOTER", "text", 4.5),
+    ("muted text on a dialog footer", "TEXT_MUTED", "DIALOG_FOOTER", "text", 4.5),
+    ("muted text on a dialog hover", "TEXT_MUTED", "DIALOG_HOVER", "text", 4.5),
+    ("subtle hint text on a dialog hover", "TEXT_SUBTLE", "DIALOG_HOVER", "text", 4.5),
+    ("focus ring on a dialog", "ACCENT_FOCUS_RING", "DIALOG_SURFACE", "graphic", 3.0),
 )
 
 BADGE_CONTRAST_PAIRS_DARK: tuple[tuple[str, str, str], ...] = (
@@ -1208,6 +1265,35 @@ def selection_qss(scope: str = "", *, hover: bool = True, theme: str | None = No
     )
 
 
+def palette_selection_qss(scope: str = "", *, theme: str | None = None) -> str:
+    """Selected-row band for an overlay's flush list — the palette's face (dv-zw5x).
+
+    :func:`selection_qss` paints ACCENT_SECONDARY in both themes, which is
+    right for the item views but wrong on the command palette's overlay:
+    the strong blue reads as too dark under the black row ink in light
+    mode, and in dark mode the brighter ACCENT_SECONDARY is louder than
+    the quiet band the dashboard table paints on hover. This face picks
+    the fill per theme — pale ACCENT_SECONDARY on light, SURFACE_SUBTLE on
+    dark — with TEXT_PRIMARY ink on both, and repeats the selected rules
+    so the row keeps its face when the overlay loses focus.
+
+    scope is the list selector (``"QListWidget"``). The rules land in the
+    palette list's own local sheet, so they never reach another list.
+    """
+    theme = theme or ACTIVE_THEME
+    fill = "SURFACE_SUBTLE" if theme == "dark" else "ACCENT_SECONDARY"
+    prefix = f"{scope}::item" if scope else "::item"
+    # The selected rules repeat instead of sharing a `fill` variable: the
+    # prose sweep reads every literal in this module, and a bare
+    # ":selected { " fragment reads as prose.
+    return (
+        f"{prefix}:selected {{ background: {role(fill, theme)}; "
+        f"color: {role('TEXT_PRIMARY', theme)}; }} "
+        f"{prefix}:selected:!active {{ background: {role(fill, theme)}; "
+        f"color: {role('TEXT_PRIMARY', theme)}; }} "
+    )
+
+
 def scrollbar_lane_qss(scope: str = "", theme: str | None = None) -> str:
     """Transparent scrollbar lanes for a widget scope.
 
@@ -1239,6 +1325,26 @@ def scrollbar_surface_qss(
     theme = theme or ACTIVE_THEME
     colour = role(surface, theme)
     return (
+        f"{scope} QScrollBar:vertical {{ background: {colour}; }} "
+        f"{scope} QScrollBar:horizontal {{ background: {colour}; }}"
+    )
+
+
+def dialog_body_qss(scope: str = "QScrollArea#DialogBody", *, theme: str | None = None) -> str:
+    """Paint the dialog body in the dialog's own surface (dv-wvbd).
+
+    The app-wide rule ``QScrollArea { background: SURFACE_PAGE }`` would
+    paint a dialog's scrolling body with the page colour, so the body read
+    as a page-coloured window against the DIALOG_SURFACE header and footer.
+    Scoped to ``QScrollArea#DialogBody``, this one sheet paints the body
+    background and its scrollbar lane in DIALOG_SURFACE, so the
+    header/body join reads as one surface and only the footer band steps
+    down a tone.
+    """
+    theme = theme or ACTIVE_THEME
+    colour = role("DIALOG_SURFACE", theme)
+    return (
+        f"{scope} {{ background: {colour}; }} "
         f"{scope} QScrollBar:vertical {{ background: {colour}; }} "
         f"{scope} QScrollBar:horizontal {{ background: {colour}; }}"
     )
@@ -1394,7 +1500,12 @@ def button_qss(
     )
 
 
-def page_background_qss(*names: str, theme: str | None = None) -> str:
+def page_background_qss(
+    *names: str,
+    theme: str | None = None,
+    page_radius: str | None = None,
+    page_surface: str | None = None,
+) -> str:
     """Build the page background rule for a view root.
 
     Every view sits on the page colour. A view sets it on its own root
@@ -1402,13 +1513,22 @@ def page_background_qss(*names: str, theme: str | None = None) -> str:
     into a nested card. The scroll areas come with it: a scroll area
     paints its own viewport, and without the rule the area shows the
     parent's colour around a white canvas.
+
+    ``page_radius`` rounds the named page roots to a radius token - the
+    settings tabs use it so the pale page fill matches the card radius
+    (dv-99lj). Default None keeps the fill square for every other caller
+    (main window pages, the review pane). ``page_surface`` swaps the
+    whole fill for a caller-chosen surface: the settings tabs run their
+    scroll lanes in the card surface so the clipped corners of the
+    rounded page blocks show the card, not a square pale slab.
     """
     theme = theme or ACTIVE_THEME
-    page = role("SURFACE_PAGE", theme)
+    page = role(page_surface or "SURFACE_PAGE", theme)
     parts = []
     if names:
         selectors = ", ".join(f"QWidget#{name}" for name in names)
-        parts.append(f"{selectors} {{ background: {page}; border: none; }}")
+        radius = f" border-radius: {page_radius};" if page_radius else ""
+        parts.append(f"{selectors} {{ background: {page}; border: none;{radius} }}")
     parts.append(f"QScrollArea {{ background: {page}; border: none; }}")
     return " ".join(parts)
 
@@ -1596,6 +1716,83 @@ def status_strip_qss(
         f"{selector} {{ background: {background}; color: {text_color}; "
         f"border: 1px solid {border}; border-radius: {RADIUS_LG}; "
         f"padding: {padding}; font-size: {font_size}px;{weight_rule} }}"
+    )
+
+
+def dialog_overlay_qss(*, theme: str | None = None) -> str:
+    """Build the modal scrim that dims the page behind a dialog (dv-hb00).
+
+    The scrim is a full-rect child frame under the surface (its only
+    backdrop click surface). It is deliberately *not* a role-table colour:
+    the role layer holds ink/fill pairs of #rrggbb literals, and the
+    scrim is a translucency over the page, painted with a per-theme rgba.
+    The branches stay in sync with the palette: a light page dims with a
+    cool navy at 46% (the dark-blue page already carries the shadow
+    depth, so dark needs less - 62% of a near-black).
+    """
+    theme = theme or ACTIVE_THEME
+    if theme == "dark":
+        return "QFrame#DialogOverlay { background: rgba(3, 5, 10, 0.62); }"
+    return "QFrame#DialogOverlay { background: rgba(15, 20, 35, 0.46); }"
+
+
+def dialog_frame_qss(*, theme: str | None = None) -> str:
+    """Build the dialog surface: fill, hairline and rounded corners.
+
+    A dialog is the tallest elevation in the app, so it gets the XL radius
+    and the softest two-layer-to-one-elevation shadow the stack has. The
+    frame's own QSS cannot carry a drop shadow (QSS has none), so
+    apply_elevation paints it separately on the same widget.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"QFrame#DialogSurface {{ background: {colour('DIALOG_SURFACE', theme)}; "
+        f"border: 1px solid {colour('DIALOG_BORDER', theme)}; "
+        f"border-radius: {RADIUS_XL}; }}"
+    )
+
+
+def dialog_close_qss(*, theme: str | None = None) -> str:
+    """Build the dialog close-mark face (a ghost icon button, dv-hb00).
+
+    The close affordance stays quiet until asked: muted ink at rest, a
+    soft hover tint under the mark, and the shared focus ring for
+    keyboard users - the same grammar as the caption buttons, in the
+    dialog's own colours.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"QPushButton#DialogClose {{ background: transparent; "
+        f"color: {role('TEXT_MUTED', theme)}; border: none; "
+        f"border-radius: 7px; }}"
+        f"QPushButton#DialogClose:hover {{ "
+        f"background: {role('DIALOG_HOVER', theme)}; }}"
+        f'QPushButton#DialogClose[focusVisible="true"] {{ '
+        f"border: 2px solid {role('ACCENT_FOCUS_RING', theme)}; }}"
+    )
+
+
+def danger_button_qss(*, selector: str = "QPushButton", theme: str | None = None) -> str:
+    """Build a destructive primary button's face (dialog footer, dv-hb00).
+
+    The same primary grammar as :func:`button_qss` but on the error
+    palette, so a high-stakes confirm reads as irreversible. It is not a
+    kind in ``BUTTON_OBJECTS``: the kit's kinds describe actions, and
+    destruction is a colour a single action wears, so the sheet lives
+    with the dialog shell that uses it.
+    """
+    theme = theme or ACTIVE_THEME
+    return (
+        f"{selector} {{ background: {role('STATE_ERROR_BG', theme)}; "
+        f"color: {role('STATE_ERROR_TEXT', theme)}; border: 1px solid transparent; "
+        f"border-radius: {RADIUS_LG}; padding: 7px 15px; font-weight: 600; "
+        f"font-size: {FONT_SMALL}px; }} "
+        f"{selector}:hover {{ background: {role('STATE_ERROR_SURFACE', theme)}; "
+        f"border: 1px solid {role('STATE_ERROR_BORDER', theme)}; }} "
+        f"{selector}:pressed {{ background: {role('STATE_ERROR_TEXT', theme)}; "
+        f"color: {role('STATE_ERROR_BG', theme)}; }} "
+        f'{selector}[focusVisible="true"] {{ '
+        f"border: 2px solid {role('ACCENT_FOCUS_RING', theme)}; }}"
     )
 
 
@@ -1801,7 +1998,10 @@ QListWidget#SettingsNav::item {{
     border-radius: {RADIUS_LG};
     padding: 6px 12px;
     margin: 0 0 2px 0;
-    font-size: {FONT_SMALL}px;
+    /* Larger navigation labels (dv-zif3): entries are destinations, not
+       caption text, so they sit at body size like the pane headings. The
+       Settings nav is its own FONT_NAV step, not FONT_BODY (dv-hwrp). */
+    font-size: {FONT_NAV}px;
     font-weight: 600;
 }}
 QListWidget#SettingsNav::item:hover {{
@@ -2051,6 +2251,15 @@ QLabel#CardTitle {{
     font-weight: 600;
     color: {role("TEXT_PRIMARY", theme)};
 }}
+/* A modal dialog's title (dv-hb00): one size up from a card title, so
+   the modal reads as a step above the card it interrupts, in the same
+   Fraunces voice. */
+QLabel#DialogTitle {{
+    font-family: {HEADING_FAMILY};
+    font-size: {FONT_DIALOG_TITLE}px;
+    font-weight: 600;
+    color: {role("TEXT_PRIMARY", theme)};
+}}
 /* The separator between two steps of the dataset step rail. */
 QLabel#WorkflowSeparator {{
     font-size: {FONT_BODY}px;
@@ -2252,9 +2461,11 @@ QTabWidget::pane {{
 }}
 /* The tab buttons carry the standard button face (dv-w89n). */
 {button_qss("secondary", selector="QTabBar::tab", theme=theme)}
+/* Selected reads by ink and face only (dv-ckli): no bottom highlight
+   rules under the tab — that underline was non-standard next to the
+   standard button face every tab already wears. */
 QTabBar::tab:selected {{
     color: {role("ACCENT_PRIMARY", theme)};
-    border-bottom: 2px solid {role("ACCENT_PRIMARY", theme)};
     background: {role("SURFACE_CARD", theme)};
 }}
 QTabBar::tab:hover {{ color: {role("TEXT_PRIMARY", theme)}; }}
@@ -2449,6 +2660,19 @@ def apply_theme(app: "QApplication", theme: str | None = None, *, retheme: bool 
     # in scoped sheets, re-tinted below.
     global _APP_QSS_INSTALLED, _APPLIED_PALETTE_THEME
     if not _APP_QSS_INSTALLED:
+        # Force Fusion once (dv-f5yx): under the Windows platform style
+        # (windows11/windowsvista) every vertical scrollbar groove is
+        # painted as a checkerboard of the QSS lane colour and palette
+        # Light (= SURFACE_RAISED), whatever the QSS says, so the lane
+        # beside the content never matches the page it sits on. Fusion
+        # paints the groove from the QSS background — the surface colour
+        # each scroll area already declares. Guarded by the install-once
+        # flag: a live retheme must not restyle every widget.
+        from PySide6.QtWidgets import QStyleFactory
+
+        fusion = QStyleFactory.create("fusion")
+        if fusion is not None:
+            app.setStyle(fusion)
         app.setStyleSheet(palette_qss())
         _APP_QSS_INSTALLED = True
     name = theme or ACTIVE_THEME
@@ -2833,6 +3057,28 @@ def selectable_labels(root: "QWidget") -> None:
         pass
 
 
+def _visible_cell_text(table: "QTableWidget", r: int, c: int) -> str:
+    """Best-effort text of one cell: its item, then its cell widget (dv-p05t).
+
+    The Libraries name links keep an empty item underneath the AccentSM
+    label — the label is the single painted layer — so Ctrl+C falls back to
+    the cell widget's text and still copies the visible name.
+    """
+    item = table.item(r, c)
+    if item is not None and item.text():
+        return item.text()
+    cell = table.cellWidget(r, c)
+    if cell is None:
+        return ""
+    getter = getattr(cell, "text", None)
+    if not callable(getter):
+        return ""
+    try:
+        return str(getter())
+    except Exception:
+        return ""
+
+
 def enable_table_copy(table: "QTableWidget") -> None:
     """Ctrl+C support + extended selection for a QTableWidget (best-effort)."""
     try:
@@ -2858,8 +3104,7 @@ def enable_table_copy(table: "QTableWidget") -> None:
                                 for rng in ranges:
                                     if rng.topRow() <= r <= rng.bottomRow():
                                         for c in range(rng.leftColumn(), rng.rightColumn() + 1):
-                                            item = table.item(r, c)
-                                            cells.append(item.text() if item else "")
+                                            cells.append(_visible_cell_text(table, r, c))
                                 lines.append("\t".join(cells))
                             QApplication.clipboard().setText("\n".join(lines))
                             return True

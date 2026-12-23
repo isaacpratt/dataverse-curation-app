@@ -121,6 +121,7 @@ This project uses **bd** (beads) for issue tracking and project plan. Run `bd pr
 ## Quick Reference
 
 ```bash
+# Install bd first: https://github.com/gastownhall/beads (a separate CLI, not part of the Python toolchain)
 bd ready              # Find available work
 bd show <id>          # View issue details
 bd update <id> --claim  # Claim work atomically
@@ -149,7 +150,7 @@ blocking step below is enforced there, so a step skipped locally fails in CI:
 - `uv run poe contracts` — import-linter contracts must stay green: `engine/` and `curation/` may not import `ui/` or `PySide6`, and the operational helpers in `tools/` may not import `ui/` (the UI probes are the documented exception)
 - `uv run --group dev python -m compileall -q engine curation ui main.py` — compile check
 - `uv run --group dev python main.py --headless --help` — headless smoke (the Linux job also runs a staged CSV/PII probe)
-- `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 27); mandatory for UI/theme changes, and cheap enough to always run
+- `python tools/probes/run_all.py` — must end with `all N probes passed` (currently 32); mandatory for UI/theme changes, and cheap enough to always run
 - headless box? set `QT_QPA_PLATFORM=offscreen` first, or the probes fail for the wrong reason
 - probes run against a throwaway temp workspace (see `tools/probes/README.md`) — never against the configured instance or the real `workspace/table_layout.json`
 - probe screenshots land in `reports/probes/` (ad-hoc shots can go to `%TEMP%\opencode`). A text-only agent cannot read an image: assert the geometry in the probe itself (see the header assertion in `tools/probes/probe_dataset_header.py`) and ask the user for the visual pass, rather than treating a saved PNG as verification
@@ -283,6 +284,57 @@ bd stores issue history in Dolt:
 For more details, see README.md and https://github.com/gastownhall/beads/blob/main/docs/getting-started/quickstart.md.
 
 <!-- END BEADS INTEGRATION -->
+
+## Agent commits and pull requests
+
+One logical change per commit; never `git add -A`. Commit subjects follow
+Conventional Commits with this repo's fixed vocabulary: type
+`feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert`, optional
+scope from `ui, dataset, response, dashboard, client, engine, build, ci,
+docs, test, beads, deps, probes, tools`, optional `!`, and a 1-72
+character description; each change references its bead id in the subject
+or the body (`dv-[a-z0-9.]+`).
+
+Pull requests mirror [`.github/pull_request_template.md`](.github/pull_request_template.md):
+Summary / Why (bead id) / Evidence (tests run + probes) / Risk & rollback /
+Gates. Fill the Evidence section with the tests, probes and gates run for
+the change.
+
+### Commit message template
+
+```text
+<!-- commit-message-template: begin -->
+type(scope): <short summary> (<bead id>)
+
+<optional body: explain what and why>
+<!-- commit-message-template: end -->
+```
+
+### PR body template
+
+```markdown
+<!-- Replace brackets, delete unused sections -->
+
+## Summary
+
+Replace with a short statement of what changed.
+
+## Why (bead id)
+
+Replace with the bead id(s) this PR addresses (dv-xxxx).
+
+## Evidence (tests run + probes)
+
+Replace with the tests run (commands) and the probes.
+
+## Risk & rollback
+
+Replace with the risk and how to roll back.
+
+## Gates
+
+Replace with the required gates for this change.
+```
 
 ## Repository profile & overrides
 

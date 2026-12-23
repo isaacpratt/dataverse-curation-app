@@ -4,6 +4,10 @@ A read-only crawl failure must not open a modal and must not hide the queue:
 the banner is a persistent strip between the queue header and the table, with
 the reason, the last-success time and a Retry action (dv-8din).
 
+The dv-oq4q token gate is the deliberate exception (dv-dash): a refusal
+before discovery raises no banner and no new element — the same assembled
+line goes in the status pill's existing message label under the queue.
+
 Run: python tools/probes/probe_crawl_banner.py
 """
 
@@ -54,6 +58,38 @@ def main() -> int:
     for _ in range(4):
         app.processEvents()
     report.check(not banner.isVisible(), "a successful crawl clears the banner")
+
+    # dv-dash: a token refusal takes the status-pill placement instead.
+    from datetime import UTC, datetime
+
+    dash._last_success_at = datetime(2026, 12, 15, 19, 55, tzinfo=UTC)
+    dash._on_crawl_error(
+        "Dataverse rejected the configured API token (HTTP 401). "
+        "Replace the token in Settings, then refresh.\n\nTraceback (most recent call last):\n  fake"
+    )
+    for _ in range(4):
+        app.processEvents()
+    report.check(not banner.isVisible(), "a token refusal does not raise the crawl banner")
+    pill_text = dash._progress.fullText()
+    report.check(
+        "The refresh failed: Dataverse rejected the request" in pill_text,
+        "the refusal headline is in the status pill message label",
+        pill_text,
+    )
+    report.check(
+        "Showing the last successful results from 2026-12-15 19:55." in pill_text,
+        "the last-success stamp rides along in the pill",
+        pill_text,
+    )
+    report.check(
+        "datasets shown" in dash._status_lbl.text(),
+        "the scope line keeps the normal status text beside the refusal",
+        dash._status_lbl.text(),
+    )
+    report.check(
+        not dash._empty_overlay.isVisible(),
+        "the first-run card stays hidden while the refusal stands",
+    )
 
     win.close()
     return report.finish()

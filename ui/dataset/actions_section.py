@@ -516,7 +516,6 @@ class ActionsSection(DetailState):
                 t("detail.export.reports_title"),
                 start_dir,
                 t("detail.export.markdown_filter"),
-                options=QFileDialog.Option.DontUseNativeDialog,
             )
         except Exception as exc:
             dialogs.show_critical(

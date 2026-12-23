@@ -101,8 +101,9 @@ markers = [
 qt_api = "pyside6"
 # A Qt warning is a defect until someone classifies it (dv-bjj). pytest-qt
 # turns every Qt message into a log record; WARNING fails the test that
-# emitted it. The two ignored patterns are the environment talking, not the
-# app: the offscreen plugin cannot honour a fixed-size request, and a machine
+# emitted it. The three ignored patterns are the environment talking, not
+# the app: the offscreen plugin cannot honour a fixed-size request, cannot
+# raise a window (a repeat Ctrl+K fronts the open palette), and a machine
 # without fontconfig has no font directory (the conftest points Qt at the
 # platform's fonts first, so this one is the Linux-CI safety net). Anything
 # else - a stylesheet Qt could not parse, a paint assertion - fails.
@@ -110,6 +111,7 @@ qt_log_level_fail = "WARNING"
 qt_log_ignore = [
     "^QFontDatabase: Cannot find font directory",
     "^This plugin does not support propagateSizeHints\\(\\)",
+    "^This plugin does not support raise\\(\\)",
 ]
 xfail_strict = true
 # RuntimeWarning is no longer silenced repo-wide: numerical oddities in a
@@ -483,6 +485,7 @@ ignore_imports = [
     "tools.perf.bench_session -> ui.theme",
     "tools.probes._common -> ui.theme",
     "tools.probes.probe_about_updates -> ui.about_pane",
+    "tools.probes.probe_about_updates -> ui.i18n",
     "tools.probes.probe_about_updates -> ui.updater",
     "tools.probes.probe_auto_checks_affordances -> ui.dataset",
     "tools.probes.probe_card_corner -> ui.main_window",
@@ -490,6 +493,7 @@ ignore_imports = [
     "tools.probes.probe_disposition_rows -> ui.i18n",
     "tools.probes.probe_disposition_rows -> ui.widgets",
     "tools.probes.probe_extensions_rows -> ui.settings_dialog",
+    "tools.probes.probe_extensions_rows -> ui.widgets",
     "tools.probes.probe_gallery_inputs -> ui.gallery",
     "tools.probes.probe_gallery_inputs -> ui.widgets",
     "tools.probes.probe_headings -> ui.main_window",
@@ -503,12 +507,19 @@ ignore_imports = [
     "tools.probes.probe_preview -> ui.preview",
     "tools.probes.probe_qt_warnings -> ui.theme",
     "tools.probes.probe_qt_warnings -> ui.widgets",
+    "tools.probes.probe_response_cards -> ui.dataset",
+    "tools.probes.probe_response_cards -> ui.theme",
+    "tools.probes.probe_response_anchor -> ui.dataset",
+    "tools.probes.probe_response_anchor -> ui.dataset.response_letter",
     "tools.probes.probe_response_composer -> ui.dataset",
     "tools.probes.probe_crawl_banner -> ui.main_window",
     "tools.probes.probe_queue_columns -> ui.main_window",
     "tools.probes.probe_rail_nav -> ui.dataset",
     "tools.probes.probe_shortcut_map -> ui.command_palette",
+    "tools.probes.probe_shortcut_map -> ui.commands",
+    "tools.probes.probe_shortcut_map -> ui.dialogs",
     "tools.probes.probe_shortcut_map -> ui.main_window",
+    "tools.probes.probe_shortcut_map -> ui.theme",
     "tools.probes.probe_empty_state -> ui.dataset",
     "tools.probes.probe_empty_state -> ui.main_window",
     "tools.probes.probe_empty_state -> ui.widgets",
@@ -521,6 +532,9 @@ ignore_imports = [
     "tools.probes.probe_review_params -> ui.widgets",
     "tools.probes.probe_check_sections -> ui.dataset",
     "tools.probes.probe_dataset_header -> ui.dataset",
+    "tools.probes.probe_dialog_shell -> ui.dialogs",
+    "tools.probes.probe_dialog_shell -> ui.theme",
+    "tools.probes.probe_dialog_shell -> ui.widgets",
     "tools.probes.probe_text_fit -> ui.dataset",
     "tools.probes.probe_text_fit -> ui.gallery",
     "tools.probes.probe_text_fit -> ui.main_window",
@@ -530,7 +544,15 @@ ignore_imports = [
     "tools.probes.probe_theme_switch -> ui.theme",
     "tools.probes.probe_theme_switch -> ui.widgets",
     "tools.probes.probe_ui_persistent -> ui.dataset",
+    "tools.probes.probe_ui_persistent -> ui.dataset.response_letter",
     "tools.probes.probe_ui_persistent -> ui.queue_table",
     "tools.probes.probe_ui_persistent -> ui.theme",
     "tools.probes.probe_ui_persistent -> ui.widgets",
+    "tools.probes.probe_settings_layout -> ui.about_pane",
+    "tools.probes.probe_settings_layout -> ui.commands",
+    "tools.probes.probe_settings_layout -> ui.i18n",
+    "tools.probes.probe_settings_layout -> ui.settings_dialog",
+    "tools.probes.probe_settings_layout -> ui.theme",
+    "tools.probes.probe_settings_layout -> ui.updater",
+    "tools.probes.probe_settings_layout -> ui.widgets",
 ]

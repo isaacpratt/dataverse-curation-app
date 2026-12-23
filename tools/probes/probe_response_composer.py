@@ -23,10 +23,20 @@ FAILURES = 0
 
 def _connector_gaps(composer: Any) -> list[int]:
     """Horizontal room for each connector, in composer coordinates."""
+    from PySide6.QtGui import QTextCursor
+
     gaps = []
-    for card, row, _category in composer._arrows._links:
+    editor = composer._letter_edit
+    for card, sid, _category in composer._arrows._links:
         x1 = card.mapTo(composer, QPoint(0, card.height() // 2)).x()
-        x2 = row.mapTo(composer, QPoint(row.width(), row.height() // 2)).x()
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(editor.section_start(sid))
+        rect = editor.cursorRect(cursor)
+        x2 = (
+            editor.viewport()
+            .mapTo(composer, QPoint(editor.viewport().width(), rect.y() + rect.height() // 2))
+            .x()
+        )
         gaps.append(x1 - x2)
     return gaps
 
@@ -60,6 +70,97 @@ def _check_narrow_layout(view: Any, composer: Any, report: Any, app: Any) -> Non
     view.resize(1440, 980)
     _settle(app)
     composer._sync_arrows()
+
+
+def _check_gap_anchor(app: Any, composer: Any, report: Any) -> None:
+    """Collapse/expand at a section-boundary gap keeps the top char (dv-a2os)."""
+    # Let that expand's settle loop disarm before repositioning by hand:
+    # its polls would otherwise restore the old anchor over our setValue.
+    from PySide6.QtTest import QTest
+
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        QTest.qWait(10)
+        app.processEvents()
+    QTest.qWait(400)
+    app.processEvents()
+
+    # The toggle must also keep the reading position in the old dead
+    # zones (dv-a2os): viewport top in a section-boundary margin gap.
+    long_para = (
+        "A paragraph long enough to wrap over several lines when the "
+        "letter is narrow, so the column has real height. " * 4
+    )
+    composer.set_data(
+        [
+            {
+                "id": f"s{i}",
+                "kind": "metadata",
+                "label": f"Field {i}",
+                "field": f"Field {i}",
+                "level": "required",
+                "requirement": f"Field {i} is required",
+                "message": long_para,
+                "template": long_para,
+                "default_message": long_para,
+                "finding_key": f"s{i}",
+                "disposition": "",
+                "included": True,
+            }
+            for i in range(14)
+        ],
+        ruleset={"response_header": "Hello,\n\n" + long_para, "response_footer": "Thank you."},
+        title="Composer probe",
+        persistent_id="doi:10.5072/FK2/COMPOSER",
+    )
+    for _ in range(4):
+        app.processEvents()
+    scroll = composer._scroll_area()
+    assert scroll is not None
+    bar = scroll.verticalScrollBar()
+    viewport = scroll.viewport()
+    QTest.qWait(250)
+    app.processEvents()
+    gap_pos = composer._letter_edit.section_start("s5")
+    assert gap_pos is not None
+    gap_y = composer._doc_pos_y_in_viewport(int(gap_pos), viewport)
+    assert gap_y is not None
+    bar.setValue(bar.value() + int(gap_y) - 2)
+    QTest.qWait(150)
+    app.processEvents()
+    anchor = composer._scroll_anchor()
+    report.check(
+        anchor is not None and isinstance(anchor[1], int),
+        "gap anchor is a document char",
+        f"anchor={anchor!r} bar={bar.value()}/{bar.maximum()} gapY={gap_y}",
+    )
+    assert anchor is not None
+    assert isinstance(anchor[1], int)
+    apos, ay = int(anchor[1]), int(anchor[2])
+    composer._recommendations_collapse_btn.click()
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        app.processEvents()
+    for _ in range(30):
+        app.processEvents()
+    after_gap = composer._doc_pos_y_in_viewport(apos, viewport)
+    report.check(
+        after_gap is not None and abs(int(after_gap) - ay) <= 3,
+        "collapse at a boundary gap keeps the top char (dv-a2os)",
+        f"char@{apos} y {ay}->{after_gap} bar={bar.value()}/{bar.maximum()}",
+    )
+    composer._collapse_show.click()
+    for _ in range(600):
+        if composer._anchor_bar is None:
+            break
+        app.processEvents()
+    for _ in range(30):
+        app.processEvents()
+    report.check(
+        composer._sidebar_card.isVisible(), "expand restores the sidebar after the gap case"
+    )
 
 
 def main() -> int:
@@ -110,9 +211,14 @@ def main() -> int:
     cards = list(composer._cards.values())
     report.check(len(cards) == len(sections), "one card per finding")
     report.check(
-        sum(1 for r in composer._rows.values() if r.isVisible())
+        sum(
+            1
+            for s in sections
+            if s.get("included")
+            and str(s.get("id") or "") in composer._letter_edit.section_ranges()
+        )
         == sum(1 for s in sections if s.get("included")),
-        "one visible letter row per included finding",
+        "one letter section per included finding in the single document",
     )
 
     letter = composer._letter_card
@@ -147,10 +253,14 @@ def main() -> int:
     for _ in range(2):
         app.processEvents()
     report.check(not sections[0].get("included"), "switch off excludes the finding")
-    report.check(not composer._rows[first].isVisible(), "its letter row is hidden")
     report.check(
-        (not included) or composer._rows[first].isVisible() is False,
-        "row visibility follows the switch",
+        first not in composer._letter_edit.section_ranges(),
+        "its section leaves the letter document",
+    )
+    report.check(
+        str(sections[0].get("message") or "") not in composer._letter_edit.toPlainText()
+        or not sections[0].get("message"),
+        "its paragraph is gone from the surface",
         "",
     )
 
@@ -164,7 +274,7 @@ def main() -> int:
         "the switch is part of the working copy",
     )
 
-    # Toggling back on restores the row, then reload the copy from disk.
+    # Toggling back on restores the section, then reload the copy from disk.
     composer._on_card_toggled(first, True)
     view._refresh_response(force=True)
     for _ in range(2):
@@ -203,14 +313,15 @@ def main() -> int:
         app.processEvents()
     report.check(composer._sidebar_card.isVisible(), "expand brings the sidebar back")
 
+    _check_gap_anchor(app, composer, report)
+
     # Reset returns a paragraph to its template text.
     sections = composer.sections()
     target = next((s for s in sections if s.get("default_message")), None)
     if target is not None:
         sid = str(target.get("id") or "")
-        row = composer._rows.get(sid)
-        if row is not None:
-            row.editor.setPlainText("A paragraph the curator rewrote.")
+        if sid in composer._letter_edit.section_ranges():
+            composer._letter_edit.replace_range(sid, "A paragraph the curator rewrote.")
             for _ in range(2):
                 app.processEvents()
         composer.reset_section(sid)
@@ -219,7 +330,7 @@ def main() -> int:
             "reset restores the template paragraph",
             str(target.get("message"))[:40],
         )
-        # The reset refits the row; let the layout settle before the
+        # The reset refits the document; let the layout settle before the
         # screenshot, so the artifact shows the state a curator sees.
         for _ in range(3):
             app.processEvents()

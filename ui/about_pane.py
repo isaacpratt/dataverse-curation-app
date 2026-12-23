@@ -1,13 +1,13 @@
-"""About pane: app identity, release notes and the update check.
+"""About pane: app identity, release notes, updates and support links.
 
 About is a Settings page (dv-mqts): no Back button - Settings owns the
-navigation - and no environment block, because the diagnostics moved to
-Settings -> Diagnostics (dv-cjf2). The static blurb is replaced by the
-project's published releases (``ui/release_notes.py``), so the pane shows
-what shipped without a second copy of ``CHANGELOG.md`` that could drift.
+navigation. The old environment dump became a live "Copy support bundle"
+action (dv-9a40), regenerated at click time without the API token; the
+Releases feed (``ui/release_notes.py``) shows what shipped without a
+second copy of ``CHANGELOG.md`` that could drift.
 """
 
-from typing import Any, ClassVar
+from typing import Any
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap, QShowEvent
@@ -21,17 +21,21 @@ from PySide6.QtWidgets import (
 )
 
 from ui.i18n import t
-from ui.links import RELEASES_URL
+from ui.links import ISSUES_URL, RELEASES_URL, SOURCE_URL
+from ui.support_bundle import build_support_bundle, tilde_path
 from ui.theme import (
     ACTIVE_THEME,
+    FIELD_GAP,
     TEXT_SUBTLE,
     transparent_surface_qss,
 )
 from ui.widgets import (
+    TimerOwnerMixin,
+    ToggleSwitch,
     make_action_button,
-    make_body_label,
+    make_caption_label,
     make_icon_button,
-    make_page_heading,
+    make_page_section_heading,
     make_progress_bar,
     set_icon,
     set_sheet,
@@ -47,102 +51,37 @@ def _app_version() -> str:
         return "0.1.0"
 
 
-def _platform_text() -> str:
-    """OS version without ``platform.platform()``'s ``cmd /c ver`` subprocess.
-
-    ``platform.platform()`` shells out twice on Windows (~110 ms), which used
-    to sit on the startup path; ``sys.getwindowsversion()`` answers locally.
-    """
-    import sys as _sys
+def _config_path_text() -> str:
+    """Return the ~-shorthand path of the config file this run reads."""
+    from pathlib import Path
 
     try:
-        if _sys.platform == "win32":
-            v = _sys.getwindowsversion()
-            return t("about.diag.windows", major=v.major, minor=v.minor, build=v.build)
-        import platform as _platform
+        from curation.config import resolve_config_path
 
-        return f"{_platform.system()} {_platform.release()}"
+        config = resolve_config_path(None)
     except Exception:
-        return t("common.unknown")
+        config = Path("config.json")
+    return tilde_path(config)
 
 
-def _build_provenance() -> tuple[str, str]:
-    """(git sha, uv.lock hash) for a support request; 'dev'/'unknown' in dev."""
-    import hashlib as _hashlib
-    import json as _json
-    import subprocess as _subprocess
-    import sys as _sys
-    from pathlib import Path as _Path
-
-    repo_root = _Path(__file__).resolve().parent.parent
-    if getattr(_sys, "frozen", False):
-        for candidate in (
-            _Path(_sys.executable).parent / "build_info.json",
-            _Path(_sys.executable).parent.parent / "build_info.json",
-        ):
-            try:
-                info = _json.loads(candidate.read_text(encoding="utf-8"))
-                return str(info.get("git_sha", "unknown")), str(info.get("lock_hash", "unknown"))
-            except Exception:
-                continue
-        return "unknown", "unknown"
-    sha = "dev"
-    try:
-        out = _subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=str(repo_root),
-            stderr=_subprocess.DEVNULL,
-            timeout=5,
-        )
-        sha = out.decode().strip() or "dev"
-    except Exception:
-        pass
-    lock_hash = "unknown"
-    try:
-        lock_hash = _hashlib.sha256((repo_root / "uv.lock").read_bytes()).hexdigest()[:12]
-    except Exception:
-        pass
-    return sha, lock_hash
-
-
-def _diag_text() -> str:
-    """Environment facts for a support request — never the API token."""
-    import sys as _sys
+def _workspace_path_text() -> str:
+    """Return the ~-shorthand workspace from the active config, or ''."""
+    from pathlib import Path
 
     try:
-        from PySide6 import __version__ as _qt_version
+        from curation.config import resolve_config_path
+
+        config = resolve_config_path(None)
+        import json
+
+        data = json.loads(Path(config).read_text(encoding="utf-8"))
+        workspace = str((data.get("app") or {}).get("workspace") or "")
     except Exception:
-        _qt_version = "unknown"
-    install = t("about.diag.frozen") if getattr(_sys, "frozen", False) else t("about.diag.source")
-    lines = [
-        t("about.diag.version", value=_app_version()),
-        t("about.diag.python", value=_sys.version.split()[0]),
-        t("about.diag.qt", value=_qt_version),
-        t("about.diag.platform", value=_platform_text()),
-        t("about.diag.install", value=install),
-    ]
-    sha, lock_hash = _build_provenance()
-    lines.append(t("about.diag.commit", value=sha))
-    lines.append(t("about.diag.lock_hash", value=lock_hash))
-    try:
-        from curation.config import Config
-
-        cfg = Config.load(None)
-        lines.append(t("about.diag.workspace", value=cfg.app.workspace))
-        lines.append(t("about.diag.base_url", value=cfg.dataverse.base_url))
-        token = (cfg.dataverse.api_token or "").strip()
-        lines.append(
-            t(
-                "about.diag.api_token",
-                value=t("about.diag.set") if token else t("about.diag.not_set"),
-            )
-        )
-    except Exception:
-        lines.append(t("about.diag.config_unavailable"))
-    return "\n".join(lines)
+        workspace = ""
+    return tilde_path(workspace) if workspace else ""
 
 
-class AboutPane(QWidget):
+class AboutPane(TimerOwnerMixin, QWidget):
     """App identity, the release changelog and the update check."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -166,21 +105,16 @@ class AboutPane(QWidget):
         self._notes_worker: Any = None
         self._changelog_requested = False
 
+        # The host card already insets the page (16/12) and the pages in the
+        # Settings stack share one rhythm: rows sit FIELD_GAP apart and a
+        # section heading carries SECTION_GAP above it (dv-sf2d). No page
+        # heading here — the settings card band owns the page title.
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 24, 24, 24)
-        outer.setSpacing(16)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(FIELD_GAP)
 
-        # Shared page-heading contract (HeadlineLG theme token)
-        # same title look as Settings, Review configuration and Log.
-        heading, _subtitle = make_page_heading(t("about.heading"))
-        outer.addWidget(heading)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        set_sheet(card, "surface_frame", "SURFACE_CARD", "BORDER_SUBTLE", selector="QFrame#Card")
-        body = QVBoxLayout(card)
-        body.setContentsMargins(20, 20, 20, 20)
-        body.setSpacing(10)
+        body = QVBoxLayout()
+        body.setSpacing(FIELD_GAP)
 
         title = QLabel(
             t(
@@ -212,47 +146,112 @@ class AboutPane(QWidget):
         mark.setStyleSheet(transparent_surface_qss("DocentMark", theme=ACTIVE_THEME))
         mark.setFixedWidth(64)
         head_row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
-        head_row.addWidget(title, 1)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
+        head_row.addLayout(title_col, 1)
         body.addLayout(head_row)
 
-        body.addWidget(self._build_changelog_section(), 1)
+        # Licence / no-telemetry notice (moved up from the old footer, dv-
+        # fu4m): one line under the title, then the paths this run reads —
+        # config always, workspace only when the config sets one.
+        notice = make_caption_label(t("about.footer"))
+        notice.setObjectName("CaptionSM")
+        body.addWidget(notice)
 
-        updates = self._build_updates_section()
-        body.addWidget(updates)
+        config_line = make_caption_label(t("about.config_path", config=_config_path_text()))
+        config_line.setObjectName("CaptionSM")
+        body.addWidget(config_line)
+
+        workspace_text = _workspace_path_text()
+        self._workspace_line = make_caption_label(
+            t("about.workspace_path", workspace=workspace_text or "…")
+        )
+        self._workspace_line.setObjectName("CaptionSM")
+        self._workspace_line.setVisible(bool(workspace_text))
+        body.addWidget(self._workspace_line)
+
+        self._build_updates_section(body)
+
+        body.addWidget(self._build_changelog_section(), 0)
 
         try:
             from ui.theme import selectable_labels
 
-            selectable_labels(card)
+            selectable_labels(self)
         except Exception:
             pass
-        outer.addWidget(card)
+        outer.addLayout(body)
+        # Absorb the pane's extra height here so the page rows stay on the
+        # shared rhythm instead of spreading out to fill the tab.
         outer.addStretch(1)
+
+    def _restore_bundle_button(self, text: str) -> None:
+        try:
+            self._bundle_button.setText(text)
+        except RuntimeError:
+            pass
+
+    def _on_copy_bundle(self) -> None:
+        """Copy the support bundle, rebuilt from live state at click time."""
+        from PySide6.QtGui import QGuiApplication
+
+        try:
+            bundle = build_support_bundle(None)
+        except Exception:
+            bundle = ""
+        if not bundle:
+            return
+        try:
+            QGuiApplication.clipboard().setText(bundle)
+        except Exception:
+            return
+        original = t("help.support_bundle")
+        self._bundle_button.setText(t("help.support_copied"))
+        self._owned_timer(1500, lambda: self._restore_bundle_button(original))
+
+    def _on_auto_check_toggled(self, checked: bool) -> None:
+        try:
+            import ui.updater as _updater
+
+            _updater.set_auto_check_enabled(bool(checked))
+        except Exception:
+            pass
 
     # -- Changelog -----------------------------------------------------
 
     def _build_changelog_section(self) -> QFrame:
-        """Build the release-notes block: heading, two actions, the notes."""
+        """Build the What's new block: heading, actions, the notes (dv-fu4m)."""
         block = QFrame()
         block.setObjectName("ChangelogBlock")
         block.setStyleSheet(transparent_surface_qss("ChangelogBlock", theme=ACTIVE_THEME))
         layout = QVBoxLayout(block)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(FIELD_GAP)
+
+        layout.addWidget(make_page_section_heading(t("about.changelog.title")))
 
         row = QHBoxLayout()
         row.setSpacing(8)
         row.setContentsMargins(0, 0, 0, 0)
-        head = QLabel(t("about.changelog.title"))
-        head.setObjectName("LabelMD")
-        row.addWidget(head)
-        row.addStretch(1)
         all_btn = make_action_button(t("about.changelog.all_releases"), kind="secondary", size="sm")
         all_btn.setToolTip(t("about.changelog.all_releases_tip"))
         all_btn.setAccessibleName(t("about.changelog.all_releases"))
         set_icon(all_btn, "open_external")
         all_btn.clicked.connect(lambda: self._open_url(RELEASES_URL))
         row.addWidget(all_btn)
+        source_btn = make_action_button(t("about.source"), kind="secondary")
+        set_icon(source_btn, "open_external")
+        source_btn.setAccessibleName(t("about.source"))
+        source_btn.clicked.connect(lambda: self._open_url(SOURCE_URL))
+        row.addWidget(source_btn)
+        issue_btn = make_action_button(t("about.report_issue"), kind="secondary")
+        set_icon(issue_btn, "open_external")
+        issue_btn.setAccessibleName(t("about.report_issue"))
+        issue_btn.clicked.connect(lambda: self._open_url(ISSUES_URL))
+        row.addWidget(issue_btn)
+        row.addStretch(1)
         refresh_btn = make_icon_button(
             "refresh",
             t("about.changelog.refresh_tip"),
@@ -329,35 +328,18 @@ class AboutPane(QWidget):
 
     # -- Updates -------------------------------------------------------
 
-    def _build_updates_section(self) -> QFrame:
-        """Build the Updates block: status, last check, one action button, a bar."""
+    def _build_updates_section(self, layout: QVBoxLayout) -> None:
+        """Build the Updates block into ``layout`` (mockup D).
+
+        One status line (the last-checked fact plus the automatic-check
+        facts, said once), the action row (check/download/restart plus
+        the support bundle), and the automatic-check toggle.
+        """
         import ui.updater as _updater
 
-        card = QFrame()
-        card.setObjectName("UpdatesCard")
-        card.setStyleSheet(transparent_surface_qss("UpdatesCard", theme=ACTIVE_THEME))
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(6)
+        layout.addWidget(make_page_section_heading(t("about.updates.title")))
 
-        divider = QFrame()
-        divider.setObjectName("UpdatesDivider")
-        divider.setFixedHeight(1)
-        # theme-allow: hairline divider tinted with the shared border role,
-        # nothing the kit owns (no card/badge/label mixin matches a bare rule)
-        set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
-        layout.addWidget(divider)
-
-        head = QLabel(t("about.updates.title"))
-        head.setObjectName("LabelMD")
-        layout.addWidget(head)
-
-        self._update_status = make_body_label("")
-        self._update_status.setObjectName("BodySM")
-        layout.addWidget(self._update_status)
-
-        self._update_last_checked = make_body_label("")
-        self._update_last_checked.setObjectName("CaptionSM")
+        self._update_last_checked = make_caption_label("")
         layout.addWidget(self._update_last_checked)
 
         self._update_progress = make_progress_bar(height=6)
@@ -371,32 +353,40 @@ class AboutPane(QWidget):
         self._update_button = make_action_button(t("about.updates.check_now"), kind="primary")
         self._update_button.clicked.connect(self._on_update_button)
         row.addWidget(self._update_button)
+        # Support actions live beside the update action (dv-9a40): the
+        # bundle is built at click time, so what you copy is what is true now.
+        self._bundle_button = make_action_button(t("help.support_bundle"), kind="secondary")
+        self._bundle_button.setToolTip(t("help.support_bundle_tip"))
+        self._bundle_button.clicked.connect(self._on_copy_bundle)
+        row.addWidget(self._bundle_button)
         row.addStretch(1)
         layout.addLayout(row)
+
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(8)
+        auto_row.setContentsMargins(0, 0, 0, 0)
+        self._auto_check = ToggleSwitch()
+        self._auto_check.setAccessibleName(t("about.updates.check_automatically"))
+        self._auto_check.setToolTip(t("about.updates.check_automatically_tip"))
+        try:
+            self._auto_check.setChecked(_updater.auto_check_enabled())
+        except Exception:
+            self._auto_check.setChecked(True)
+        self._auto_check.toggled.connect(self._on_auto_check_toggled)
+        auto_label = QLabel(t("about.updates.check_automatically"))
+        auto_label.setObjectName("BodySM")
+        auto_row.addWidget(self._auto_check)
+        auto_row.addWidget(auto_label)
+        auto_row.addStretch(1)
+        layout.addLayout(auto_row)
 
         try:
             _updater.bus().stateChanged.connect(self._refresh_update_ui)
         except Exception:
             pass
         self._refresh_update_ui()
-        return card
 
     # -- Updates section -----------------------------------------------
-
-    _REASON_KEYS: ClassVar[dict[str, str]] = {
-        "network": "about.updates.reason_network",
-        "timeout": "about.updates.reason_timeout",
-        "rate_limited": "about.updates.reason_rate_limited",
-        "feed": "about.updates.reason_feed",
-        "unknown": "about.updates.reason_unknown",
-    }
-
-    def _reason_text(self, reason: str | None) -> str:
-        key = self._REASON_KEYS.get(reason or "unknown", self._REASON_KEYS["unknown"])
-        try:
-            return t(key)
-        except Exception:
-            return t("about.updates.reason_unknown")
 
     def _format_checked(self) -> str:
         import time as _time
@@ -405,63 +395,94 @@ class AboutPane(QWidget):
 
         stamp = _updater.last_checked_at()
         if stamp is None:
-            return t("about.updates.never_checked")
-        shown = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stamp))
-        return t("about.updates.last_checked", when=shown)
+            when = "never"
+        else:
+            when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stamp))
+        return t("about.updates.caption_last_checked", when=when)
 
     def _set_update_controls(
         self,
         *,
-        status: str,
-        button: str | None,
+        button: str | None = None,
         button_enabled: bool = True,
         show_progress: bool = False,
         progress: int | None = None,
+        status: str | None = None,
     ) -> None:
-        self._update_status.setText(status)
-        self._update_last_checked.setText(self._format_checked())
+        """Refresh the update action row without ever hiding the button.
+
+        ``button`` replaces the button label when given (None keeps the
+        current label); ``button_enabled`` applies in both cases. ``status``
+        when non-None replaces the status caption (checking, unavailable,
+        failed or up-to-date); None keeps the last-checked caption. The
+        progress bar is the busy signal for a download.
+        """
+        self._update_button.setVisible(True)  # dv-fu4m: never hide the action
+        if button is not None:
+            self._update_button.setText(button)
+        self._update_button.setEnabled(button_enabled)
+        if status is not None:
+            self._update_last_checked.setText(status)
+        else:
+            self._update_last_checked.setText(self._format_checked())
+        self._update_progress.setVisible(show_progress)
         if progress is not None:
             self._update_progress.setValue(progress)
-        self._update_progress.setVisible(show_progress)
-        if button is None:
-            self._update_button.setVisible(False)
-        else:
-            self._update_button.setVisible(True)
-            self._update_button.setText(button)
-            self._update_button.setEnabled(button_enabled)
 
     def _refresh_update_ui(self) -> None:
         import ui.updater as _updater
 
         if self._update_state == "downloading":
             return  # the download owns the bar until it finishes
+        if self._update_state in ("available", "ready"):
+            version = self._update_version or ""
+            if self._update_state == "available":
+                self._set_update_controls(
+                    button=t("about.updates.download", version=version),
+                )
+            else:
+                self._set_update_controls(
+                    button=t("about.updates.restart_now", version=version),
+                )
+            return
         pending = _updater.pending_version()
-        if pending or self._update_state == "ready":
-            version = pending or self._update_version or ""
+        if pending:
+            # A completed download is pending restart.
             self._update_state = "ready"
-            self._update_version = version
+            self._update_version = pending
             self._set_update_controls(
-                status=t("about.updates.ready", version=version),
-                button=t("about.updates.restart_now", version=version),
+                button=t("about.updates.restart_now", version=pending),
+            )
+            return
+        if self._update_state == "checking":
+            # dv-fu4m: the button stays put, disabled, while a check runs.
+            self._set_update_controls(
+                button=t("about.updates.checking"),
+                button_enabled=False,
+                status=t("about.updates.checking"),
             )
             return
         if self._update_state == "unavailable":
-            self._set_update_controls(status=t("about.updates.unavailable"), button=None)
-            return
-        if self._update_state in ("failed", "cooldown"):
-            # The status line already says what happened; only refresh the clock.
-            self._update_last_checked.setText(self._format_checked())
-            return
-        if self._update_state in ("available", "checking"):
-            return
-        if self._update_state == "idle":
-            status = t("about.updates.up_to_date")
-            if _updater.last_checked_at() is None:
-                status = t("about.updates.never_checked")
             self._set_update_controls(
-                status=status,
                 button=t("about.updates.check_now"),
+                status=t("about.updates.unavailable"),
             )
+            return
+        if self._update_state == "failed":
+            self._set_update_controls(
+                button=t("about.updates.check_now"),
+                status=t("about.updates.failed"),
+            )
+            return
+        if self._update_state == "up_to_date":
+            # "Up to date" beside the last-checked fact, one line (dv-fu4m).
+            self._set_update_controls(
+                button=t("about.updates.check_now"),
+                status=f"{t('about.updates.up_to_date')} · {self._format_checked()}",
+            )
+            return
+        # idle | cooldown
+        self._set_update_controls(button=t("about.updates.check_now"))
 
     def _on_update_button(self) -> None:
         state = self._update_state
@@ -480,9 +501,9 @@ class AboutPane(QWidget):
             return
         self._update_state = "checking"
         self._set_update_controls(
-            status=t("about.updates.checking"),
             button=t("about.updates.checking"),
             button_enabled=False,
+            status=t("about.updates.checking"),
         )
         worker = _updater.UpdateCheckWorker(force=force)
         worker.finished.connect(self._on_check_finished)
@@ -499,33 +520,30 @@ class AboutPane(QWidget):
                 self._update_state = "available"
                 self._update_version = version
                 self._set_update_controls(
-                    status=t("about.updates.available", version=version),
                     button=t("about.updates.download", version=version),
                 )
             elif status == "unavailable":
                 self._update_state = "unavailable"
-                self._set_update_controls(status=t("about.updates.unavailable"), button=None)
+                self._set_update_controls(
+                    button=t("about.updates.check_now"),
+                    status=t("about.updates.unavailable"),
+                )
             elif status == "failed":
                 self._update_state = "failed"
                 self._set_update_controls(
-                    status=t(
-                        "about.updates.failed", reason=self._reason_text(outcome.get("reason"))
-                    ),
                     button=t("about.updates.check_now"),
+                    status=t("about.updates.failed"),
                 )
             elif status == "cooldown":
                 # A second press inside the manual cooldown: keep the offer
                 # calm and say the check just happened, no error state.
                 self._update_state = "cooldown"
-                self._set_update_controls(
-                    status=t("about.updates.checked_just_now"),
-                    button=t("about.updates.check_now"),
-                )
+                self._set_update_controls(button=t("about.updates.check_now"))
             else:  # up_to_date | cached
                 self._update_state = "up_to_date"
                 self._set_update_controls(
-                    status=t("about.updates.up_to_date"),
                     button=t("about.updates.check_now"),
+                    status=f"{t('about.updates.up_to_date')} · {self._format_checked()}",
                 )
         finally:
             _updater.notify_state_changed()
@@ -534,10 +552,11 @@ class AboutPane(QWidget):
         import ui.updater as _updater
 
         self._update_state = "downloading"
-        version = self._update_version or ""
+        # The progress bar is the busy signal; the button keeps its label
+        # and is disabled so a click cannot restart the worker mid-download.
         self._set_update_controls(
-            status=t("about.updates.downloading", version=version, percent="0"),
             button=None,
+            button_enabled=False,
             show_progress=True,
             progress=0,
         )
@@ -548,11 +567,7 @@ class AboutPane(QWidget):
         worker.start()
 
     def _on_download_progress(self, percent: int) -> None:
-        version = self._update_version or ""
         self._update_progress.setValue(percent)
-        self._update_status.setText(
-            t("about.updates.downloading", version=version, percent=percent)
-        )
 
     def _on_download_finished(self, ok: bool) -> None:
         import ui.updater as _updater
@@ -563,16 +578,12 @@ class AboutPane(QWidget):
             self._update_state = "ready"
             self._update_progress.setVisible(False)
             self._set_update_controls(
-                status=t("about.updates.ready", version=version),
                 button=t("about.updates.restart_now", version=version),
             )
         else:
             self._update_state = "failed"
             self._update_progress.setVisible(False)
-            self._set_update_controls(
-                status=t("about.updates.check_failed_download"),
-                button=t("about.updates.check_now"),
-            )
+            self._set_update_controls(button=t("about.updates.check_now"))
         _updater.notify_state_changed()
 
     def _restart_and_install(self) -> None:

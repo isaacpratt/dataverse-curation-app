@@ -88,7 +88,7 @@ for each of:
 | Configuration | `config.json` (or the built-in defaults) loads with a usable `https://` base URL |
 | Authentication | one authenticated GET to `/api/users/:me` answers 200 with a Dataverse JSON body |
 | Workspace | the configured workspace exists, is a folder and accepts a write probe |
-| Optional libraries | every format library in the Settings Extensions list resolves |
+| Optional libraries | every format library in the Settings Libraries list resolves |
 
 A failure prints a named reason and a next action, such as replacing a refused
 token or fixing the workspace path. The API token is never printed.

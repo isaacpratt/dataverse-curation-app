@@ -32,10 +32,12 @@ from curation.client.downloads import _DownloadsMixin
 from curation.client.errors import annotate_refusal
 from curation.client.http import (
     _backoff_seconds,
+    _drop_pooled_connections,
     _error_message,
     _get_following_redirects,
     _request_following_redirects,
     _retry_wait,
+    _sleep_for_retry,
 )
 from curation.client.parsers import (
     _version_files_data,
@@ -209,16 +211,22 @@ class DataverseClient(_DownloadsMixin):
                         f"GET {path} transient HTTP error, retrying in "
                         f"{wait:.1f}s (attempt {attempt + 1}/{_RETRY_ATTEMPTS})"
                     )
-                    time.sleep(wait)
+                    _sleep_for_retry(wait)
                     continue
                 raise
             except _RETRYABLE_NETWORK as exc:
+                if attempt < _RETRY_ATTEMPTS - 1:
+                    wait = _backoff_seconds(attempt)
+                    get_app_log().error(
+                        f"GET {path} network error, retrying in {wait:.1f}s "
+                        f"(attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
+                    )
+                    _drop_pooled_connections(self._session)
+                    _sleep_for_retry(wait)
+                    continue
                 get_app_log().error(
                     f"GET {path} network error (attempt {attempt + 1}/{_RETRY_ATTEMPTS}): {exc}"
                 )
-                if attempt < _RETRY_ATTEMPTS - 1:
-                    time.sleep(_backoff_seconds(attempt))
-                    continue
                 # Let the original Timeout/ConnectionResetError/
                 # ChunkedEncodingError propagate (like the streaming path's
                 # network_error hook): callers distinguish the failure kind.
@@ -357,6 +365,7 @@ class DataverseClient(_DownloadsMixin):
         max_pages: int = 100,
         progress: Callable[[int, int, int], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        page_rows: Callable[[list[dict[str, Any]]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """All datasets in the subtree (superset of in-review).
 
@@ -376,6 +385,12 @@ class DataverseClient(_DownloadsMixin):
         `max_pages` is a runaway guard (100 × 1000 = 100k datasets), not a
         data cap. `progress(page, pages_total, collected)` is called after
         each page; `is_cancelled` stops the crawl cooperatively.
+        `page_rows(rows)` (dv-wqyc) is called after each page with shallow
+        copies of the rows that page contributed (new datasets plus any
+        draft-shadow replacements, in page order; exact duplicates are
+        omitted), so a caller can paint progressively instead of waiting
+        for the whole crawl. Copies are safe to retain: later pages and
+        enrichment never mutate them.
         """
         all_datasets: list[dict[str, Any]] = []
         seen: dict[str, int] = {}
@@ -414,11 +429,13 @@ class DataverseClient(_DownloadsMixin):
             start += len(batch)
             new = 0
             page_shadows = 0
+            page_contributed: list[dict[str, Any]] = []
             for d in batch:
                 pid = d["persistent_id"]
                 if pid not in seen:
                     seen[pid] = len(all_datasets)
                     all_datasets.append(d)
+                    page_contributed.append(d)
                     new += 1
                 else:
                     # Search totals count documents, not datasets. Accumulate
@@ -428,6 +445,7 @@ class DataverseClient(_DownloadsMixin):
                         # A draft replaces its published row in place: it is a
                         # shadow, not a newly collected dataset.
                         all_datasets[seen[pid]] = d
+                        page_contributed.append(d)
                         page_shadows += 1
                         total_shadows += 1
             shadow_note = f", {page_shadows} draft shadow(s)" if page_shadows else ""
@@ -435,6 +453,11 @@ class DataverseClient(_DownloadsMixin):
                 f"Search page {page} (start={start}): {len(batch)} item(s), "
                 f"{new} new{shadow_note}, cumulative {len(all_datasets)}"
             )
+            if page_rows is not None and page_contributed:
+                try:
+                    page_rows([dict(d) for d in page_contributed])
+                except Exception:
+                    pass
             if progress is not None:
                 try:
                     progress(page, pages_total or 0, len(all_datasets))
@@ -529,6 +552,55 @@ class DataverseClient(_DownloadsMixin):
     # profile, including the `superuser` flag. Used to pick the superuser
     # vs curator code path (bulk CSV report vs per-draft label reads) once
     # per session instead of burning a doomed 403 first.
+
+    def check_api_token(self) -> tuple[str, int, str]:
+        """Judge this client's token against ``/api/users/:me`` (dv-oq4q).
+
+        Returns ``(code, http_status, detail)`` where code is ``"valid"``
+        (the server accepted the key), ``"invalid"`` (401/403: the server
+        refused it), ``"missing"`` (no key configured; no request is
+        sent), ``"unreachable"`` (a transport failure) or ``"unverified"``
+        (any other answer). Unlike ``get_me`` this never reports success
+        for anything but an accepted key, and the detail never carries
+        the token itself. A success is cached exactly like ``get_me``,
+        so validating costs one call per (instance, token) per process.
+        """
+
+        def _clean(text: str) -> str:
+            return text.replace(self._api_token, "***") if self._api_token else text
+
+        if not self._api_token:
+            get_app_log().error("API token check needs a Dataverse API token — no request was sent")
+            return ("missing", 0, "")
+        key = _me_cache_key(self._base_url, self._api_token)
+        try:
+            with _caches._ME_LOCK:
+                hit = _caches._ME_CACHE.get(key)
+            if isinstance(hit, dict):
+                return ("valid", 200, "")
+        except Exception:
+            pass
+        try:
+            payload = self._get_json("/api/users/:me")
+        except requests.HTTPError as exc:
+            resp = getattr(exc, "response", None)
+            status = int(getattr(resp, "status_code", 0) or 0)
+            if status in (401, 403):
+                return ("invalid", status, "")
+            return ("unverified", status, _clean(str(exc)))
+        except _RETRYABLE_NETWORK as exc:
+            return ("unreachable", 0, _clean(str(exc)))
+        except Exception as exc:
+            return ("unverified", 0, _clean(str(exc)))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            return ("unverified", 200, "response carried no user data")
+        try:
+            with _caches._ME_LOCK:
+                _caches._ME_CACHE[key] = dict(data)
+        except Exception:
+            pass
+        return ("valid", 200, "")
 
     def get_me(self) -> dict[str, Any] | None:
         """Fetch the authenticated user's profile (identity + superuser flag), or None.

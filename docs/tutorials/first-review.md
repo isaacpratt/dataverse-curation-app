@@ -20,7 +20,7 @@ This tutorial walks you through one complete review in Dataverse Docent, a deskt
 
 - Dataverse Docent is installed on Windows. If it is not, follow the [installation guide](../how-to/install.md).
 - You have a folder to use as your [**workspace**](../reference/glossary.md) — a local folder where Dataverse Docent keeps staged files and records.
-- You do not need an [API token](../reference/glossary.md) for this tutorial: the Borealis demo can be browsed publicly. An API token is a credential that unlocks drafts and review states; without one you see only published datasets.
+- You have an [API token](../reference/glossary.md) for the instance you are connecting to. A token is required for this tutorial: the demo dataset you review is in review, and without a token you see only published datasets.
 
 ## Steps
 
@@ -32,17 +32,27 @@ This tutorial walks you through one complete review in Dataverse Docent, a deskt
 
    The app opens on the dashboard using the Borealis demo as its default target.
 
-2. Open Settings from the top nav, or press `Ctrl+,`. On the **General** tab, set **Dataverse preset** to **Borealis Demo — demo.borealisdata.ca**. This fills the **Base URL** with `https://demo.borealisdata.ca`.
+2. Open Settings from the top nav, or press `Ctrl+,`. On the **Connection** tab, set **Dataverse preset** to **Borealis Demo — demo.borealisdata.ca**. This fills the **Base URL** with `https://demo.borealisdata.ca`.
 
-3. Set the **Workspace** to a folder you can write to (for example `C:\Users\<you>\Documents\curation-workspace`), or use the default shown. Leave the API token blank and the [**collection alias**](../reference/glossary.md) empty. An empty collection alias means the whole repository; on the demo instance `dv` is the root alias, and `root` or `:root` are also treated as empty. For the meaning of each field, see the [configuration reference](../reference/configuration.md).
+3. Complete the connection fields:
+   - **Workspace**: a folder you can write to (for example `C:\Users\<you>\Documents\curation-workspace`), or use the default shown.
+   - **API token**: a token for the instance you are using — for the Borealis demo, a token from your demo account.
+   - [**Collection alias**](../reference/glossary.md): leave empty to search the whole repository. On the demo instance `dv` is the root alias, and `root` or `:root` are also treated as empty.
 
-4. Select **Test connection**. Dataverse Docent calls `GET /api/info/version` and reports whether the instance answers.
+   For the meaning of each field, see the [configuration reference](../reference/configuration.md).
 
-5. Select **Save**. The dashboard loads the curation queue — the list of datasets available for review in the configured collection — and the status bar shows the current Dataverse and collection.
+4. Select **Check connection**. Dataverse Docent asks the instance who the token belongs to (`GET /api/users/:me`) and reports whether the token is accepted. A missing, rejected or unreachable token is reported as a failure, distinct from a successful connection.
+
+5. Settings save automatically as you edit. The dashboard reloads and loads the curation queue — the list of datasets available for review in the configured collection — and the status bar shows the current Dataverse and collection.
 
 6. In the dashboard, double-click a dataset row (or select it and press `Enter`). The dataset detail page opens with its metadata and a file list.
 
-7. In the **File checks** section, select **Download Dataset**. The app first shows a quote with the file count and size (the original size for tabular files). Review the quote and approve it. Any required [**guestbook**](../reference/glossary.md) fields — a short form some datasets require before download — appear in the same window; fill them and continue. Wait until the progress reaches its total. Your files are now [**staged**](../reference/glossary.md), meaning copied locally into the workspace.
+7. In the **File checks** section, select **Download Dataset**, then:
+   - Review the quote — the file count and size (the original size for tabular files) — and approve it.
+   - Fill any required [**guestbook**](../reference/glossary.md) fields — a short form some datasets require before download — in the same window.
+   - Wait until the progress bar reaches its total.
+
+   Your files are now [**staged**](../reference/glossary.md) — copied locally into the workspace.
 
 8. Select **Run Automatic Checks**. Dataverse Docent stages the dataset first if you have not already done so, then runs every applicable check. The result pills show how many checks passed, warned, or failed.
 

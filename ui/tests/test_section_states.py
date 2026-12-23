@@ -15,6 +15,16 @@ import pytest
 from ui.i18n import t
 
 
+def _set_header(composer: Any, text: str) -> None:
+    from ui.dataset.response_letter import HEADER_KEY
+
+    composer._letter_edit.replace_range(HEADER_KEY, text)
+
+
+def _header_text(composer: Any) -> str:
+    return str(composer._letter_edit.extract()[0])
+
+
 @pytest.fixture
 def detail(qapp: Any, tmp_path: Path, monkeypatch: Any) -> Any:
     import ui.dialogs as dialogs
@@ -27,7 +37,6 @@ def detail(qapp: Any, tmp_path: Path, monkeypatch: Any) -> Any:
         "show_warning",
         "show_info",
         "confirm",
-        "confirm_save_discard_cancel",
     ):
         monkeypatch.setattr(dialogs, name, lambda *_a, **_k: True)
 
@@ -365,10 +374,10 @@ def test_response_draft_working_copy(detail: Any) -> None:
     ]
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("Dear depositor, please revise.")
+    _set_header(composer, "Dear depositor, please revise.")
     detail._on_response_edited()
     detail._save_working_draft()
-    composer._header_edit.setPlainText("")
+    _set_header(composer, "")
     assert detail._load_working_draft() is True
     assert "Dear depositor" in composer.text()
     detail.refresh_rules()
@@ -389,7 +398,7 @@ def test_regenerate_discards_edits_and_rewrites_the_working_copy(detail: Any) ->
     ]
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("An opening the curator wrote.")
+    _set_header(composer, "An opening the curator wrote.")
     detail._on_response_edited()
     detail._save_working_draft()
     assert "An opening the curator wrote." in composer.text()
@@ -425,7 +434,7 @@ def test_working_copy_restored_before_the_findings_exist(detail: Any) -> None:
     # A session that left a working copy behind.
     detail._refresh_response(force=True)
     composer = detail._response_composer
-    composer._header_edit.setPlainText("Saved opening.")
+    _set_header(composer, "Saved opening.")
     detail._on_response_edited()
     detail._save_working_draft()
 
@@ -439,12 +448,127 @@ def test_working_copy_restored_before_the_findings_exist(detail: Any) -> None:
     # The findings arrive.
     detail._refresh_response()
     assert len(composer._cards) == 1, "the finding is built, not blocked"
-    assert composer._header_edit.toPlainText() == "Saved opening."
+    assert _header_text(composer) == "Saved opening."
     assert detail._response_dirty is True, "the opened letter reads as edited"
     # ...and the file on disk is still the curator's copy.
     saved = json.loads(detail._response_state_path().read_text(encoding="utf-8"))
     assert saved["header"] == "Saved opening."
     detail.refresh_rules()
+
+
+def _report_for(detail: Any, check_id: str) -> Any:
+    from engine.checks.base import CheckResult
+    from engine.report import DatasetReport, FileEntry
+
+    return DatasetReport(
+        detail._pid,
+        "Sections",
+        "0",
+        dataset_checks=[CheckResult(check_id, "warning", False, "changed")],
+        files=[
+            FileEntry("a.csv", 12, "text/csv", [CheckResult("format.csv", "error", False, "bad")])
+        ],
+    )
+
+
+def test_checks_rerun_refreshes_recommendations_and_preserves_draft(detail: Any) -> None:
+    """Re-running checks rebuilds recommendations from B, keeping edits (dv-ypxw).
+
+    The completion path is `_on_checks_finished` -> `_refresh_response()`
+    (no force). A dirty draft (here: a curator-edited header over fixture
+    A) must not freeze the recommendations on A: the cards/order rebuild
+    from B, the edited text and include choices carry over by section id,
+    and dispositions survive (dv-32x).
+    """
+    import json
+
+    detail._all_file_rows = [("a.csv", 12, "CSV", "")]
+    detail._is_staged = lambda _p: True
+    detail._completeness_full = [
+        {
+            "status": "incomplete",
+            "level": "required",
+            "rule_id": "title-presence",
+            "field": "title",
+            "requirement": "A title is required",
+        }
+    ]
+    detail._refresh_response(force=True)
+    composer = detail._response_composer
+    ids_a = list(composer.section_order())
+    assert ids_a, ids_a
+    assert any("title" in sid for sid in ids_a), ids_a
+
+    # Curator edits: header text, and the title finding switched off.
+    _set_header(composer, "Curator opening, do not lose me.")
+    detail._on_response_edited()
+    title_sid = next(sid for sid in ids_a if "title" in sid)
+    composer._on_card_toggled(title_sid, False)
+    assert detail._response_dirty is True
+    detail._set_disposition("some.finding.key", "acknowledged")
+    dispositions_before = detail._dispositions_map()
+    assert dispositions_before
+
+    # Fixture B: title now complete, contact incomplete instead; new report.
+    detail._completeness_full = [
+        {"status": "complete", "rule_id": "title-presence", "field": "title"},
+        {
+            "status": "incomplete",
+            "level": "required",
+            "rule_id": "contact-presence",
+            "field": "datasetContact",
+            "requirement": "A contact is required",
+        },
+    ]
+    detail._on_checks_finished(_report_for(detail, "inventory.access"))
+
+    ids_b = list(composer.section_order())
+    assert ids_b != ids_a, (ids_a, ids_b)
+    assert any("contact" in sid for sid in ids_b), ids_b
+    assert set(composer._cards) == set(ids_b), "cards rebuilt from B, not frozen on A"
+    # The curator's edits survive the refresh (preserved, still dirty).
+    assert "Curator opening, do not lose me." in composer.text()
+    assert detail._response_dirty is True
+    saved = json.loads(detail._response_state_path().read_text(encoding="utf-8"))
+    assert saved["header"] == "Curator opening, do not lose me."
+    # Dispositions are untouched by the re-run.
+    assert detail._dispositions_map() == dispositions_before
+
+
+def test_failed_rerun_keeps_last_good_recommendations(detail: Any) -> None:
+    """A failed/cancelled re-run never swaps in a partial or stale set (dv-ypxw).
+
+    The last successful report stays current: cards, order and text are
+    exactly the last-good set, and the error is shown as an error.
+    """
+    detail._all_file_rows = [("a.csv", 12, "CSV", "")]
+    detail._is_staged = lambda _p: True
+    detail._completeness_full = [
+        {
+            "status": "incomplete",
+            "level": "required",
+            "rule_id": "title-presence",
+            "field": "title",
+            "requirement": "A title is required",
+        }
+    ]
+    report = _report_for(detail, "inventory.access")
+    detail._on_checks_finished(report)
+    composer = detail._response_composer
+    ids_before = list(composer.section_order())
+    text_before = composer.text()
+    assert ids_before
+
+    detail._on_checks_error("checks failed")
+    assert detail._report is report
+    assert list(composer.section_order()) == ids_before
+    assert composer.text() == text_before
+    assert "checks failed" in detail._status_widget.text()
+
+    detail._on_checks_cancelled()
+    assert detail._report is report
+    assert list(composer.section_order()) == ids_before
+    assert composer.text() == text_before
 
 
 def test_load_metadata_with_stub_worker(detail: Any, monkeypatch: Any) -> None:

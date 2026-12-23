@@ -116,14 +116,18 @@ def test_shortcut_chords_are_unique(win, qapp):
 
 
 def test_the_question_mark_chord_opens_the_map(win, qapp):
-    """? opens the map from the window, and only when nothing is being typed."""
-    from PySide6.QtGui import QKeyEvent
+    """? is a window shortcut, and it opens the map (dv-efdz).
 
-    win.keyPressEvent(
-        QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Question, Qt.KeyboardModifier.NoModifier)
-    )
+    The map used to rely on MainWindow.keyPressEvent, which a type-ahead
+    list (the Settings nav) swallowed before the key reached the window.
+    The chord is a WindowShortcut now; fired here through the shortcut
+    object exactly as the Ctrl+K test does, because the offscreen plugin
+    has no window manager to route a real key press.
+    """
+    entry = next(sc for sc in win._shortcuts if sc.key().toString() == "?")
+    entry.activated.emit()
     overlay = getattr(win, "_shortcuts_overlay", None)
-    assert overlay is not None, "the ? key must open the shortcut map"
+    assert overlay is not None, "the ? chord must open the shortcut map"
     overlay.close()
 
 

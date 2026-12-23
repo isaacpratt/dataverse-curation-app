@@ -145,7 +145,7 @@ def _highlighter() -> Any:
 def test_log_highlighter_treats_expected_lines_as_expected(win):
     highlighter = _highlighter()
     line = (
-        "[15:04:05] EXPECTED: GET https://demo.example/api/datasets/:persistentId/"
+        "[2026-12-18 | 15:04:05] EXPECTED: GET https://demo.example/api/datasets/:persistentId/"
         "versions/:draft → 401 (42 ms) — EXPECTED: this account may not read "
         'the draft version of this dataset — {"status":"ERROR"}'
     )
@@ -156,7 +156,7 @@ def test_raw_call_line_with_the_expected_context_is_muted(win):
     """The raw call line keeps the call and the status; only its tone changes."""
     highlighter = _highlighter()
     line = (
-        "[15:04:05] GET https://demo.example/api/datasets/:persistentId/versions/"
+        "[2026-12-18 | 15:04:05] GET https://demo.example/api/datasets/:persistentId/versions/"
         ":draft → 401 (42 ms) — EXPECTED: this account may not read the draft"
     )
     assert highlighter._severity(line) == "expected"
@@ -164,7 +164,7 @@ def test_raw_call_line_with_the_expected_context_is_muted(win):
 
 def test_log_highlighter_keeps_real_errors_red(win):
     highlighter = _highlighter()
-    line = "[15:04:05] ERROR: GET https://demo.example/api/search → 500 (12 ms)"
+    line = "[2026-12-18 | 15:04:05] ERROR: GET https://demo.example/api/search → 500 (12 ms)"
     assert highlighter._severity(line) == "error"
 
 
@@ -172,9 +172,16 @@ def test_an_error_line_that_mentions_expected_stays_an_error(win):
     """The server's words in a body never decide the app's verdict."""
     highlighter = _highlighter()
     line = (
-        "[15:04:05] ERROR: GET https://demo.example/api/search → 500 — "
+        "[2026-12-18 | 15:04:05] ERROR: GET https://demo.example/api/search → 500 — "
         "the response was not what we expected"
     )
+    assert highlighter._severity(line) == "error"
+
+
+def test_stamp_is_stripped_before_the_severity_word_is_read(win):
+    """The marker colours this line only once the stamp is stripped (dv-beoe)."""
+    highlighter = _highlighter()
+    line = "[2026-12-18 | 09:58:00] ERROR: GET https://demo.example/api/search → 200 (12 ms)"
     assert highlighter._severity(line) == "error"
 
 

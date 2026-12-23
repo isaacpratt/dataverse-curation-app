@@ -238,7 +238,8 @@ def test_sidebar_is_a_card_inside_a_spaced_host(qapp, tmp_path):
         card = view._side_card
         assert isinstance(card, QFrame)
         assert card.objectName() == "Card"
-        assert view._side_tabs.parent() is card
+        assert view._side_stack.parent() is card
+        assert view._sidebar_header_band.parent() is card
         host_lay = view._side_host.layout()
         assert host_lay.contentsMargins().left() > 0
         assert host_lay.contentsMargins().right() > 0
@@ -366,41 +367,88 @@ def test_log_highlighter_resolves_colours_from_live_roles(qapp, monkeypatch):
 # -- item 7: the theme switch -------------------------------------------------
 
 
-def test_settings_uses_one_light_dark_switch(win, monkeypatch):
+def test_settings_uses_a_segmented_light_dark_system_control(win, monkeypatch):
     from ui.settings_dialog import SettingsPane
-    from ui.widgets import ToggleSwitch
 
     monkeypatch.setattr(SettingsPane, "_apply_theme", lambda self: None)
     pane = win._ensure_settings()
-    # The toggle autosaves now (dv-l8wf): keep the real config.json out.
+    # Changing the control autosaves now (dv-l8wf): keep the real config.json out.
     monkeypatch.setattr(pane._config, "save", lambda *a, **k: None)
-    assert isinstance(pane.theme_toggle, ToggleSwitch)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
-    original = pane.theme_toggle.isChecked()
-    pane.theme_toggle.setChecked(not original)
-    assert pane._config.app.theme_mode in ("light", "dark")
-    # Toggling back autosaves the restore; nothing dirty is left behind.
-    pane.theme_toggle.setChecked(original)
+    original = pane._config.app.theme_mode
+    pane._theme_buttons["dark"].setChecked(True)
+    assert pane._config.app.theme_mode == "dark"
+    pane._theme_buttons["light"].setChecked(True)
+    assert pane._config.app.theme_mode == "light"
+    pane._theme_buttons["system"].setChecked(True)
+    assert pane._config.app.theme_mode == "auto"
+    # Restoring the original mode autosaves; nothing dirty is left behind.
+    pane._theme_buttons["system" if original == "auto" else original].setChecked(True)
     pane._flush_autosave()
     assert not pane.has_unsaved_changes()
 
 
-# -- item 8: no forced page scrollbar on General -----------------------------
+# -- item 8: settings scroll inside the card, not the page -------------------
 
 
-def test_settings_general_fits_without_a_page_scrollbar(win, qapp):
-    # The shared window is resized by geometry tests; fix a standard size so
-    # this measures the layout, not whatever the previous test left behind.
-    win.resize(1320, 900)
+def test_settings_tabs_scroll_inside_a_fixed_card(win, qapp):
+    """Each settings tab is a frameless scroll area; the card frame stays put.
+
+    dv-zif3: the card is a fixed frame in the window, so only the selected
+    tab's content scrolls, inside the card. The pane joins the stack
+    directly — there is no page-level scroll around the card anymore, and
+    the old per-page height sync (which forced a page scrollbar in dv-9a40
+    and clipped the Extensions table in dv-ub0) is gone.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame as _QFrame
+    from PySide6.QtWidgets import QScrollArea
+
+    win.resize(1320, 720)
     win._show_pane("settings")
-    for _ in range(10):
-        qapp.processEvents()
-    scroll = win._settings_page
-    assert scroll.verticalScrollBar().maximum() == 0, (
-        f"Settings forces a page scrollbar: viewport {scroll.viewport().height()}, "
-        f"pane {win._settings.sizeHint().height()}"
-    )
+    # The pane is the stack page itself: the main window no longer wraps it
+    # in an outer scroll (that wrapper's page-wide bar is what item 8 was
+    # about).
+    assert win._stack.currentWidget() is win._settings_page
+    assert win._settings_page is win._settings
+    card = win._settings._card
+    card_geo = card.geometry()
+    for page in ("connection", "libraries", "help", "about"):
+        win._settings.select_page(page)
+        for _ in range(10):
+            qapp.processEvents()
+        # Switching tabs never moves the card: a fixed frame (dv-zif3).
+        assert card.geometry() == card_geo, f"card moved on {page}"
+        scroll = win._settings._page_for(page)
+        assert isinstance(scroll, QScrollArea), f"{page} tab is not a scroll area"
+        assert scroll.frameShape() == _QFrame.Shape.NoFrame
+        assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        assert scroll.objectName() in (
+            "ConnectionScroll",
+            "LibrariesScroll",
+            "HelpScroll",
+            "AboutScroll",
+        )
+
+
+def test_settings_pane_hint_is_page_invariant(win, qapp):
+    """Opening Settings never re-lays-out the window for the tallest tab.
+
+    The old sizeHint chased the current page (dv-9a40). With per-tab scroll
+    areas the pane reports one hint regardless of the selected tab, so
+    switching tabs inside Settings cannot change the pane's share of the
+    window.
+    """
+    win._show_pane("settings")
+    hints = set()
+    for page in ("connection", "libraries", "help", "about"):
+        win._settings.select_page(page)
+        for _ in range(5):
+            qapp.processEvents()
+        hints.add(win._settings.sizeHint().height())
+    assert len(hints) == 1, hints
 
 
 # -- 2026-12-02 UI polish batch ------------------------------------------------
@@ -462,18 +510,68 @@ def test_scrollbar_lane_follows_the_surface_behind_it():
             assert "QScrollArea#X QScrollBar:horizontal" in sheet
 
 
-def test_sidebar_tab_strip_has_the_nav_bar_height_and_button_face(qapp, tmp_path):
-    """The sidebar header is 48px and its tabs wear the standard button face (dv-w89n)."""
+def test_pane_page_wrap_keeps_page_background_and_lane(qapp):
+    """PanePageScroll carries the page rule and the lane in one sheet (dv-f5yx).
+
+    ``MainWindow._wrap_pane_page`` used to call ``set_sheet`` twice
+    (page_background, then scrollbar_surface); the second sheet replaced
+    the first, so the Settings pane's scroll viewport never got the page
+    background rule.
+    """
+    from PySide6.QtWidgets import QWidget
+
+    from ui.main_window import MainWindow
+    from ui.theme import role
+
+    scroll = MainWindow._wrap_pane_page(QWidget())
+    try:
+        sheet = scroll.styleSheet()
+        page = role("SURFACE_PAGE")
+        assert f"QScrollArea {{ background: {page};" in sheet, sheet
+        assert (
+            f"QScrollArea#PanePageScroll QScrollBar:vertical {{ background: {page}; }}" in sheet
+        ), sheet
+    finally:
+        scroll.deleteLater()
+
+
+def test_sidebar_header_band_matches_the_response_sidebar_header(qapp, tmp_path):
+    """Both sidebar headers are the one kit-default card header (dv-j4z1, dv-ckli).
+
+    Same builder (`make_card_top_bar`), no view re-dressing (dv-gs3c): the
+    computed values match by construction - stylesheet (resolved palette),
+    contents margins and spacing. Heights follow each header's standard
+    button: the dataset toggle/tabs are md (36px, dv-ckli), the Response
+    collapse stays sm (32px).
+    """
+    from PySide6.QtWidgets import QFrame
+
     from ui.theme import RADIUS_LG, button_qss, global_qss
 
     view = _view(qapp, tmp_path)
     try:
-        tab_bar = view._side_tabs.tabBar()
-        assert tab_bar is not None
-        assert tab_bar.height() == 48, tab_bar.height()
+        band = view._sidebar_header_band
+        resp_top = view._response_composer._sidebar_card.findChild(QFrame, "CardTopBar")
+        assert resp_top is not None
+        assert band.styleSheet() == resp_top.styleSheet(), (
+            band.styleSheet(),
+            resp_top.styleSheet(),
+        )
+        margins = band.layout().contentsMargins()
+        resp_margins = resp_top.layout().contentsMargins()
+        assert margins == resp_margins, (margins, resp_margins)
+        assert band.layout().spacing() == resp_top.layout().spacing() == 12
+        # Band heights are margins + their standard button + the edge:
+        # dataset 12+36+12+1=61, response 12+32+12+1=57.
+        assert band.height() == 61, band.height()
+        assert resp_top.sizeHint().height() == 57, resp_top.sizeHint().height()
+        dataset_toggle = view._sidebar_toggle_btn
+        response_toggle = view._response_composer._recommendations_collapse_btn
+        assert (dataset_toggle.width(), dataset_toggle.height()) == (36, 36)
+        assert (response_toggle.width(), response_toggle.height()) == (32, 32)
+        # The tab buttons live in the band and wear the standard face.
+        assert band.isAncestorOf(view._side_tab_bar)
         sheet = global_qss("light")
-        # The tab buttons carry the standard button face, not the
-        # transparent/padding-only rule.
         standard = button_qss("secondary", selector="QTabBar::tab", theme="light")
         assert standard in sheet
         start = sheet.find("QTabBar::tab {")
@@ -526,69 +624,319 @@ def test_focus_ring_is_drawn_inside_the_control_edge():
         assert ":focus {{" not in local
 
 
-def test_sidebar_close_control_rides_in_the_tab_corner(qapp, tmp_path):
-    """The toggle is pinned in the rail band in both states (dv-2kty).
+def test_sidebar_toggle_moves_between_sidebar_and_checks_headers(qapp, tmp_path):
+    """Open: toggle in the sidebar header band. Closed: Dataset checks header (dv-j4z1).
 
-    The tab-corner placement clipped: the 50x36 md button overflowed its
-    32px corner and overlapped the last tab below ~340px of sidebar
-    width, so it read as vanished (dv-0doy's report, still live). One
-    fixed 32px icon button in the pinned rail band, toggled by click.
+    The rail-pinned placement (dv-2kty) is gone: no rail toggle host, the
+    rail carries no toggle, and the one 32px button is reparented between
+    the sidebar band (beside the tab buttons) and the right end of the
+    Dataset checks card header. Clicking each placement round-trips.
     """
-    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame
+
+    def _pump() -> None:
+        for _ in range(6):
+            qapp.processEvents()
 
     view = _view(qapp, tmp_path)
     try:
-        view.resize(1100, 800)
-        for _ in range(6):
-            qapp.processEvents()
+        view.resize(1400, 800)
+        _pump()
         btn = view._sidebar_toggle_btn
-        # No corner widget competes with the tabs any more.
-        assert view._side_tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
-        for collapsed in (False, True):
-            view._sidebar_user_collapsed = collapsed
-            view._sync_sidebar()
-            for _ in range(4):
-                qapp.processEvents()
-            assert btn.parentWidget() is view._rail_toggle_host
-            assert btn.isVisible()
-            assert (btn.width(), btn.height()) == (32, 32), (btn.width(), btn.height())
-            # Fully inside the pinned band, never inside the scrolling column.
-            assert not view._scroll.isAncestorOf(view._rail_toggle_host)
-            band = view._rail
-            centre = btn.mapTo(band, btn.rect().center())
-            assert band.rect().contains(centre), (band.rect(), centre)
-        # Clicking toggles the fold in both directions.
+        band = view._sidebar_header_band
+        meta_top = view._meta_card.findChild(QFrame, "CardTopBar")
+        assert meta_top is not None
+        assert not hasattr(view, "_rail_toggle_host"), "the rail toggle host is gone"
+        assert not view._rail.isAncestorOf(btn)
+
+        # Open: in the sidebar header band, right of the tab buttons.
         view._sidebar_user_collapsed = False
         view._sync_sidebar()
+        _pump()
+        assert btn.parentWidget() is band
+        assert band.isAncestorOf(view._side_tab_bar)
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (36, 36)
+        assert btn.x() >= view._side_tab_bar.x() + view._side_tab_bar.width()
+        assert band.width() - (btn.x() + btn.width()) == 16, "band right inset"
+        assert not meta_top.isAncestorOf(btn)
+
+        # Click the band placement: folds, and the same button reappears
+        # at the right end of the Dataset checks header.
         btn.click()
-        for _ in range(4):
+        _pump()
+        assert view._sidebar_collapsed is True
+        assert btn.parentWidget() is meta_top
+        assert meta_top.isAncestorOf(view._load_meta_btn)
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (36, 36)
+        assert btn.x() > view._load_meta_btn.x(), "toggle sits after the header tools"
+        assert meta_top.width() - (btn.x() + btn.width()) == 16, "checks-header right inset"
+        assert not band.isAncestorOf(btn)
+
+        # Click the checks-header placement: unfolds back into the band.
+        btn.click()
+        _pump()
+        assert view._sidebar_collapsed is False
+        assert btn.parentWidget() is band
+        assert btn.isVisible()
+        assert not meta_top.isAncestorOf(btn)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_header_composes_at_the_280px_minimum(qapp, tmp_path):
+    """At 280px the tabs scroll at full hint width; the toggle stays whole (dv-ckli).
+
+    Defined minimum behaviour: labels never elide — each tab keeps its
+    full size-hint width and the tab bar's scroll buttons appear; the
+    toggle sits outside the tab bar, fully visible with its 16px inset,
+    and clicking it folds (then the checks-header placement reopens).
+    """
+    from PySide6.QtWidgets import QToolButton
+
+    def _pump() -> None:
+        for _ in range(8):
             qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view._sidebar_user_collapsed = False
+        view.resize(1400, 800)
+        _pump()
+        # 304 = 280 (the sidebar minimum) + the host's 12px air each side.
+        view._side_host.setFixedWidth(304)
+        _pump()
+        assert view._side_scroll.width() == 280, view._side_scroll.width()
+        assert view._side_card.width() == 280
+        band = view._sidebar_header_band
+        btn = view._sidebar_toggle_btn
+        tab_bar = view._side_tab_bar
+        assert btn.parentWidget() is band
+        assert btn.isVisible()
+        assert (btn.width(), btn.height()) == (36, 36)
+        assert btn.x() >= 0
+        assert btn.x() + btn.width() <= band.width()
+        assert band.width() - (btn.x() + btn.width()) == 16
+        # The tab bar (its painted, clipped rect) never reaches the toggle.
+        assert tab_bar.x() + tab_bar.width() <= btn.x()
+        assert tab_bar.x() + tab_bar.width() + 12 == btn.x(), "band spacing"
+        # Full hints, no elision; scroll buttons carry the overflow.
+        for i in range(tab_bar.count()):
+            assert tab_bar.tabRect(i).width() == tab_bar.tabSizeHint(i).width(), i
+        assert any(w.isVisible() for w in tab_bar.findChildren(QToolButton)), "scroll buttons"
+        # Fully visible means clickable at the minimum width.
+        btn.click()
+        _pump()
         assert view._sidebar_collapsed is True
         btn.click()
-        for _ in range(4):
-            qapp.processEvents()
+        _pump()
         assert view._sidebar_collapsed is False
+        assert btn.parentWidget() is band
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_buttons_share_standard_height_and_full_labels(qapp, tmp_path):
+    """Toggle and tab faces are both the md standard height; labels fit (dv-ckli 1-2)."""
+    from ui.theme import role
+    from ui.widgets import BUTTON_HEIGHTS
+
+    def _pump() -> None:
+        for _ in range(8):
+            qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        tab_bar = view._side_tab_bar
+        btn = view._sidebar_toggle_btn
+        standard = BUTTON_HEIGHTS["md"]
+        assert btn.height() == standard == 36
+        for i in range(tab_bar.count()):
+            assert tab_bar.tabRect(i).height() == standard, i
+            # The painted face is exactly the standard height (border rows).
+            assert tab_bar.tabRect(i).width() >= tab_bar.tabSizeHint(i).width(), i
+        img = tab_bar.grab().toImage()
+        border = role("BORDER_CONTROL", "light").lower()
+        rect = tab_bar.tabRect(1)
+        cx = (rect.x() + rect.right()) // 2
+        rows = [y for y in range(img.height()) if img.pixelColor(cx, y).name().lower() == border]
+        assert rows[-1] - rows[0] + 1 == standard, rows  # top..bottom border rows span the face
+        # Full labels, not "Version ...": every tab text fits its rect with
+        # the face padding (10px a side) and border (1px a side) to spare.
+        for i in range(tab_bar.count()):
+            text_w = tab_bar.fontMetrics().horizontalAdvance(tab_bar.tabText(i))
+            assert text_w <= tab_bar.tabRect(i).width() - 22, i
+        # At a narrower real width (1200px window) the tabs scroll at full
+        # hint width instead of eliding (defined behaviour, dv-ckli 2).
+        view.resize(1200, 800)
+        _pump()
+        for i in range(tab_bar.count()):
+            assert tab_bar.tabRect(i).width() == tab_bar.tabSizeHint(i).width(), i
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_header_no_bleed_no_underline_and_pale(qapp, tmp_path):
+    """Rendered pixels: pale header, no bleed between/right of tabs, no underline (dv-ckli 3-5).
+
+    The header wears the kit's default pale face now (no view re-dressing,
+    dv-gs3c), so the dark repaint is asserted live in the Log header test,
+    which runs the same ``_reapply_card`` path; switching the app theme here
+    would pollute xdist workers.
+    """
+    from ui.theme import role
+
+    def _pump() -> None:
+        for _ in range(10):
+            qapp.processEvents()
+
+    def _px(widget: Any, x: int, y: int) -> str:
+        return str(widget.grab().toImage().pixelColor(x, y).name()).lower()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        band = view._sidebar_header_band
+        tab_bar = view._side_tab_bar
+        mid = band.height() // 2
+        page_light = role("SURFACE_PAGE", "light").lower()
+        # The band itself is the pale page surface (left inset area), light…
+        assert _px(band, 8, mid) == page_light
+        # …and no band colour between the faces or right of the last tab:
+        # faces are contiguous and fill the tab bar at this width.
+        img = band.grab().toImage()
+        for i in range(tab_bar.count() - 1):
+            x_between = tab_bar.x() + tab_bar.tabRect(i).right()
+            assert img.pixelColor(x_between, mid).name().lower() != page_light, i
+        assert tab_bar.tabRect(tab_bar.count() - 1).right() == tab_bar.width() - 1
+        # No bottom highlight on the selected tab: its bottom border row is
+        # the standard control edge, not the accent.
+        timg = tab_bar.grab().toImage()
+        sel = tab_bar.tabRect(tab_bar.currentIndex())
+        cx = (sel.x() + sel.right()) // 2
+        bottom = timg.pixelColor(cx, sel.bottom()).name().lower()
+        assert bottom == role("BORDER_CONTROL", "light").lower(), bottom
+        assert bottom != role("ACCENT_PRIMARY", "light").lower()
+        # The Response sidebar header renders the same pale face (light pixels)…
+        resp_top = view._response_composer._sidebar_card.findChild(type(band), "CardTopBar")
+        assert resp_top is not None
+        view._show_response_page()
+        _pump()
+        assert _px(resp_top, 8, resp_top.height() // 2) == page_light
+        # …and neither header carries a view-registered "band" spec: the
+        # kit's own repaint (``_reapply_card``) owns the face in both themes.
+        from ui import theme as _theme
+
+        for top in (band, resp_top):
+            specs = getattr(top, _theme.RETHEME_ATTR, None) or []
+            assert not any(
+                isinstance(s, tuple) and len(s) == 3 and s[0] == "band" for s in specs
+            ), specs
+    finally:
+        view.close()
+        view.deleteLater()
+
+
+def test_sidebar_container_single_outline_filled_corners(qapp, tmp_path):
+    """One outline line on sides/bottom; corners filled to the arc (dv-ckli 6)."""
+    from ui.theme import role
+
+    def _pump() -> None:
+        for _ in range(8):
+            qapp.processEvents()
+
+    view = _view(qapp, tmp_path)
+    try:
+        view.resize(1400, 800)
+        _pump()
+        img = view._side_card.grab().toImage()
+        w, h = img.width(), img.height()
+        border = role("BORDER_SUBTLE", "light").lower()
+
+        def _border_xs(y: int) -> list[int]:
+            return [x for x in range(w) if img.pixelColor(x, y).name().lower() == border]
+
+        # Panel row: exactly the host card's two side lines, nothing doubled.
+        y = view._sidebar_header_band.height() + 40
+        assert _border_xs(y) == [0, w - 1], _border_xs(y)[:6]
+        # Bottom edge: one line at the last row, fill above it.
+        xmid = w // 2
+        assert img.pixelColor(xmid, h - 1).name().lower() == border
+        assert img.pixelColor(xmid, h - 2).name().lower() != border
+        # Corners filled inside the arc (card face), no second curve/notch:
+        # samples inside each corner (clear of the shadow fringe) are card.
+        card_bg = role("SURFACE_CARD", "light").lower()
+        for x, y in ((8, h - 5), (12, h - 3), (w - 9, h - 5), (w - 13, h - 3)):
+            assert img.pixelColor(x, y).name().lower() == card_bg, (x, y)
+        # Band/panel junction: one seam row — the kit default header's
+        # SURFACE_SUBTLE bottom hairline (dv-gs3c), not a doubled edge.
+        band_edge = role("SURFACE_SUBTLE", "light").lower()
+        col = [img.pixelColor(xmid, yy).name().lower() for yy in range(h)]
+        band_bottom = view._sidebar_header_band.y() + view._sidebar_header_band.height() - 1
+        junction = list(range(band_bottom - 3, band_bottom + 4))
+        assert [yy for yy in junction if col[yy] == band_edge] == [band_bottom]
     finally:
         view.close()
         view.deleteLater()
 
 
 def test_sidebar_toggle_hides_on_the_response_page(qapp, tmp_path):
-    """The rail toggle folds the hidden Review sidebar on Response: hide it."""
+    """No dataset toggle on Response (dv-j4z1 rework of the dv-kez0(e) check).
+
+    The dataset toggle folds the Review sidebar, which the Response page
+    hides, so it must be invisible there in both fold states — but the
+    Response page keeps its own sidebar collapse control. Returning to
+    Review restores the dataset toggle in the placement its fold state
+    dictates (band when open, checks header when closed).
+    """
+    from PySide6.QtWidgets import QFrame
+
+    def _pump() -> None:
+        for _ in range(6):
+            qapp.processEvents()
+
     view = _view(qapp, tmp_path)
     try:
         btn = view._sidebar_toggle_btn
-        assert btn.isVisible(), "toggle visible on the Review page"
+        band = view._sidebar_header_band
+        meta_top = view._meta_card.findChild(QFrame, "CardTopBar")
+        assert btn.isVisible(), "open toggle visible in the band on Review"
+        assert btn.parentWidget() is band, "open toggle in the band on Review"
+
         view._show_response_page()
-        for _ in range(4):
-            qapp.processEvents()
-        assert not btn.isVisible(), "toggle must hide while _in_response"
+        _pump()
+        assert not btn.isVisible(), "dataset toggle must hide while _in_response"
+        assert view._response_composer._recommendations_collapse_btn.isVisible(), (
+            "the Response sidebar keeps its own collapse control"
+        )
         view._sync_sidebar()
         assert not btn.isVisible(), "a resize sync must not resurrect it on Response"
+
         view._show_review_page()
-        for _ in range(4):
-            qapp.processEvents()
-        assert btn.isVisible(), "toggle returns on the Review page"
+        _pump()
+        assert btn.isVisible(), "open toggle returns on Review"
+        assert btn.parentWidget() is band, "open toggle returns to the band"
+
+        # Closed state: same hiding, and back in the checks header.
+        view._sidebar_user_collapsed = True
+        view._sync_sidebar()
+        _pump()
+        assert btn.parentWidget() is meta_top
+        assert btn.isVisible()
+        view._show_response_page()
+        _pump()
+        assert not btn.isVisible(), "closed toggle must also hide on Response"
+        view._show_review_page()
+        _pump()
+        assert btn.isVisible(), "closed toggle returns on Review"
+        assert btn.parentWidget() is meta_top, "closed toggle returns to the Dataset checks header"
     finally:
         view.close()
         view.deleteLater()
@@ -616,8 +964,8 @@ def test_log_page_is_a_standard_card(qapp):
         page.deleteLater()
 
 
-def test_log_card_header_wears_the_shared_tint(qapp):
-    """The Log card header band wears the shared tint (dv-q4lc)."""
+def test_log_card_header_wears_the_shared_pale(qapp):
+    """The Log card header is the kit-default pale band, live-repainted (dv-q4lc, dv-gs3c)."""
     from PySide6.QtWidgets import QFrame
 
     from ui import theme
@@ -629,11 +977,13 @@ def test_log_card_header_wears_the_shared_tint(qapp):
         top = page._card.findChild(QFrame, "CardTopBar")
         assert top is not None
         sheet = top.styleSheet()
-        assert role("SURFACE_TINT") in sheet, sheet
+        assert role("SURFACE_PAGE") in sheet, sheet
         assert "border-bottom: 1px solid" in sheet, sheet
-        # The band override is registered for a live theme switch.
+        # The header is not re-dressed by the view: no "band" spec of its own.
         specs = getattr(top, theme.RETHEME_ATTR, None) or []
-        assert any(s[0] == "band" for s in specs), specs
+        assert not any(isinstance(s, tuple) and len(s) == 3 and s[0] == "band" for s in specs), (
+            specs
+        )
         page.show()
         for _ in range(5):
             qapp.processEvents()
@@ -643,8 +993,8 @@ def test_log_card_header_wears_the_shared_tint(qapp):
             theme.apply_theme(qapp, "dark", retheme=True)
             for _ in range(5):
                 qapp.processEvents()
-            dark_surface = role("SURFACE_TINT", "dark")
-            dark_border = role("BORDER_SUBTLE", "dark")
+            dark_surface = role("SURFACE_PAGE", "dark")
+            dark_border = role("SURFACE_SUBTLE", "dark")
             assert dark_surface in top.styleSheet(), top.styleSheet()
             assert f"border-bottom: 1px solid {dark_border}" in top.styleSheet(), top.styleSheet()
         finally:
@@ -661,7 +1011,7 @@ def test_settings_has_an_autosave_status_line_not_a_save_footer(qapp, tmp_path, 
     from ui.settings_dialog import SettingsPane
     from ui.widgets import PaneFooter
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)

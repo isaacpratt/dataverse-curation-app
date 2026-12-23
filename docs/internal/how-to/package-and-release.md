@@ -54,20 +54,29 @@ Build the Windows artefacts, verify them locally, then publish from CI. For the 
 
 5. Confirm the release version. `__version__` in `engine/__init__.py` (for example `"0.2.0"`) was set before step 1 and committed; the wheel metadata, About pane, and updater read this literal, and the release job refuses a tag that disagrees with it. Locally packed artefacts are for verification only — CI rebuilds from the tagged source.
 
-6. Release by tag push:
+6. Promote the changelog:
+
+   Rename the `## [Unreleased]` heading to the release version with its
+   date, for example `## [0.2.0] - 2026-12-16`, in `CHANGELOG.md`, and
+   commit that change. The release workflow extracts the release notes
+   from that version's section (tools/build/extract_release_notes.py);
+   a missing or empty section fails the release before anything is
+   published.
+
+7. Release by tag push:
 
    ```powershell
    git tag v0.2.0
    git push origin v0.2.0
    ```
 
-   The workflow runs the full gate, checks the tag against `engine.__version__`, builds, packs, and publishes. `vpk` uploads the setup executable, the portable zip, the packages, and the feed as a draft; the workflow then attaches `SHA256SUMS.txt` and publishes that draft. Nothing is publicly visible until every asset is attached.
+   The workflow runs the full gate, checks the tag against `engine.__version__`, builds, packs, and publishes. `vpk` uploads the setup executable, the portable zip, the packages, and the feed as a draft; the workflow then attaches `SHA256SUMS.txt`, sets the release body from the version's `CHANGELOG.md` section (step 6), and publishes that draft. Nothing is publicly visible until every asset is attached.
 
-7. Choose the channel with the tag. A plain `v0.2.0` publishes the stable `win` channel. A prerelease tag such as `v0.2.0-rc.1` or `v0.2.0-beta.1` packs the `win-beta` channel and publishes a pre-release; its assets and feed are named separately so prereleases never reach the stable updater.
+8. Choose the channel with the tag. A plain `v0.2.0` publishes the stable `win` channel. A prerelease tag such as `v0.2.0-rc.1` or `v0.2.0-beta.1` packs the `win-beta` channel and publishes a pre-release; its assets and feed are named separately so prereleases never reach the stable updater.
 
-8. Or dispatch the release instead: in GitHub, open Actions → Release → Run workflow and supply the version (for example `0.2.0`). It reuses an existing tag when present, so a failed release can be re-run without creating a second tag.
+9. Or dispatch the release instead: in GitHub, open Actions → Release → Run workflow and supply the version (for example `0.2.0`). It reuses an existing tag when present, so a failed release can be re-run without creating a second tag.
 
-9. Yank a bad release by deleting its GitHub release (and, when appropriate, its tag). Installed copies stop seeing that version as an update once the feed regenerates; users reinstall the previous Setup executable from the release page. An aborted publish leaves a draft release, never a half-published one.
+10. Yank a bad release by deleting its GitHub release (and, when appropriate, its tag). Installed copies stop seeing that version as an update once the feed regenerates; users reinstall the previous Setup executable from the release page. An aborted publish leaves a draft release, never a half-published one.
 
 ## Signing
 

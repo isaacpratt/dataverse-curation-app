@@ -1,7 +1,9 @@
 """Contract: one type scale, owned by the theme.
 
-Every text size in the app comes from the theme's four-step scale
-(``FONT_HEADLINE`` / ``FONT_TITLE`` / ``FONT_BODY`` / ``FONT_SMALL``).
+Every text size in the app comes from the theme's scale
+(``FONT_HEADLINE`` / ``FONT_DIALOG_TITLE`` / ``FONT_TITLE`` / ``FONT_BODY`` /
+``FONT_SMALL``), plus the two purpose-specific steps that sit between them
+(``FONT_NAV`` for the Settings nav, ``FONT_DIALOG_TITLE`` for modals).
 Two ways to honour that:
 
 * a label wears a **token** (its object name is the token: ``HeadlineLG``,
@@ -29,7 +31,9 @@ from PySide6.QtWidgets import QLabel
 
 from ui.theme import (
     FONT_BODY,
+    FONT_DIALOG_TITLE,
     FONT_HEADLINE,
+    FONT_NAV,
     FONT_SMALL,
     FONT_TITLE,
     global_qss,
@@ -57,6 +61,7 @@ TOKEN_SIZES = {
     "HeadlineLG": FONT_HEADLINE,
     "HeadlineMD": FONT_TITLE,
     "CardTitle": FONT_TITLE,
+    "DialogTitle": FONT_DIALOG_TITLE,
     "BodyMD": FONT_BODY,
     "BodySM": FONT_BODY,
     "CaptionSM": FONT_BODY,
@@ -69,16 +74,27 @@ TOKEN_SIZES = {
 
 
 def test_the_scale_is_a_scale():
-    """Four distinct ordered sizes, with a 12px floor for the smallest text."""
+    """Seven distinct ordered sizes, with a 12px floor for the smallest text."""
     sizes = [
         FONT_SMALL,
         FONT_BODY,
+        FONT_NAV,
         FONT_TITLE,
+        FONT_DIALOG_TITLE,
         FONT_HEADLINE,
     ]
     assert sizes == sorted(sizes), sizes
     assert len(set(sizes)) == len(sizes), f"two steps share a size: {sizes}"
     assert sizes[0] >= 12, f"the smallest text is below the floor: {sizes}"
+    assert sizes[1] == 13, sizes
+    # The dialog title deliberately sits between FONT_TITLE and FONT_HEADLINE:
+    # a modal reads as a step above a card, at a size that still fits a
+    # narrow surface. It is the only interleaved step in the ladder.
+    assert FONT_TITLE < FONT_DIALOG_TITLE < FONT_HEADLINE, (
+        FONT_TITLE,
+        FONT_DIALOG_TITLE,
+        FONT_HEADLINE,
+    )
 
 
 def test_every_label_token_is_defined():

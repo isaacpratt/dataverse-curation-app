@@ -27,7 +27,7 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QFrame,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +38,7 @@ from ui.i18n import t
 from ui.theme import role
 from ui.widgets import (
     SEARCH_DEBOUNCE_MS,
+    TimerOwnerMixin,
     make_action_button,
     make_card,
     make_plain_text_view,
@@ -49,7 +50,7 @@ from ui.widgets import (
 )
 
 
-class LogPage(QWidget):
+class LogPage(TimerOwnerMixin, QWidget):
     """Full-page log view — lives in the main stack alongside dashboard/detail."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -71,18 +72,8 @@ class LogPage(QWidget):
         self._card = card
         # The card title keeps the one HeadlineLG token for this page.
         card_title.setObjectName("HeadlineLG")
-        # The card header band wears the shared tint, not a raw hex,
-        # and stays in step with a live theme switch (dv-q4lc).
-        top = card.findChild(QFrame, "CardTopBar")
-        if top is not None:
-            set_sheet(
-                top,
-                "band",
-                "SURFACE_TINT",
-                "BORDER_SUBTLE",
-                selector="QFrame#CardTopBar",
-                edge="bottom",
-            )
+        # The header keeps the kit's default pale CardTopBar face (dv-gs3c):
+        # no view re-dressing, so every card header wears the same surface.
         # Severity legend: one QLabel with rich-text spans, one colour
         # per severity (dv-fzwl). Ordinary text, not badges (dv-wp1):
         # colour is the only decoration - no uppercase, tracking, weight
@@ -122,6 +113,16 @@ class LogPage(QWidget):
         refresh_btn.setAccessibleName(t("log.refresh_a11y"))
         refresh_btn.clicked.connect(self._refresh)
         header.addWidget(refresh_btn)
+        self._copy_log_btn = make_action_button(t("log.copy"), kind="secondary")
+        self._copy_log_btn.setToolTip(t("log.copy_tip"))
+        self._copy_log_btn.setAccessibleName(t("log.copy"))
+        self._copy_log_btn.clicked.connect(self._copy_log)
+        header.addWidget(self._copy_log_btn)
+        self._bundle_btn = make_action_button(t("help.support_bundle"), kind="secondary")
+        self._bundle_btn.setToolTip(t("help.support_bundle_tip"))
+        self._bundle_btn.setAccessibleName(t("help.support_bundle"))
+        self._bundle_btn.clicked.connect(self._copy_support_bundle)
+        header.addWidget(self._bundle_btn)
 
         # The log body: the kit's read-only plain-text view (mono face, the
         # standard input chrome) - the highlighter paints the tokens.
@@ -232,6 +233,38 @@ class LogPage(QWidget):
         else:
             self._refresh()
 
+    def _flash_button(self, button: QPushButton, original: str) -> None:
+        button.setText(t("help.support_copied"))
+        self._owned_timer(1500, lambda: button.setText(original))
+
+    def _copy_log(self) -> None:
+        """Copy the whole (redacted) log buffer, not just the filtered view."""
+        from PySide6.QtGui import QGuiApplication
+
+        try:
+            QGuiApplication.clipboard().setText("\n".join(applog.lines()))
+            self._flash_button(self._copy_log_btn, t("log.copy"))
+        except Exception:
+            pass
+
+    def _copy_support_bundle(self) -> None:
+        """Copy the same bundle the Help/About buttons build, rebuilt live."""
+        from PySide6.QtGui import QGuiApplication
+
+        try:
+            from ui.support_bundle import build_support_bundle
+
+            bundle = build_support_bundle(None)
+        except Exception:
+            bundle = ""
+        if not bundle:
+            return
+        try:
+            QGuiApplication.clipboard().setText(bundle)
+            self._flash_button(self._bundle_btn, t("help.support_bundle"))
+        except Exception:
+            pass
+
     def _clear(self) -> None:
         applog.clear()
         self._refresh()
@@ -322,7 +355,12 @@ class LogHighlighter(QSyntaxHighlighter):
         import re
 
         self._regex = re
-        self._re_time = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?")
+        # The app's stamp is bracketed "[YYYY-MM-DD | hh:mm:ss]" (dv-beoe);
+        # a bare ISO timestamp at line start is still muted for compat.
+        self._re_time = re.compile(
+            r"^(?:\[\d{4}-\d{2}-\d{2} \| \d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]"
+            r"|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)"
+        )
         self._re_level = re.compile(r"\b(CRITICAL|ERROR|WARN(?:ING)?|INFO|DEBUG|TRACE|EXPECTED)\b")
         # The severity word the app wrote for this line, right after the
         # timestamp. A server body carries its own words (Dataverse says

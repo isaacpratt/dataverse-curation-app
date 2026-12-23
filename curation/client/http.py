@@ -7,6 +7,8 @@ here one hop at a time and the key is dropped as soon as the origin changes.
 """
 
 import random
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -16,6 +18,8 @@ import requests
 
 from curation.client.constants import (
     _MAX_RETRY_AFTER,
+    _RETRY_BACKOFF_BASE_SECONDS,
+    _RETRY_BACKOFF_CAP_SECONDS,
     _RETRYABLE_STATUS,
 )
 
@@ -69,15 +73,63 @@ def _retry_after_seconds(value: str | None) -> float | None:
 
 
 def _backoff_seconds(attempt: int) -> float:
-    """Fallback backoff for attempt N (0-based): linear with ±20% jitter."""
-    return 1.5 * (attempt + 1) * random.uniform(0.8, 1.2)
+    """Fallback backoff for attempt N (0-based): exponential with ±20% jitter.
+
+    Nominal waits double per retry (3s, then 6s with the current constants),
+    capped so a later attempt can never stall indefinitely. With only three
+    attempts the cap is a guard for the formula, not a wait a curator sees.
+    """
+    nominal = _RETRY_BACKOFF_BASE_SECONDS * (2**attempt)
+    wait: float = nominal * random.uniform(0.8, 1.2)
+    return min(_RETRY_BACKOFF_CAP_SECONDS, wait)
+
+
+def _sleep_for_retry(seconds: float) -> None:
+    """Wait between retry attempts.
+
+    The one place retry pauses sleep: production calls :func:`time.sleep`
+    through here, and tests monkeypatch this name (on the client/downloads
+    modules that imported it) to record delays without real sleeps.
+    """
+    time.sleep(seconds)
+
+
+def _drop_pooled_connections(session: Any) -> None:
+    """Close the session's pooled connections so a retry gets a fresh socket.
+
+    A connection reset (WinError 10054) usually means the server or a proxy
+    closed an idle keep-alive connection the pool still held. Dropping the
+    pools before the next attempt guarantees the retry does not reuse it.
+    Best-effort: fake sessions without adapters, and any pool error, are
+    silently ignored — the retry itself reports a real failure.
+    """
+    try:
+        adapters = getattr(session, "adapters", None)
+        if not adapters:
+            return
+        values = adapters.values() if hasattr(adapters, "values") else adapters
+        seen: set[int] = set()
+        for adapter in values:
+            # One adapter mounted for both schemes must only be cleared once.
+            if id(adapter) in seen:
+                continue
+            seen.add(id(adapter))
+            poolmanager = getattr(adapter, "poolmanager", None)
+            clear = getattr(poolmanager, "clear", None) if poolmanager is not None else None
+            if callable(clear):
+                try:
+                    clear()
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 def _retry_wait(exc: requests.HTTPError, attempt: int) -> float | None:
     """Seconds to wait before retrying a retryable HTTP error, else None.
 
     A usable Retry-After wins (numeric seconds or HTTP-date); otherwise the
-    fallback is the jittered linear backoff. The result is clamped so a bad
+    fallback is the jittered exponential backoff. The result is clamped so a bad
     header cannot stall a curator's request indefinitely.
     """
     resp = getattr(exc, "response", None)
@@ -161,7 +213,7 @@ def _request_following_redirects(
     next_json = json
     response: requests.Response | None = None
     for _ in range(_MAX_REDIRECTS + 1):
-        send = getattr(session, next_method.lower())
+        send: Callable[..., requests.Response] = getattr(session, next_method.lower())
         kwargs: dict[str, Any] = {
             "params": next_params,
             "headers": request_headers,

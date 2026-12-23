@@ -1,177 +1,93 @@
 """The Response composer: finding cards beside one editable letter.
 
-The two columns are built from real widgets - a ``ResponseRow`` per included
-paragraph, a ``FindingCard`` per finding - so a switch, a reorder or a reset
-is a layout change rather than a rewrite of one rich-text document. The
-connector lines are painted by a mouse-transparent overlay above both
-columns, never embedded in the text. The pieces themselves live in
-``ui/dataset/response_findings.py``; this module owns the arrangement and
-the interaction between them.
+The letter is one text surface (``ui/dataset/response_letter.py``): a single
+document holding the header, every included section and the footer under one
+outline, with section ranges keyed by id - so selection runs across section
+boundaries while edits still map back per section. The right column is one
+``FindingCard`` per finding. Connector lines are painted by a mouse-transparent
+overlay (``response_arrows.py``) above both columns, never embedded in the
+text. The pieces themselves live in ``ui/dataset/response_findings.py``; this
+module owns the arrangement and the interaction between them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import (
-    QColor,
-    QPainter,
-    QPainterPath,
-    QPaintEvent,
-    QPen,
-    QPolygonF,
+    QKeyEvent,
     QResizeEvent,
     QShowEvent,
+    QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from curation.response_draft import render_parts, render_response
+from ui.dataset.response_anchor import (
+    anchor_point_y,
+    capture_anchor,
+    doc_pos_y,
+    layout_signature,
+    restore_anchor,
+)
+from ui.dataset.response_arrows import ArrowOverlay
 from ui.dataset.response_findings import (
     CATEGORIES,
-    AutoText,
     FindingCard,
-    ResponseRow,
     section_category,
     section_default,
     section_text,
 )
+from ui.dataset.response_letter import LetterEditor
 from ui.i18n import t
-from ui.theme import FONT_SMALL, role
+from ui.theme import FONT_SMALL
 from ui.widgets import (
     TimerOwnerMixin,
     ToggleSwitch,
+    add_card_footer,
     add_info_tip,
     make_action_button,
     make_badge,
     make_caption_label,
     make_card,
+    make_card_footer,
     make_combo,
     make_empty_state,
     make_icon_button,
     make_small_body_label,
 )
 
-#: Connector colour per severity (the arrow follows the finding).
-_ARROW_ROLE: dict[str, str] = {
-    "error": "TEXT_DANGER",
-    "warning": "TEXT_WARNING",
-    "required": "ACCENT_PRIMARY",
-    "recommended": "ACCENT_TERTIARY",
-}
+#: Collapse re-anchor bounds (see ``_settle_anchor``). The reflow is
+#: deferred, so unchanged positions early on mean "not started": minimum
+#: polls, then until layout signatures stay stable (dv-qcjj). The minimum
+#: also spans the transient frames right after the toggle, where widget
+#: geometry and document layout briefly disagree (dv-a2os).
+_SETTLE_ATTEMPTS = 90
+_SETTLE_MIN_POLLS = 20
+_SETTLE_STABLE_POLLS = 4
+_SETTLE_INTERVAL_MS = 16
 
-#: Bound on the collapse re-anchor loop; the loop also stops on its own
-#: once the row positions stop changing.
-_SETTLE_ATTEMPTS = 40
-
-
-class ArrowOverlay(QWidget):
-    """Mouse-transparent layer drawing one line per linked finding."""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setObjectName("ResponseArrowOverlay")
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self._links: list[tuple[QWidget, QWidget, str]] = []
-        self._active: str | None = None
-        self._enabled = True
-        self.hide()
-
-    def set_links(self, links: Sequence[tuple[QWidget, QWidget, str]]) -> None:
-        self._links = list(links)
-        self.sync()
-
-    def set_active(self, section_id: str | None) -> None:
-        if section_id == self._active:
-            return
-        self._active = section_id
-        self.update()
-
-    def set_enabled(self, enabled: bool) -> None:
-        self._enabled = enabled
-        self.sync()
-
-    def sync(self) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        self.setGeometry(parent.rect())
-        self.raise_()
-        self.update()
-        self.setVisible(self._enabled and bool(self._links))
-
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        parent = self.parentWidget()
-        if parent is None or not self._links:
-            return
-        painter = QPainter(self)
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            for card, row, category in self._links:
-                if not card.isVisible() or not row.isVisible():
-                    continue
-                self._draw_one(painter, card, row, category)
-        finally:
-            painter.end()
-
-    def event(self, event: QEvent) -> bool:
-        # The line colour is read from the role table at paint time, so a
-        # live theme switch (a new palette) must repaint it.
-        if event.type() == QEvent.Type.PaletteChange:
-            self.update()
-        return super().event(event)
-
-    def _draw_one(self, painter: QPainter, card: QWidget, row: QWidget, category: str) -> None:
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        card_point = card.mapTo(parent, QPoint(0, card.height() // 2))
-        row_point = row.mapTo(parent, QPoint(row.width(), row.height() // 2))
-        x1 = float(card_point.x()) - 1.0
-        y1 = float(card_point.y())
-        x2 = float(row_point.x()) + 2.0
-        y2 = float(row_point.y())
-        if x1 <= x2 + 24.0:
-            return
-        section_id = str(row.property("responseSectionId") or "")
-        is_active = self._active is not None and self._active == section_id
-        dimmed = self._active is not None and not is_active
-        color = QColor(role(_ARROW_ROLE.get(category, "ACCENT_PRIMARY")))
-        # A hairline: the connector points at a paragraph, it is not a bar.
-        pen = QPen(color)
-        pen.setWidthF(2.6 if is_active else 1.8)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setOpacity(0.3 if dimmed else 1.0)
-        painter.setPen(pen)
-        head_len = 9.0
-        head_half = 4.5
-        neck_x = x2 + head_len
-        dx = max(6.0, (x1 - neck_x) * 0.5)
-        path = QPainterPath(QPointF(x1, y1))
-        path.cubicTo(QPointF(x1 - dx, y1), QPointF(neck_x + dx, y2), QPointF(neck_x, y2))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(path)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawPolygon(
-            QPolygonF(
-                [
-                    QPointF(neck_x, y2 - head_half),
-                    QPointF(x2, y2),
-                    QPointF(neck_x, y2 + head_half),
-                ]
-            )
-        )
-        painter.setOpacity(1.0)
+#: Scroll keys: while an anchor settles, any of these cancels it at once
+#: (dv-y1kg) — the curator has taken the scroll position back.
+_SCROLL_KEYS = frozenset(
+    {
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+        Qt.Key.Key_Home,
+        Qt.Key.Key_End,
+    }
+)
 
 
 class ResponseComposer(TimerOwnerMixin, QWidget):
@@ -201,10 +117,12 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._filter = "all"
         self._highlights = True
         self._collapsed = False
+        self._scroll_generation = 0
+        self._anchor_bar: QScrollBar | None = None
+        self._anchor_filter_installed = False
         self._loading = False
         self._waiting = False
         self._cards: dict[str, FindingCard] = {}
-        self._rows: dict[str, ResponseRow] = {}
         self._active: str | None = None
 
         lay = QHBoxLayout(self)
@@ -236,22 +154,21 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._collapse_show.clicked.connect(lambda: self.set_collapsed(False))
         self._collapse_show.setVisible(False)
         header.addWidget(self._collapse_show)
-
-        self._header_edit = AutoText(
-            "",
-            placeholder=t("detail.response.letter_header_placeholder"),
-            min_height=20,
+        header.insertWidget(  # index 2: right of the info (i), before the stretch
+            2, make_caption_label(t("detail.response.letter_header_hint"), wrap=False)
         )
-        self._header_edit.textChanged.connect(self._on_header_edited)
-        body.addWidget(self._header_edit)
 
-        self._rows_host = QWidget()
-        self._rows_host.setObjectName("ResponseRowsHost")
-        self._rows_host.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self._rows_lay = QVBoxLayout(self._rows_host)
-        self._rows_lay.setContentsMargins(0, 0, 0, 0)
-        self._rows_lay.setSpacing(4)
-        body.addWidget(self._rows_host)
+        # One text surface for the whole letter (dv-jc5i): header, every
+        # included section and footer in a single document under a single
+        # grey outline, so selection spans section boundaries. The editor is
+        # created parented here and never rebuilt - only its document is.
+        self._letter_edit = LetterEditor()
+        self._letter_edit.edited.connect(self._on_letter_edited)
+        self._letter_edit.focused.connect(self._on_letter_cursor_moved)
+        self._letter_edit.cursorPositionChanged.connect(self._on_letter_cursor_moved)
+        self._letter_edit.hoveredSection.connect(self._on_editor_hovered)
+        self._letter_edit.heightChanged.connect(self.schedule_arrows)
+        body.addWidget(self._letter_edit)
 
         # The empty letter is the shared empty/error block (dv-wmcp); the
         # "waiting for metadata" caption stays a caption, because that is a
@@ -267,40 +184,33 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._waiting_hint.setObjectName("HintSM")
         self._waiting_hint.setVisible(False)
         body.addWidget(self._waiting_hint)
-        self._footer_edit = AutoText(
-            "",
-            placeholder=t("detail.response.letter_footer_placeholder"),
-            min_height=20,
-        )
-        self._footer_edit.textChanged.connect(self._on_footer_edited)
-        body.addWidget(self._footer_edit)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        regen = make_action_button(t("detail.response.regenerate"), kind="ghost", size="sm")
+        footer, fl = make_card_footer()
+        regen = make_action_button(t("detail.response.regenerate"))
         regen.setToolTip(t("detail.response.regenerate_tip"))
         regen.clicked.connect(self.regenerate_requested)
-        footer.addWidget(regen)
+        fl.addWidget(regen)
         self._dirty_lbl = make_caption_label("", wrap=False)
-        footer.addWidget(self._dirty_lbl)
-        footer.addStretch(1)
+        fl.addWidget(self._dirty_lbl)
+        fl.addStretch(1)
         copy_btn = make_action_button(t("detail.response.copy"), kind="secondary", size="md")
         copy_btn.setToolTip(t("detail.response.composer_copy_tip"))
         copy_btn.clicked.connect(self.copy_requested)
-        footer.addWidget(copy_btn)
+        fl.addWidget(copy_btn)
         export_btn = make_action_button(t("detail.response.export"), kind="primary", size="md")
         export_btn.setToolTip(t("detail.response.export_tip"))
-        # The sheet's padding fills the size hint exactly, which makes Qt
-        # elide the trailing ellipsis; two pixels a side keep it whole.
+        # Padding fills the size hint exactly and Qt elides the ellipsis; +6px keeps it whole.
         export_btn.setMinimumWidth(export_btn.sizeHint().width() + 6)
         export_btn.clicked.connect(self.export_requested)
-        footer.addWidget(export_btn)
-        body.addLayout(footer)
+        fl.addWidget(export_btn)
+        self._letter_footer = add_card_footer(card, footer)
         return card
 
     def _build_sidebar(self) -> QWidget:
         card, body, _title, header = make_card(t("detail.response.recommendations"))
         self._sidebar_card = card
+        # The header keeps the kit's default pale CardTopBar face (dv-gs3c),
+        # as on the dataset sidebar.
         card.setMinimumWidth(360)
         card.setMaximumWidth(420)
         card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
@@ -326,6 +236,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             size="sm",
         )
         collapse.clicked.connect(lambda: self.set_collapsed(True))
+        # Kept reachable: the dataset sidebar's header is measured against
+        # this sidebar (same band, same 32px toggle) by the parity tests.
+        self._recommendations_collapse_btn = collapse
         header.addWidget(collapse)
 
         self._filter_combo = make_combo(
@@ -348,23 +261,22 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         filter_row.addWidget(self._filter_combo, 1)
         body.addLayout(filter_row)
 
-        tools = QHBoxLayout()
-        tools.setSpacing(6)
-        tools.addWidget(make_small_body_label(t("detail.response.link_highlights")))
+        footer, fl = make_card_footer()  # Link highlights + Reset templates live here
+        fl.addWidget(make_small_body_label(t("detail.response.link_highlights"), wrap=False))
         self._highlights_toggle = ToggleSwitch()
         self._highlights_toggle.setChecked(True)
         self._highlights_toggle.setToolTip(t("detail.response.link_highlights_tip"))
         self._highlights_toggle.setAccessibleName(t("detail.response.link_highlights"))
         self._highlights_toggle.toggled.connect(self.set_highlights)
-        tools.addWidget(self._highlights_toggle)
-        tools.addStretch(1)
+        fl.addWidget(self._highlights_toggle)
+        fl.addStretch(1)
         reset_all = make_action_button(
             t("detail.response.reset_templates"), kind="secondary", size="sm"
         )
         reset_all.setToolTip(t("detail.response.reset_templates_tip"))
         reset_all.clicked.connect(self.reset_templates)
-        tools.addWidget(reset_all)
-        body.addLayout(tools)
+        fl.addWidget(reset_all)
+        self._recommendations_footer = add_card_footer(card, footer)
 
         self._cards_host = QWidget()
         self._cards_host.setObjectName("ResponseCardsHost")
@@ -399,22 +311,29 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def set_header_footer(self, header: str, footer: str) -> None:
         self._set_header(header)
         self._set_footer(footer)
+        self._rebuild_letter()
 
     def _set_header(self, text: str) -> None:
         self._header_text = text
-        self._loading = True
-        try:
-            self._header_edit.setPlainText(text)
-        finally:
-            self._loading = False
 
     def _set_footer(self, text: str) -> None:
         self._footer_text = text
-        self._loading = True
-        try:
-            self._footer_edit.setPlainText(text)
-        finally:
-            self._loading = False
+
+    def _sync_from_letter(self) -> None:
+        """Sync the document back into the section dicts.
+
+        Edits are synced on every curator change already; this makes reads
+        like ``saved_state`` and ``text`` safe against any missed change.
+        """
+        if self._loading:
+            return
+        header, footer, messages = self._letter_edit.extract()
+        self._header_text = header
+        self._footer_text = footer
+        for sid, message in messages.items():
+            section = self._section(sid)
+            if section is not None:
+                section["message"] = message
 
     def sections(self) -> list[dict[str, Any]]:
         return self._sections
@@ -424,6 +343,7 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
 
     def text(self) -> str:
         """Render the letter as Markdown, following the curator's edits."""
+        self._sync_from_letter()
         return render_response(
             self._ruleset,
             self._sections,
@@ -435,6 +355,7 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
 
     def saved_state(self) -> dict[str, Any]:
         """Everything the working copy restores (header, footer, paragraphs)."""
+        self._sync_from_letter()
         return {
             "header": self._header_text,
             "footer": self._footer_text,
@@ -480,7 +401,7 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
 
     # -- rebuilds -----------------------------------------------------------
     def _rebuild(self) -> None:
-        self._rebuild_rows()
+        self._rebuild_letter()
         self._rebuild_cards()
         self._update_counts()
         self._update_arrow_links()
@@ -492,28 +413,27 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
                 continue
             widget = item.widget()
             if widget is not None:
-                widget.setParent(None)
+                # Hide in place; unparenting a visible widget spawns a top-level window (dv-8ov8).
+                widget.hide()
                 widget.deleteLater()
 
-    def _rebuild_rows(self) -> None:
-        self._clear_layout(self._rows_lay)
-        self._rows = {}
-        included = 0
-        for section in self._sections:
-            sid = str(section.get("id") or "")
-            row = ResponseRow(section)
-            row.setProperty("responseSectionId", sid)
-            row.focused.connect(self._on_row_focused)
-            row.heightChanged.connect(self.schedule_arrows)
-            row.editor.textChanged.connect(lambda s=sid: self._on_row_edited(s))
-            self._rows[sid] = row
-            # Add to the layout before showing: a parentless row that is shown
-            # first paints for a frame as a top-level window at the default
-            # geometry - the one-frame flicker on opening the page (dv-9kbg).
-            self._rows_lay.addWidget(row)
-            row.setVisible(bool(section.get("included")))
-            if section.get("included"):
-                included += 1
+    def _rebuild_letter(self) -> None:
+        """Rebuild the one letter document from the section dicts.
+
+        The editor widget itself is created once, parented in the letter
+        card, and never shown unparented (dv-9kbg/dv-8ov8); only its
+        document changes here.
+        """
+        self._loading = True
+        try:
+            self._letter_edit.set_letter(
+                self._sections,
+                header=self._header_text,
+                footer=self._footer_text,
+                active=self._active if self._highlights else None,
+            )
+        finally:
+            self._loading = False
         self._update_empty()
         self.schedule_arrows()
 
@@ -578,40 +498,31 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._empty.setVisible(not included)
 
     # -- interaction --------------------------------------------------------
-    def _on_header_edited(self) -> None:
-        if self._loading:
-            return
-        self._header_text = self._header_edit.toPlainText()
-        self.edited.emit()
+    def _on_letter_edited(self) -> None:
+        """Sync the ranges back after a curator edit anywhere in the document.
 
-    def _on_footer_edited(self) -> None:
+        Then refresh the cards' customized markers and report the edit, as
+        the per-row handler used to.
+        """
         if self._loading:
             return
-        self._footer_text = self._footer_edit.toPlainText()
-        self.edited.emit()
-
-    def _on_row_edited(self, section_id: str) -> None:
-        if self._loading:
-            return
-        section = self._section(section_id)
-        row = self._rows.get(section_id)
-        if section is None or row is None:
-            return
-        section["message"] = row.editor.message()
-        card = self._cards.get(section_id)
-        if card is not None:
+        self._sync_from_letter()
+        for card in self._cards.values():
             card.refresh_customized()
+        self.schedule_arrows()
         self.edited.emit()
 
     def _on_card_toggled(self, section_id: str, checked: bool) -> None:
         section = self._section(section_id)
         if section is None:
             return
+        # Sync first: the range being dropped must keep its last edit in
+        # the dict (it leaves the document with this rebuild).
+        self._sync_from_letter()
         section["included"] = checked
-        row = self._rows.get(section_id)
-        if row is not None:
-            row.setVisible(checked)
-        self._update_empty()
+        if self._active == section_id and not checked:
+            self._set_active(None)
+        self._rebuild_letter()
         self._update_counts()
         self.schedule_arrows()
         self.changed.emit()
@@ -633,11 +544,10 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         if section is None:
             return
         section["message"] = section_default(section)
-        row = self._rows.get(section_id)
-        if row is not None:
+        if section.get("included"):
             self._loading = True
             try:
-                row.editor.set_message(section_text(section))
+                self._letter_edit.replace_range(section_id, section_text(section))
             finally:
                 self._loading = False
         card = self._cards.get(section_id)
@@ -680,12 +590,9 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
     def set_collapsed(self, collapsed: bool) -> None:
         """Hide or show the recommendations column without moving the letter.
 
-        Hiding the right column reflows the letter and shortens the page, so
-        the scroll area keeps its pixel value and the viewport lands lower in
-        the new document. The row that was at the top of the viewport is
-        restored to the same place (dv-m2t8). When no row straddles the
-        viewport top, there is nothing to re-anchor and the scroll position
-        is left alone (dv-eyav).
+        Hiding the column reflows the letter; the content at the viewport
+        top is re-anchored wherever that top falls (dv-a2os). A user
+        scroll cancels the anchor (dv-y1kg).
         """
         collapsed = bool(collapsed)
         if collapsed == self._collapsed:
@@ -697,36 +604,115 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
         self._set_active(None)
         self.schedule_arrows()
         if anchor is not None:
-            # Hiding the column widens the letter, which rewraps every
-            # AutoText and changes row heights over several event-loop turns.
-            # A single singleShot(0) lands before that settles, so re-anchor
-            # for as long as the row positions keep moving (dv-8l9j).
-            self._scroll_generation = getattr(self, "_scroll_generation", 0) + 1
+            # Re-wrapping takes several turns: re-anchor until positions
+            # settle (dv-8l9j); a user scroll cancels at once (dv-y1kg).
+            self._scroll_generation += 1
             generation = self._scroll_generation
+            self._arm_scroll_cancel(anchor[0])
             self._owned_timer(0, lambda: self._settle_anchor(anchor, generation, _SETTLE_ATTEMPTS))
 
     def _settle_anchor(
         self,
-        anchor: tuple[Any, QWidget],
+        anchor: tuple[Any, Any, int],
         generation: int,
         attempts: int,
-        previous: tuple[tuple[int, int], ...] | None = None,
+        previous: tuple[int, ...] | None = None,
+        stable: int = 0,
+        polls: int = 0,
     ) -> None:
         """Re-apply the scroll anchor until the reflow settles (dv-8l9j).
 
-        The loop stops on its own once two consecutive polls show the same
-        row positions, so a longer (multi-turn) reflow is followed rather
-        than cut off at a fixed attempt count.
+        Every poll restores first — including the exiting one — and the
+        loop only stops after ``_SETTLE_MIN_POLLS`` polls with
+        ``_SETTLE_STABLE_POLLS`` consecutive identical layout signatures.
+        The old loop exited on the first pair of identical polls,
+        without restoring: on the real page the second poll still
+        preceded the deferred rewrap, so expanding left the anchored
+        row 112px below the top with nothing left to correct it
+        (dv-qcjj). Identical positions early on mean "not started
+        yet", not "settled", hence the minimum poll count.
         """
-        if generation != getattr(self, "_scroll_generation", 0) or attempts <= 0:
+        if generation != self._scroll_generation:
+            # Cancelled by a user scroll or superseded by a newer toggle;
+            # whoever owns the current generation handles the cleanup.
             return
-        positions = self._row_positions()
-        if previous is not None and positions == previous:
+        if attempts <= 0:
+            self._restore_scroll(anchor)
+            self._finish_anchor()
             return
         self._restore_scroll(anchor)
+        positions = self._layout_signature(anchor)
+        stable = stable + 1 if positions == previous else 0
+        polls += 1
+        if polls >= _SETTLE_MIN_POLLS and stable >= _SETTLE_STABLE_POLLS:
+            self._finish_anchor()
+            return
         self._owned_timer(
-            16, lambda: self._settle_anchor(anchor, generation, attempts - 1, positions)
+            _SETTLE_INTERVAL_MS,
+            lambda: self._settle_anchor(anchor, generation, attempts - 1, positions, stable, polls),
         )
+
+    # -- user-scroll cancellation (dv-y1kg) ---------------------------------
+
+    def _arm_scroll_cancel(self, bar: QScrollBar) -> None:
+        """Watch ``bar`` (and wheel/keys in its scroll area) until settling ends.
+
+        User intent only: ``sliderPressed``/``sliderMoved``/``actionTriggered``
+        fire on drags and bar keyboard use, never on our programmatic
+        ``setValue`` restores. Signals stay connected for the bar's lifetime
+        and are inert while unarmed; the app event filter lives only for the
+        settle window.
+        """
+        if self._anchor_bar is not bar:
+            if self._anchor_bar is not None:
+                old = self._anchor_bar
+                for signal in (old.sliderPressed, old.sliderMoved, old.actionTriggered):
+                    try:
+                        signal.disconnect(self._cancel_anchor)
+                    except (RuntimeError, TypeError):
+                        pass
+            bar.sliderPressed.connect(self._cancel_anchor)
+            bar.sliderMoved.connect(self._cancel_anchor)
+            bar.actionTriggered.connect(self._cancel_anchor)
+            self._anchor_bar = bar
+        if not self._anchor_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.installEventFilter(self)
+                self._anchor_filter_installed = True
+
+    def _cancel_anchor(self, *_args: Any) -> None:
+        """Stop settling now, leaving the curator's scroll position untouched."""
+        if self._anchor_bar is None:
+            return
+        self._scroll_generation += 1
+        self._finish_anchor()
+
+    def _finish_anchor(self) -> None:
+        """Disarm the cancel watch (settle finished or was cancelled)."""
+        self._anchor_bar = None
+        if self._anchor_filter_installed:
+            self._anchor_filter_installed = False
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self._anchor_bar is not None and self._in_scroll_area(watched):
+            etype = event.type()
+            if etype == QEvent.Type.Wheel or (
+                etype == QEvent.Type.KeyPress
+                and isinstance(event, QKeyEvent)
+                and event.key() in _SCROLL_KEYS
+            ):
+                self._cancel_anchor()
+        return super().eventFilter(watched, event)
+
+    def _in_scroll_area(self, widget: QObject) -> bool:
+        area = self._scroll_area()
+        if area is None or not isinstance(widget, QWidget):
+            return False
+        return widget is area or area.isAncestorOf(widget)
 
     def _scroll_area(self) -> QScrollArea | None:
         """Return the page scroll area this composer lives in, if any."""
@@ -737,74 +723,60 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             node = node.parentWidget()
         return None
 
-    def _scroll_anchor(self) -> tuple[Any, QWidget] | None:
-        """(scrollbar, row) for the row at the top of the viewport.
+    def _section_span_in_viewport(
+        self, section_id: str, viewport: QWidget
+    ) -> tuple[int, int] | None:
+        """(top, bottom) of one section's range in viewport coordinates.
 
-        Everything is measured in the viewport's coordinates: it is the one
-        widget both the rows and the viewport top can be mapped into. Only a
-        row that straddles the viewport top (``y <= 0 <= y + height``) can
-        be re-anchored at it; a row that starts below the top is not an
-        anchor, or restoring would scroll the view down to it (dv-eyav).
+        The letter is one document now (dv-jc5i), so a section's position is
+        its lead line's cursor rect inside the editor, mapped into the page
+        scroll viewport - the same geometry the old row widgets reported.
         """
-        area = self._scroll_area()
-        if area is None:
+        editor = self._letter_edit
+        if not editor.isVisible() or not viewport.isAncestorOf(editor):
             return None
-        viewport = area.viewport()
-        bar = area.verticalScrollBar()
-        best: tuple[Any, QWidget] | None = None
-        best_y = 0
-        for row in self._rows.values():
-            if not row.isVisible() or not viewport.isAncestorOf(row):
-                continue
-            y = row.mapTo(viewport, QPoint(0, 0)).y()
-            if y > 0 or y + row.height() <= 0:
-                continue
-            if best is None or y < best_y:
-                best, best_y = (bar, row), y
-        return best
+        start = editor.section_start(section_id)
+        end = editor.section_end(section_id)
+        if start is None or end is None:
+            return None
+        document = editor.document()
+        top_cursor = QTextCursor(document)
+        top_cursor.setPosition(start)
+        bottom_cursor = QTextCursor(document)
+        bottom_cursor.setPosition(end)
+        inner = editor.viewport()
+        top_y = inner.mapTo(viewport, QPoint(0, editor.cursorRect(top_cursor).y())).y()
+        bottom_rect = editor.cursorRect(bottom_cursor)
+        bottom_y = inner.mapTo(
+            viewport, QPoint(0, bottom_rect.y() + max(1, bottom_rect.height()))
+        ).y()
+        return top_y, bottom_y
 
-    def _restore_scroll(self, anchor: tuple[Any, QWidget]) -> None:
-        """Put the anchored row back where it was at the viewport top.
+    def _section_top_in_viewport(self, section_id: str, viewport: QWidget) -> int | None:
+        span = self._section_span_in_viewport(section_id, viewport)
+        return span[0] if span is not None else None
 
-        The anchor was captured only when the row straddled the viewport
-        top (``_scroll_anchor``), so restoring it to the top is correct in
-        both directions: after the reflow the row may sit above the top
-        (the column above it shrank) or below it (the letter header grew
-        or the column above it taller). Refusing the below-top case left
-        the view displaced by exactly that growth (expand: +16px).
-        """
-        bar, row = anchor
-        try:
-            area = self._scroll_area()
-            viewport = area.viewport() if area is not None else None
-            if viewport is None or not viewport.isAncestorOf(row):
-                return
-            y = row.mapTo(viewport, QPoint(0, 0)).y()
-            if y:
-                bar.setValue(max(0, bar.value() + y))
-        except Exception:
-            pass
+    def _scroll_anchor(self) -> tuple[Any, Any, int] | None:
+        """Anchor on the content at the viewport top (see ``response_anchor``)."""
+        return capture_anchor(self._letter_edit, self._sidebar_card, self._scroll_area())
 
-    def _row_positions(self) -> tuple[tuple[int, int], ...]:
-        """Per-row ``(y in content coordinates, height)``.
+    def _doc_pos_y_in_viewport(self, position: int, viewport: QWidget) -> int | None:
+        """Return the viewport y of a document character position's line top."""
+        return doc_pos_y(self._letter_edit, position, viewport)
 
-        A row's viewport y shifts with the scrollbar value, so the
-        scroll-independent position is ``y_viewport + scrollbar value``.
-        The settle loop compares these to see whether the reflow
-        (AutoText re-wraps) has settled.
-        """
-        area = self._scroll_area()
-        if area is None:
-            return ()
-        viewport = area.viewport()
-        bar = area.verticalScrollBar()
-        positions: list[tuple[int, int]] = []
-        for row in self._rows.values():
-            if not row.isVisible() or not viewport.isAncestorOf(row):
-                continue
-            y = row.mapTo(viewport, QPoint(0, 0)).y()
-            positions.append((y + bar.value(), row.height()))
-        return tuple(positions)
+    def _anchor_point_y(
+        self, anchor: tuple[Any, Any, int], viewport: QWidget, bar: QScrollBar
+    ) -> int | None:
+        """Return the anchored point's current viewport y (None when not measurable)."""
+        return anchor_point_y(self._letter_edit, anchor, viewport)
+
+    def _restore_scroll(self, anchor: tuple[Any, Any, int]) -> None:
+        """Put the anchored point back at its captured viewport offset."""
+        restore_anchor(self._letter_edit, anchor, self._scroll_area())
+
+    def _layout_signature(self, anchor: tuple[Any, Any, int]) -> tuple[int, ...]:
+        """Return the settle loop's layout fingerprint for ``anchor``."""
+        return layout_signature(self._letter_edit, anchor, self._scroll_area())
 
     def is_collapsed(self) -> bool:
         return self._collapsed
@@ -820,32 +792,41 @@ class ResponseComposer(TimerOwnerMixin, QWidget):
             return
         self._set_active(section_id if isinstance(section_id, str) else None)
 
-    def _on_row_focused(self, section_id: str) -> None:
+    def _on_letter_cursor_moved(self) -> None:
+        if not self._highlights or self._loading:
+            return
+        section_id = self._letter_edit.section_at_cursor()
+        if section_id is not None and section_id != self._active:
+            self._set_active(section_id)
+
+    def _on_editor_hovered(self, section_id: object) -> None:
         if not self._highlights:
             return
-        self._set_active(section_id)
+        if isinstance(section_id, str):
+            if section_id != self._active:
+                self._set_active(section_id)
+        elif not self._letter_edit.hasFocus():
+            self._set_active(None)
 
     def _set_active(self, section_id: str | None) -> None:
         self._active = section_id
         for sid, card in self._cards.items():
             card.set_linked(sid == section_id)
-        for sid, row in self._rows.items():
-            row.set_linked(sid == section_id)
+        self._letter_edit.set_active_section(section_id if self._highlights else None)
         self._arrows.set_active(section_id)
 
     # -- arrows -------------------------------------------------------------
     def _update_arrow_links(self) -> None:
-        links: list[tuple[QWidget, QWidget, str]] = []
+        links: list[tuple[QWidget, str, str]] = []
         if not self._collapsed:
             for section in self._sections:
                 if not section.get("included"):
                     continue
                 sid = str(section.get("id") or "")
                 card = self._cards.get(sid)
-                row = self._rows.get(sid)
-                if card is not None and row is not None:
-                    links.append((card, row, section_category(section)))
-        self._arrows.set_links(links)
+                if card is not None and self._letter_edit.section_start(sid) is not None:
+                    links.append((card, sid, section_category(section)))
+        self._arrows.set_links(links, self._letter_edit)
 
     def schedule_arrows(self) -> None:
         self._owned_timer(0, self._sync_arrows)

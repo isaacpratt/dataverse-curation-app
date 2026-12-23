@@ -85,3 +85,11 @@ repos:
         language: system
         types: [markdown]
         files: "^(docs/.*\\.md|CONTRIBUTING\\.md|README\\.md|SECURITY\\.md)$"
+      # Commit message check: the entry receives the commit message file as
+      # an argument (pre-commit commit-msg stage); without arguments the
+      # message is read from stdin.
+      - id: commit-msg-check
+        name: commit message check
+        entry: uv run --group dev python tools/build/check_commit_msg.py
+        language: system
+        stages: [commit-msg]

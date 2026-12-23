@@ -84,7 +84,7 @@ exists, so the first stylesheet and the first font lookup are covered:
   probe that provoked an unclassified message fails.
 - The handler echoes each one as `UNEXPECTED Qt message: …` on stderr, and
   `run_all.py` repeats them under a `WARNING` heading in its summary.
-- Two messages are allowlisted in `_common.ALLOWED_MESSAGES`, because they
+- Three messages are allowlisted in `_common.ALLOWED_MESSAGES`, because they
   come from the environment and not from this app:
   - `QFontDatabase: Cannot find font directory` — the offscreen plugin has
     no fontconfig. `configure_fonts()` points `QT_QPA_FONTDIR` at the
@@ -92,7 +92,11 @@ exists, so the first stylesheet and the first font lookup are covered:
     metrics. (`ui/tests/conftest.py` does the same for pytest.)
   - `This plugin does not support propagateSizeHints()` — the offscreen
     plugin cannot ask a window manager about a fixed size.
-- Anything else fails. Adding a third pattern is a decision with a reason
+  - `This plugin does not support raise()` — the offscreen plugin cannot
+    raise a window, which a repeat Ctrl+K (fronting the already-open
+    palette) does. `pyproject.toml`'s `qt_log_ignore` carries the same
+    pattern (dv-bjj).
+- Anything else fails. Adding a fourth pattern is a decision with a reason
   recorded next to it, never a way to quiet a run.
 
 `probe_qt_warnings.py` proves the gate end to end: it checks the classifier,
@@ -102,7 +106,7 @@ then checks the badge path that lost its face and that a real badge sheet is
 one balanced rule.
 
 The same rule runs in `pytest`: `pyproject.toml` sets
-`qt_log_level_fail = "WARNING"` with the same two `qt_log_ignore` patterns,
+`qt_log_level_fail = "WARNING"` with the same three `qt_log_ignore` patterns,
 so a test that emits any other Qt message fails where it happened.
 `ui/tests/test_kit_stylesheets.py` is the companion static check — every
 sheet builder in `ui/theme.py` and the kit's chrome is built with each
@@ -132,7 +136,7 @@ unsubstituted.
 | `probe_headings.py` | Settings, About, Log and Review configuration each have exactly one `HeadlineLG` heading, no inline stylesheet, and the same 22px semibold metrics. |
 | `probe_card_corner.py` | A table card's bottom-right corner has no page-coloured notch: the scrollbar lanes are transparent, so the card's border curve stays unbroken. |
 | `probe_metadata_rows.py` | The Metadata card renders the Auto-Checks-style rows: the Title row carries no bar, the author drawer expands and collapses, the Not-checked filter shows its ghost rows, and the card carries no inner scroll area and no visible inner scrollbar. |
-| `probe_extensions_rows.py` | The Settings → Extensions table: every row fits its Reinstall/Uninstall buttons, and the last row is not clipped by the table's own edge. |
+| `probe_extensions_rows.py` | The Settings → Libraries tables: every row fits its Reinstall/Uninstall buttons, the last row is not clipped by the table's own edge, every column fits its header/cell content and is not user-resizable (Used-for is the only Stretch column), and every package/tool name is a link whose tooltip is the source URL (dv-winm). |
 | `probe_auto_checks_affordances.py` | The Auto-Checks card: a findings filter narrows it to Errors or Warnings and restores every row on All, and the same skipped check repeated across files collapses into one row carrying the count. |
 | `probe_disposition_rows.py` | A finding row carries one disposition combo, an overflow action and a Note affordance; the pick persists to `state.db` and the header roll-up follows it. Passed rows carry no combo. |
 | `probe_preview.py` | The preview card fits a 960px window, renders the CSV head inside the card, offers Open folder for a too-large file and explains a not-staged file. |

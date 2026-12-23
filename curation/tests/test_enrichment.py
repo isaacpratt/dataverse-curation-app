@@ -345,6 +345,58 @@ def test_discovery_progress_reports_page_counts(monkeypatch):
     assert seen == [(1, 2, 1000), (2, 2, 2000)]
 
 
+def test_discovery_page_rows_callback_streams_copies_per_page(monkeypatch):
+    """page_rows fires per page with contributed copies (dv-wqyc).
+
+    New rows and draft-shadow replacements are reported; an exact
+    duplicate is not. The dicts handed to the callback are copies, so
+    mutating one cannot rewrite the crawl's own rows.
+    """
+    pages = [
+        (
+            [
+                {"persistent_id": "doi:10.5072/FK2/A", "has_draft": False},
+                {"persistent_id": "doi:10.5072/FK2/B", "has_draft": False},
+            ],
+            3,
+        ),
+        (
+            [
+                {"persistent_id": "doi:10.5072/FK2/A", "has_draft": True},
+                {"persistent_id": "doi:10.5072/FK2/A", "has_draft": False},
+                {"persistent_id": "doi:10.5072/FK2/C", "has_draft": False},
+            ],
+            3,
+        ),
+    ]
+
+    def _page(self, subtree="", per_page=1000, start=0):
+        return pages.pop(0) if pages else ([], 3)
+
+    monkeypatch.setattr(DataverseClient, "_search_page", _page)
+    streamed: list[list[dict[str, Any]]] = []
+
+    def _collect(rows):
+        streamed.append(rows)
+        for row in rows:
+            row["title"] = "MUTATED BY CALLER"
+
+    client = DataverseClient("https://example.invalid", "token")
+    try:
+        rows = client.list_draft_datasets("", per_page=2, page_rows=_collect)
+    finally:
+        client.close()
+    assert [[r["persistent_id"] for r in batch] for batch in streamed] == [
+        ["doi:10.5072/FK2/A", "doi:10.5072/FK2/B"],
+        ["doi:10.5072/FK2/A", "doi:10.5072/FK2/C"],
+    ]
+    # The shadow replacement (draft A) is the second batch's first row.
+    assert streamed[1][0]["has_draft"] is True
+    by_pid = {r["persistent_id"]: r for r in rows}
+    assert by_pid["doi:10.5072/FK2/A"]["has_draft"] is True
+    assert all(r.get("title") != "MUTATED BY CALLER" for r in rows)
+
+
 def test_published_row_is_read_once_without_a_version_probe():
     """A published row needs one dataset read — no doomed :draft probe.
 

@@ -12,7 +12,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | Aspect | Behaviour |
 | --- | --- |
 | Header | `X-Dataverse-key: <token>` |
-| Search visibility | A token returns drafts; without one, only published datasets are visible |
+| Search visibility | A token returns drafts; without one, only published datasets are visible. Dashboard refreshes and dataset loads validate the configured token first and refuse to continue without an accepted one |
 | Token at rest | OS credential store by default (Windows Credential Manager via keyring, keyed by base URL); `api_token_source` names the source and `api_token` stays blank. Fallback: `config.json` with owner-only ACLs (source `config`) |
 | Sources | `DATAVERSE_API_TOKEN` (env, source `env`) > keyring > `config.json` plaintext; legacy plaintext tokens migrate into the store on the next save |
 | Settings | Token set or changed in Settings (Ctrl+,) |
@@ -27,7 +27,9 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 
 | Purpose | Endpoint | Notes |
 | --- | --- | --- |
-| Version check | `GET /api/info/version` | Settings' **Test connection** button displays the instance version; this request is made directly by the Settings pane, not through the client |
+| Token check | `GET /api/users/:me` | Settings' **Check connection** button and the dashboard/dataset workers validate the configured token through the client (`check_api_token`); a 401/403 answer is a rejected token, distinct from a missing token or an unreachable host. A validated token is cached per (instance, token) for the process |
+| Version check | `GET /api/info/version` | Settings' **Check connection** button displays the instance version after the token check passes; this request is made directly by the Settings pane, not through the client |
+| Collection role | `GET /api/dataverses/{alias}/assignments` | Settings' **Identity** card matches the authenticated user's `/api/users/:me` identifier against the collection's assignments to show the role(s) — "Role(s) on '{alias}': …" or "No direct role" when unassigned; 4xx and network failures report "Could not determine a role for this collection." instead of raising. Cached per (instance, token, alias) |
 | Discovery | `GET /api/search?q=*&type=dataset&per_page=1000&start=<n>&subtree=<alias>` | `start` is an offset, not a page. Empty or `:root`/`root` = whole repo (no subtree). First response carries `total_count`, so paging is total-driven; dedup by persistent ID |
 | In-review (strict) | `GET /api/datasets/:persistentId/locks` | `lockType`/`reason` containing "review" (`locks_indicate_review`) |
 | Metadata | `GET /api/datasets/:persistentId?persistentId=<doi>` | Citation blocks; `versionState` drives the header link |
@@ -35,6 +37,7 @@ The client uses the Native/Search API only — no PostgreSQL/Solr. All endpoints
 | Bundle download | `GET /api/access/dataset/:persistentId?…&version=draft` | No `Accept: application/json` (406); streamed `iter_content(1 MB)` with progress; tries draft → latest → unversioned |
 | Original format | `GET /api/access/datafile/:id?format=original` | Tabular originals (`.sav` etc.) |
 | Variable metadata | `GET /api/access/datafile/:id/metadata/ddi` | Per-file DDI: variable names, labels and types for the coverage check and the dictionary draft (`metadata.var_coverage`). Ingest state is read from the `ingestStatus` field of the version payload, not from a live endpoint |
+| Metadata field catalog | `GET /api/metadatablocks` (+ `/{block}`) | One list call for the block names/display names, then one call per block on a cache miss for its fields (`field`, `label`, parent); feeds the metadata coverage check's field library. The full catalog is cached on disk per (workspace, instance) |
 | Curation status | `GET …/curationStatus?persistentId=<doi>` (+ `includeHistory`) | Current label + `createTime` + assigner; `None` when unset (4xx tolerated) |
 | Bulk curation report | `GET /api/datasets/listCurationStates` (superuser, `text/csv`) | Must send `Accept: text/csv` (406 on JSON). 401/403/404 → per-dataset fallback |
 | Compare versions | `GET …/versions/:latest-published/compare/:draft` | Metadata/terms diffs + added/removed/replaced files; `None` when nothing comparable |
@@ -87,7 +90,7 @@ Termination conditions for the search loop: the collected count reaches `total_c
 
 | Case | Behavior |
 | --- | --- |
-| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3× retry, 1.5·(attempt+1) s backoff with ±20% jitter; 429/500/502/503/504 honor `Retry-After` (numeric seconds or an HTTP-date, ≤30 s), then a plain-language ConnectionError (VPN/proxy hint) |
+| Transient network (ConnectionError/ChunkedEncodingError/Timeout/ConnectionResetError, WinError 10054) | 3 attempts, exponential backoff (3 s, then 6 s nominal, ±20% jitter, capped) after dropping the pooled connections so the retry uses a fresh socket; 429/500/502/503/504 honor `Retry-After` (numeric seconds or an HTTP-date, ≤30 s) or the same backoff, then a plain-language ConnectionError (VPN/proxy hint) |
 | Bad collection alias (400/404 on subtree) | "The Dataverse URL or collection looks wrong (404). Check the Base URL and collection alias in Settings (Ctrl+,)." Try an empty alias for the whole repository |
 | Discovery cap | None in practice: paging is driven by the server's `total_count`, and a short/empty page ends the crawl. `max_pages=100` is a runaway guard only; a genuine mismatch between collected and total is logged loudly |
 | Guestbook required (400) | The approval window renders the dataset's guestbook (from `GET /api/guestbooks/{id}`, account details prefilled) and POSTs the answers; Dataverse returns `data.signedUrl`, which streams the ZIP. A missing required field is caught before sending; a server rejection shows its reason. No version retries, no "Base URL" hint |

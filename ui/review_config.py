@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -56,10 +55,11 @@ try:
 except Exception:  # the built-in catalog is best-effort at import time
     FIELD_CATALOG = []
 
-from ui.dialogs import show_critical, show_info, show_warning
+from ui.dialogs import ask_text, show_critical, show_info, show_warning
 from ui.i18n import t
 from ui.theme import ACTIVE_THEME, selectable_labels, transparent_surface_qss
 from ui.widgets import (
+    AppDialog,
     AppTreeWidget,
     PaneFooter,
     SelectionDelegate,
@@ -349,15 +349,33 @@ class _RuleCellDelegate(SelectionDelegate):
             self._editor_index = QPersistentModelIndex()
 
 
-class ContentRuleDialog(QDialog):
-    """Add/edit one text-search rule (filenames / metadata / file-content)."""
+class ContentRuleDialog(AppDialog):
+    """Add/edit one text-search rule (filenames / metadata / file-content).
+
+    Staged on the shared ``AppDialog`` shell (dv-hb00): header title +
+    description, form body, Cancel / OK footer actions.  Label and Pattern
+    are validated inline - OK keeps the dialog open with the error caption
+    when either is blank, instead of closing and popping a late warning
+    (dv-brck, dv-iwks).  ``AppDialog`` frees itself when the modal loop
+    ends, so the call sites need no delete bookkeeping (dv-kvjv).
+    """
 
     def __init__(self, parent: QWidget | None = None, rule: dict[str, Any] | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(t("review.rule_dialog.title"))
-        self.resize(520, 560)
         rule = rule or {}
-        lay = QVBoxLayout(self)
+        super().__init__(
+            parent,
+            title=t("review.rule_dialog.title"),
+            desc=t("review.rule_dialog.desc"),
+            width="wide",
+        )
+        # The shell surface is frameless, but the window title still names
+        # the dialog for task-switching and screen readers.
+        self.setWindowTitle(t("review.rule_dialog.title"))
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
         form = QFormLayout()
         self._label = make_line_edit(t("review.rule_dialog.label_placeholder"))
         self._label.setText(str(rule.get("label") or ""))
@@ -412,18 +430,33 @@ class ContentRuleDialog(QDialog):
         self._template = make_multiline_input(fixed=False, min_height=120)
         self._template.setPlainText(str(rule.get("response_template") or ""))
         lay.addWidget(self._template, 1)
-        btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self._error = QLabel("")
+        self._error.setWordWrap(True)
+        self._error.setObjectName("DangerSM")
+        self._error.setVisible(False)
+        lay.addWidget(self._error)
+        self.set_body(body)
 
-    def result_rule(self, rule_id: str = "") -> dict[str, Any] | None:
+        self.add_footer_action(t("common.cancel"), kind="secondary", on_click=self.reject)
+        ok = self.add_footer_action(
+            t("dialogs.ok"), kind="primary", default=True, on_click=self.accept
+        )
+        ok.setFocus()
+
+    def accept(self) -> None:
+        """Validate inline: a blank Label or Pattern keeps the dialog open."""
         label = self._label.text().strip()
         pattern = self._pattern.text().strip()
         if not label or not pattern:
-            return None
+            self._error.setText(t("review.messages.label_pattern_required"))
+            self._error.setVisible(True)
+            self.relayout()
+            return
+        super().accept()
+
+    def result_rule(self, rule_id: str = "") -> dict[str, Any]:
+        label = self._label.text().strip()
+        pattern = self._pattern.text().strip()
         scope = []
         if self._cb_files.isChecked():
             scope.append("filenames")
@@ -2014,13 +2047,6 @@ class ReviewConfigView(QWidget):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         rule = dlg.result_rule()
-        if rule is None:
-            show_warning(
-                self,
-                t("review.rule_dialog.title"),
-                t("review.messages.label_pattern_required"),
-            )
-            return
         existing = {
             str(c.get("id"))
             for c in (self._current_ruleset().get("content_rules") or [])
@@ -2049,13 +2075,6 @@ class ReviewConfigView(QWidget):
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         updated = dlg.result_rule(rule_id=str(cr.get("id") or ""))
-        if updated is None:
-            show_warning(
-                self,
-                t("review.rule_dialog.title"),
-                t("review.messages.label_pattern_required"),
-            )
-            return
         cr.update(updated)
         self._mark_dirty()
         self._refresh_content_list()
@@ -2075,14 +2094,12 @@ class ReviewConfigView(QWidget):
         self._mark_dirty()
 
     def _on_new(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
-        name, ok = QInputDialog.getText(
+        name = ask_text(
             self,
             t("review.dialogs.new_ruleset_title"),
             t("review.dialogs.new_ruleset_label"),
         )
-        if not ok or not (name or "").strip():
+        if not name or not name.strip():
             return
         key = name.strip()
         if key in (self._rulesets or {}):
@@ -2108,15 +2125,13 @@ class ReviewConfigView(QWidget):
             )
 
     def _on_duplicate(self) -> None:
-        from PySide6.QtWidgets import QInputDialog
-
-        name, ok = QInputDialog.getText(
+        name = ask_text(
             self,
             t("review.dialogs.duplicate_ruleset_title"),
             t("review.dialogs.duplicate_ruleset_label"),
-            text=f"{self._current}-copy",
+            initial=f"{self._current}-copy",
         )
-        if not ok or not (name or "").strip():
+        if not name or not name.strip():
             return
         key = name.strip()
         if key in (self._rulesets or {}):

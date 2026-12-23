@@ -104,9 +104,38 @@ def _inbox_key(base_url: str, pid: str, api_token: str) -> tuple[str, str, str]:
     return (base_url, pid, token_hash)
 
 
+def _require_valid_api_token(client: Any) -> None:
+    """Refuse authenticated work unless the client's token is accepted.
+
+    One ``/api/users/:me`` call per (instance, token) per process (the
+    client caches a success), so the crawl-to-detail flow pays it once.
+    Anything but a valid verdict raises ``RuntimeError`` with the reason
+    the worker surfaces as its error (dv-oq4q).
+    """
+    code, status, detail = client.check_api_token()
+    if code == "valid":
+        return
+    base_url = str(getattr(client, "_base_url", "") or "")
+    if code == "missing":
+        raise RuntimeError(t("workers.api_token_missing"))
+    if code == "invalid":
+        raise RuntimeError(t("workers.api_token_invalid", status=status))
+    if code == "unreachable":
+        raise RuntimeError(t("workers.api_token_unreachable", base_url=base_url, exc=detail))
+    raise RuntimeError(t("workers.api_token_unverified", base_url=base_url, status=status))
+
+
 class CrawlWorker(QThread):
     finished = Signal(list)
     error = Signal(str)
+    # Emitted when the crawl is interrupted (app shutdown / stop): the UI
+    # keeps the rows streamed so far and resets its loading state through
+    # this signal instead of waiting for a finished/error that never come
+    # (dv-wqyc).
+    cancelled = Signal()
+    # One Search page of durable rows (shallow copies), emitted as each
+    # page lands so the dashboard paints progressively (dv-wqyc).
+    datasetsDiscovered = Signal(list)
     progress = Signal(str)
     # Emitted alongside finished: the instance's curation-label set so the
     # dashboard can offer per-instance label filtering. Carried separately
@@ -213,6 +242,14 @@ class CrawlWorker(QThread):
         except Exception:
             pass
 
+    def _forward_discovered_page(self, rows: list[dict[str, Any]]) -> None:
+        """Forward one Search page to the dashboard as signal copies (dv-wqyc)."""
+        try:
+            if rows:
+                self.datasetsDiscovered.emit([dict(d) for d in rows])
+        except Exception:
+            pass
+
     def _discover(self, client: Any) -> list[dict[str, Any]]:
         """Total-driven Search crawl. Cancellation is polled by the client."""
         coll = self._subtree.strip() or t("workers.whole_repository")
@@ -223,6 +260,7 @@ class CrawlWorker(QThread):
                 self._subtree,
                 progress=self._discovery_progress,
                 is_cancelled=self.isInterruptionRequested,
+                page_rows=self._forward_discovered_page,
             )
         )
 
@@ -640,25 +678,34 @@ class CrawlWorker(QThread):
 
             self.progress.emit(t("workers.connecting", base_url=self._base_url))
             client = DataverseClient(self._base_url, self._api_token)
+            _require_valid_api_token(client)
             datasets = self._discover(client)
             if self.isInterruptionRequested():
+                self.cancelled.emit()
                 return
             # Dashboard enrichment never clobbers the locks stage's
             # "In Review" state; it only patches sums and depositor.
             if not self._enrich(client, datasets):
+                self.cancelled.emit()
                 return
             if self.isInterruptionRequested():
+                self.cancelled.emit()
                 return
             in_review_n = self._probe_locks(client, datasets)
             if in_review_n is None:
+                self.cancelled.emit()
                 return
             labels_result = self._collect_labels(client, datasets, len(datasets))
             if labels_result is None:
+                self.cancelled.emit()
                 return
             labels, total = labels_result
             self._announce_labels(labels, total, in_review_n)
             self.finished.emit(datasets)
         except Exception as exc:
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.error.emit(f"{exc}\n\n{traceback.format_exc()}")
 
 
@@ -1382,6 +1429,7 @@ class MetadataWorker(QThread):
             from curation.client import DataverseClient
 
             client = DataverseClient(self._base_url, self._api_token)
+            _require_valid_api_token(client)
             # Parallel independent fetches (was serial sum of 8x RTT).
             refusals: dict[str, Any] = {}
             refusals_lock = threading.Lock()

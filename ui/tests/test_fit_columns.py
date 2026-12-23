@@ -179,3 +179,88 @@ def test_refresh_cell_geometry_is_idempotent(qapp):
     tbl = _make_table(rows=2, cols=2)
     tbl.refresh_cell_geometry()
     tbl.refresh_cell_geometry()  # twice must not raise or shrink sections
+
+
+def test_item_padding_x_parses_css_forms():
+    """The horizontal half-padding parser handles CSS 1/2/3/4-value forms."""
+    from ui.widgets import _item_padding_x
+
+    # None → the global table face ("10px 12px"), horizontal 12.
+    assert _item_padding_x(None) == 12
+    assert _item_padding_x("") == 12
+    # 2-value: vertical horizontal.
+    assert _item_padding_x("10px 12px") == 12
+    assert _item_padding_x("0px 12px") == 12
+    assert _item_padding_x("0px 20px") == 20
+    # 1-value: all sides.
+    assert _item_padding_x("8px") == 8
+    # 3-value: top right bottom → horizontal is the second token.
+    assert _item_padding_x("0px 12px 0px") == 12
+    # 4-value: top right bottom left → horizontal is right + left.
+    assert _item_padding_x("1px 2px 3px 5px") == 7
+
+
+def test_fit_sizes_widget_columns_past_item_padding(qapp):
+    """A cell-widget column fits widget sizeHint + the item padding carve (dv-alir).
+
+    Qt lays a cell widget inside the item *content box*, so the fit must
+    add back 2× the horizontal item padding: the old hardcoded +8 left
+    widgets 16px narrower than measured, clipping "Tesseract" to "Tesser".
+    """
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+    from ui.widgets import AppTable, set_flush_table_style
+
+    tbl = AppTable(["Name", "Status"], sortable=False, stretch_last=False)
+    tbl.populate_guarded(2)
+    tbl.setItem(0, 0, _item("pyreadstat"))
+    tbl.setItem(1, 0, _item("opencv"))
+    for row, text in enumerate(("Not installed", "Installed")):
+        cell = QWidget()
+        lay = QHBoxLayout(cell)
+        lay.addWidget(QPushButton(text))
+        tbl.setCellWidget(row, 1, cell)
+    set_flush_table_style(tbl, item_padding="0px 12px")
+    tbl.resize(600, 200)
+    tbl.show()
+    tbl.fit_columns_to_content()
+    # Let the view lay the cell widgets against the fitted section widths.
+    QCoreApplication.processEvents()
+    QCoreApplication.processEvents()
+    hdr = tbl.horizontalHeader()
+    widest = max(tbl.cellWidget(r, 1).sizeHint().width() for r in range(2))
+    assert abs(hdr.sectionSize(1) - (widest + 24)) <= 1, (
+        f"status column {hdr.sectionSize(1)} ≠ widest widget {widest} + 24"
+    )
+    for r in range(2):
+        cell = tbl.cellWidget(r, 1)
+        assert cell.width() >= cell.sizeHint().width(), (
+            f"row {r}: cell {cell.width()}px < sizeHint {cell.sizeHint().width()}px"
+        )
+
+
+def test_fit_pads_widget_columns_by_custom_item_padding(qapp):
+    """The carve matches the table's own item padding, not a fixed constant."""
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+    from ui.widgets import AppTable, set_flush_table_style
+
+    tbl = AppTable(["Name"], sortable=False, stretch_last=False)
+    tbl.populate_guarded(1)
+    tbl.setItem(0, 0, _item("pyreadstat"))
+    cell = QWidget()
+    lay = QHBoxLayout(cell)
+    lay.addWidget(QPushButton("Reinstall"))
+    tbl.setCellWidget(0, 0, cell)
+    set_flush_table_style(tbl, item_padding="0px 20px")
+    tbl.resize(600, 120)
+    tbl.show()
+    tbl.fit_columns_to_content()
+    QCoreApplication.processEvents()
+    QCoreApplication.processEvents()
+    widest = tbl.cellWidget(0, 0).sizeHint().width()
+    # The 20px sides carve 40px out of the content box, so the column must
+    # add that back for the widget to render at its sizeHint (dv-alir).
+    assert abs(tbl.horizontalHeader().sectionSize(0) - (widest + 40)) <= 1

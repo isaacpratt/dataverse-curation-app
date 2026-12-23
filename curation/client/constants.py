@@ -29,6 +29,12 @@ _RETRYABLE_STATUS = (429, 500, 502, 503, 504)
 # One GET/stream gets this many attempts (the first try plus two retries).
 _RETRY_ATTEMPTS = 3
 
+# Exponential backoff between transport retries: nominally 3s before the
+# second attempt and 6s before the third (±20% jitter, capped). The worst
+# added delay is ~11s, so a genuinely down instance still fails promptly.
+_RETRY_BACKOFF_BASE_SECONDS = 3.0
+_RETRY_BACKOFF_CAP_SECONDS = 12.0
+
 # A server-sent Retry-After longer than this is clamped: a curator should
 # not watch a frozen request for minutes because a proxy sent a bad value.
 _MAX_RETRY_AFTER = 30.0

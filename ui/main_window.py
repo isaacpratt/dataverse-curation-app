@@ -46,6 +46,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -420,6 +421,33 @@ class _CaptionButton(QPushButton):
         self._apply_icon()
 
 
+class _UpdateBadge(QLabel):
+    """A small accent dot over the Settings gear when an update is pending.
+
+    Painted, not styled: the dot is part of the nav button it sits on, and
+    its fill is the theme's STATE_ERROR_GRAPHIC role, so no palette hex or
+    sheet lives in the view.
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedSize(10, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        from ui.theme import role
+
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(role("STATE_ERROR_GRAPHIC")))
+            painter.drawEllipse(0, 0, self.width() - 1, self.height() - 1)
+        finally:
+            painter.end()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, config: Config) -> None:
         super().__init__()
@@ -428,6 +456,11 @@ class MainWindow(QMainWindow):
         self._open_pids: list[tuple[str, str]] = []
         # One restore attempt per window (dv-y9ev).
         self._last_view_restored = False
+        # One palette and one shortcut map at a time (dv-4w4g): the refs are
+        # nulled when the widget is destroyed, so reopening always builds a
+        # fresh dialog instead of stacking another on top.
+        self._palette: QWidget | None = None
+        self._shortcuts_overlay: QWidget | None = None
         self.setWindowTitle(t("main.window_title"))
         # Window-level icon so the Windows taskbar always shows the 16x16
         # mark (main.py also sets it on QApplication; dialogs inherit).
@@ -502,6 +535,11 @@ class MainWindow(QMainWindow):
         self._nav_settings.setAccessibleName(t("main.nav.settings"))
         self._nav_settings.toggled.connect(self._on_settings_toggled)
         nav_lay.addWidget(self._nav_settings)
+        # Pending-update dot on the gear. Cleared when the user opens
+        # About; re-armed on the next launch while an update stays pending.
+        self._update_badge_cleared = False
+        self._settings_badge = _UpdateBadge(self._nav_settings)
+        self._settings_badge.move(22, 1)
 
         self._nav_requirements = AppButton("", kind="nav", size=None)
         self._nav_requirements.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -582,6 +620,11 @@ class MainWindow(QMainWindow):
         # does not garbage-collect them (required on some bindings).
         # The list is the app-level half of the shortcut map (dv-khjy): the
         # palette and the ? overlay are built from the same commands.
+        # All five are WindowShortcuts, so they fire from any child widget
+        # (settings pages, the detail view, the response composer). The "?"
+        # chord is a real QShortcut too (dv-efdz): a type-ahead list swallows
+        # the key before MainWindow.keyPressEvent ever sees it, and Qt's
+        # ShortcutOverride keeps the same shortcut out of text fields.
         try:
             self._shortcuts = [
                 QShortcut(
@@ -603,6 +646,11 @@ class MainWindow(QMainWindow):
                     QKeySequence("Ctrl+K", QKeySequence.SequenceFormat.PortableText),
                     self,
                     self.open_command_palette,
+                ),
+                QShortcut(
+                    QKeySequence("?", QKeySequence.SequenceFormat.PortableText),
+                    self,
+                    self.show_shortcut_overlay,
                 ),
             ]
         except Exception:
@@ -660,6 +708,17 @@ class MainWindow(QMainWindow):
         # report changes live, so follow them while the mode is auto.
         self._install_os_theme_watcher()
 
+        # Update badge on the Settings gear: visible from launch while an
+        # update stays pending, re-armed after every restart, and hidden
+        # for the rest of the session once the user opens About.
+        try:
+            from ui import updater
+
+            updater.bus().stateChanged.connect(lambda *_args: self._sync_update_badge())
+        except Exception:
+            pass
+        self._sync_update_badge()
+
     def _install_os_theme_watcher(self) -> None:
         """Follow the OS colour scheme while the configured mode is auto."""
         from PySide6.QtWidgets import QApplication
@@ -702,12 +761,12 @@ class MainWindow(QMainWindow):
         scroll.setObjectName("PanePageScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        set_sheet(scroll, "page_background")
-        # The pane draws the page surface, so its lane takes the page colour
-        # (dv-nvt4).
+        # One sheet: the page background for the viewport plus the page
+        # lane for its scrollbar (dv-nvt4). Two set_sheet calls would
+        # leave only the lane sheet in place (dv-f5yx follow-up).
         set_sheet(
             scroll,
-            "scrollbar_surface",
+            "page_background_with_lane",
             "QScrollArea#PanePageScroll",
             "SURFACE_PAGE",
         )
@@ -729,8 +788,10 @@ class MainWindow(QMainWindow):
         if detail is not None:
             try:
                 registry.extend(detail.commands())
-            except Exception:
-                pass
+            except Exception as exc:
+                from curation.applog import log
+
+                log(f"command_registry: dataset commands unavailable: {exc}")
         return registry
 
     def _app_commands(self) -> list[Command]:
@@ -814,32 +875,74 @@ class MainWindow(QMainWindow):
         return _open
 
     def open_command_palette(self) -> None:
-        """Show the searchable action list (Ctrl+K)."""
+        """Show the searchable action list (Ctrl+K), one at a time (dv-4w4g)."""
         from ui.command_palette import build_command_palette
 
-        # The palette runs each command's own handler; keep a reference so
-        # the dialog (and its registry) outlives this call.
-        palette = build_command_palette(self.command_registry(), self)
+        existing = self._palette
+        if existing is not None and existing.isVisible():
+            # Already open: bring it to the front rather than stacking a
+            # second palette on top of the first.
+            existing.raise_()
+            existing.activateWindow()
+            return
+        if existing is not None:
+            existing.close()
+            existing.deleteLater()
+
+        # Activation goes through _run_command - the one path the app and
+        # the tests share. Keep a reference so the dialog (and its registry)
+        # outlives this call.
+        palette = build_command_palette(
+            self.command_registry(), self, on_activate=self._run_command
+        )
         self._palette = palette
+        # Null the ref when the widget is destroyed, so a later open always
+        # builds fresh. Identity-guarded: a destroyed signal from a replaced
+        # palette can arrive after the new one was assigned (dv-4w4g).
+        palette.destroyed.connect(lambda *_a, w=palette: self._drop_palette(w))
         palette.show()
 
+    def _drop_palette(self, widget: QWidget) -> None:
+        """Forget a destroyed palette reference (identity-guarded, dv-4w4g)."""
+        if self._palette is widget:
+            self._palette = None
+
     def show_shortcut_overlay(self) -> None:
-        """Show the shortcut map (?) - the palette's own list of chords."""
+        """Show the shortcut map (?), one at a time (dv-4w4g)."""
         from ui.command_palette import build_shortcut_overlay
+
+        existing = self._shortcuts_overlay
+        if existing is not None and existing.isVisible():
+            existing.raise_()
+            existing.activateWindow()
+            return
+        if existing is not None:
+            existing.close()
+            existing.deleteLater()
 
         overlay = build_shortcut_overlay(self.command_registry(), self)
         self._shortcuts_overlay = overlay
+        # Same single-instance discipline as the palette: null the ref on
+        # destroy so the next open builds fresh (dv-4w4g).
+        overlay.destroyed.connect(lambda *_a, w=overlay: self._drop_overlay(w))
         overlay.show()
 
+    def _drop_overlay(self, widget: QWidget) -> None:
+        """Forget a destroyed overlay reference (identity-guarded, dv-4w4g)."""
+        if self._shortcuts_overlay is widget:
+            self._shortcuts_overlay = None
+
     def _run_command(self, command_id: str) -> None:
-        """Run one palette entry through the registry it came from."""
+        """Run one palette entry through the registry it came from.
+
+        Failures are not swallowed here: they propagate to the palette,
+        which logs them, shows them and stays open (dv-8eh9). This method
+        is the thin find-then-run half of that path.
+        """
         command = self.command_registry().find(command_id)
         if command is None:
             return
-        try:
-            command.handler()
-        except Exception:
-            pass
+        command.handler()
 
     # -- the review loop (dv-lv0m) ----------------------------------------
 
@@ -869,7 +972,7 @@ class MainWindow(QMainWindow):
         """Open the next/previous dataset in the queue without a decision."""
         pids = self._queue_pids()
         if not pids:
-            self._dashboard.show_note(t("command.note.queue_empty"))
+            self._note_unreviewed("command.note.queue_empty")
             return
         reviewed = self._reviewed_pids()
         current = ""
@@ -884,7 +987,24 @@ class MainWindow(QMainWindow):
             if pid not in reviewed:
                 self._open_dataset(pid, self._title_for(pid))
                 return
-        self._dashboard.show_note(t("command.note.nothing_unreviewed"))
+        self._note_unreviewed("command.note.nothing_unreviewed")
+
+    def _note_unreviewed(self, key: str) -> None:
+        """Surface a review-loop dead-end on the page the curator is on (dv-biyj).
+
+        The review-loop commands only exist while a dataset page is open, so
+        at the end of a review session the curator is on the detail page -
+        writing the note to the dashboard's status pill hid it on the page
+        underneath. When the detail page is the current page, route the note
+        to its header status chip; otherwise fall back to the dashboard note.
+        """
+        detail = getattr(self, "_detail", None)
+        if detail is not None and self._content_role() == "detail":
+            set_status = getattr(detail, "_set_status", None)
+            if set_status is not None:
+                set_status(t(key), tone="info")
+                return
+        self._dashboard.show_note(t(key))
 
     def _title_for(self, pid: str) -> str:
         row = None
@@ -919,8 +1039,14 @@ class MainWindow(QMainWindow):
             self._settings = SettingsPane(self._config)
             self._settings.saved.connect(self._on_settings_saved)
             self._settings.configurationChanged.connect(self._on_configuration_changed)
-            # Scroll-wrapped: tall panes scroll in place, never grow the window.
-            self._settings_page = self._wrap_pane_page(self._settings)
+            # The Help page's one signal: the request log. Its shortcut map
+            # gets the same live registry the palette and the ? overlay use.
+            self._settings.open_log_requested.connect(self._show_log)
+            self._settings.set_help_command_provider(self.command_registry)
+            # The pane is its own fixed card: each settings tab scrolls
+            # inside it (dv-zif3), so the pane joins the stack directly —
+            # no outer scroll wrapper that could add a page-wide scrollbar.
+            self._settings_page = self._settings
             self._stack.addWidget(self._settings_page)
         return cast("SettingsPane", self._settings)
 
@@ -1183,6 +1309,29 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _pending_update_version(self) -> str | None:
+        try:
+            from ui import updater
+
+            return updater.pending_version()
+        except Exception:
+            return None
+
+    def _sync_update_badge(self) -> None:
+        """Show the gear dot while an update waits and the user has not seen About."""
+        badge = getattr(self, "_settings_badge", None)
+        if badge is None:
+            return
+        pending = self._pending_update_version()
+        badge.setVisible(bool(pending) and not getattr(self, "_update_badge_cleared", False))
+
+    def _clear_update_badge(self) -> None:
+        """User opened About: hide the dot for the rest of this session."""
+        self._update_badge_cleared = True
+        badge = getattr(self, "_settings_badge", None)
+        if badge is not None:
+            badge.hide()
+
     def _can_leave_settings(self) -> bool:
         """Guard every exit from a dirty Settings pane."""
         if self._content_role() != "settings":
@@ -1207,6 +1356,8 @@ class MainWindow(QMainWindow):
                 self._refresh_nav_state()
                 return False
             if name in ("settings", "about", "help"):
+                if name == "about":
+                    self._clear_update_badge()
                 self._open_settings_page(name, role)
             elif name == "log":
                 self._open_log_page(role)
@@ -1274,22 +1425,14 @@ class MainWindow(QMainWindow):
         self._show_pane("settings")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Open the shortcut map on "?" - unless a text field is being typed in.
+        """Pass unhandled keys on to Qt's default handling.
 
-        A QShortcut would fire before the focused widget sees the key, so
-        typing a question mark in the response letter would open the map
-        instead. Key events reach here only when no child handled them,
-        which is exactly "the curator is not typing".
+        The "?" shortcut map used to live here, reached only when no child
+        consumed the key - a type-ahead list (the Settings nav) swallowed it
+        first, so the map could not open from there. It is a WindowShortcut
+        on the window now (dv-efdz), which fires from every child widget
+        while Qt's ShortcutOverride keeps it out of text fields.
         """
-        try:
-            modifiers = event.modifiers()
-            typing_modifier = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
-            if event.key() == Qt.Key.Key_Question and not (modifiers & typing_modifier):
-                self.show_shortcut_overlay()
-                event.accept()
-                return
-        except Exception:
-            pass
         try:
             super().keyPressEvent(event)
         except Exception:

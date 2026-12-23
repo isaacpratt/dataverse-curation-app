@@ -39,6 +39,8 @@ ALLOWED_MESSAGES = (
     re.compile(r"^QFontDatabase: Cannot find font directory"),
     # The offscreen plugin cannot ask a window manager about a fixed size.
     re.compile(r"^This plugin does not support propagateSizeHints\(\)"),
+    # Nor can it raise a window (a repeat Ctrl+K fronting the open palette).
+    re.compile(r"^This plugin does not support raise\(\)"),
 )
 
 _UNEXPECTED: list[str] = []

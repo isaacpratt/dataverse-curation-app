@@ -73,6 +73,9 @@ class MetadataSection(DetailState):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         self._meta_card_body = body
+        # The closed sidebar's toggle takes the right end of this header
+        # row (page.py `_sync_sidebar`); keep the layout reachable.
+        self._meta_header_lay = header_lay
         add_info_tip(
             header_lay,
             t("detail.metadata_check.tip"),

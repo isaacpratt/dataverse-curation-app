@@ -461,12 +461,12 @@ def test_note_without_disposition_defaults_to_acknowledged(detail, monkeypatch):
             pass
 
     monkeypatch.setattr(detail, "_state", lambda: _State())
-    from PySide6 import QtWidgets
+    from ui import dialogs
 
     monkeypatch.setattr(
-        QtWidgets.QInputDialog,
-        "getMultiLineText",
-        staticmethod(lambda *a, **kw: ("looks fine manually", True)),
+        dialogs,
+        "ask_multiline",
+        lambda *_a, **_kw: "looks fine manually",
     )
     detail._dispositions_cache = {}
     key = "rule-id::Note me"

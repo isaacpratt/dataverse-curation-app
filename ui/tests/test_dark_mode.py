@@ -159,6 +159,9 @@ def test_every_qss_generator_accepts_a_theme():
         "workflow_step_qss": lambda t: theme.workflow_step_qss("current", theme=t),
         "workflow_rail_qss": lambda t: theme.workflow_rail_qss(theme=t),
         "page_background_qss": lambda t: theme.page_background_qss("X", theme=t),
+        "dialog_overlay_qss": lambda t: theme.dialog_overlay_qss(theme=t),
+        "dialog_frame_qss": lambda t: theme.dialog_frame_qss(theme=t),
+        "dialog_close_qss": lambda t: theme.dialog_close_qss(theme=t),
     }
     # Caller-supplied palettes: the fill/edge/text arrive as arguments, so
     # the theme only records which table they were resolved against.
@@ -835,10 +838,6 @@ def test_every_surface_retints_on_a_live_switch(qapp):
     finding.setObjectName("ResponseFindingCard")
     set_sheet(finding, "response_card", "SURFACE_CARD", "BORDER_SUBTLE", "solid")
     column.addWidget(finding)
-    row = QFrame()
-    row.setObjectName("ResponseLetterRow")
-    set_sheet(row, "response_tint", "ACCENT_TINT", "QFrame#ResponseLetterRow", 0.32)
-    column.addWidget(row)
     divider = QFrame()
     set_sheet(divider, "rule", "QFrame", "BORDER_SUBTLE")
     column.addWidget(divider)

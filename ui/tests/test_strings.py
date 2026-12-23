@@ -295,12 +295,19 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
     "ui/checks_tree.py": {
         "no check": "legacy id for the status filter; the combo emits 'unchecked'",
     },
+    "ui/support_bundle.py": {
+        "not found": "status word for a missing external tool in the bundle text",
+    },
     "ui/dashboard.py": {
         "whole repository": "cache-slot token for 'no collection selected'",
         "IN REVIEW": "Dataverse state name compared against the server value",
         "dashboard: ready (no token)": "startup-probe label (opt-in temp file)",
         "dashboard: crawl started": "startup-probe label (opt-in temp file)",
         "JetBrains Mono": "font family name for the mono face",
+        "no dataverse api token is configured": "token-refusal classifier needle (never shown)",
+        "rejected the configured api token": "token-refusal classifier needle (never shown)",
+        "to verify the api token": "token-refusal classifier needle (never shown)",
+        "verify the configured api token": "token-refusal classifier needle (never shown)",
         "permission denied": "destructive-failure classifier token (never shown)",
         "no space": "destructive-failure classifier token (never shown)",
         "errno 28": "destructive-failure classifier token (never shown)",
@@ -325,6 +332,10 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
     },
     "ui/main_window.py": {
         "Ctrl+,": "key chord shown by the command map (the catalogue spells it out in prose)",
+        "command_registry: dataset commands unavailable: ": "Log line prefix for a failed dataset-commands build",
+    },
+    "ui/command_palette.py": {
+        "palette command failed: ": "Log line prefix for a failing palette command",
     },
     "ui/gallery.py": {
         "gallery: could not persist theme view ": "Log line prefix for a failed config save",
@@ -436,6 +447,13 @@ _STRUCTURAL_PROSE: dict[str, dict[str, str]] = {
         "lime badge": "the contrast contract names the pair it checks",
         "sky badge": "the contrast contract names the pair it checks",
         "sand badge": "the contrast contract names the pair it checks",
+        "body text on a dialog": "the contrast contract names the pair it checks",
+        "muted text on a dialog": "the contrast contract names the pair it checks",
+        "body text on a dialog footer": "the contrast contract names the pair it checks",
+        "muted text on a dialog footer": "the contrast contract names the pair it checks",
+        "muted text on a dialog hover": "the contrast contract names the pair it checks",
+        "subtle hint text on a dialog hover": "the contrast contract names the pair it checks",
+        "focus ring on a dialog": "the contrast contract names the pair it checks",
     },
     "main.py": {
         "main.py imported": "startup-probe label (opt-in temp file)",
@@ -610,8 +628,6 @@ _TEXT_ATTRS = {
     "addTab",
     "QFileDialog.getSaveFileName",
     "QFileDialog.getOpenFileName",
-    "QInputDialog.getText",
-    "QInputDialog.getItem",
     "QMessageBox.information",
     "QMessageBox.warning",
     "QMessageBox.critical",

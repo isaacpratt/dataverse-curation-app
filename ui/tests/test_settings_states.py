@@ -17,7 +17,6 @@ def _identity_rows(pane: Any):
     return [
         pane._user_identifier.text(),
         pane._user_display.text(),
-        pane._user_super.text(),
         pane._user_affil.text(),
         pane._user_role.text(),
     ]
@@ -40,7 +39,7 @@ def test_identity_value_takes_the_form_field_width(qapp, tmp_path, monkeypatch):
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
@@ -60,21 +59,19 @@ def test_identity_value_takes_the_form_field_width(qapp, tmp_path, monkeypatch):
         pane.deleteLater()
 
 
-def test_theme_controls_live_on_the_general_tab(win):
-    """One light/dark switch on General, no dropdown or auto checkbox."""
-    from PySide6.QtWidgets import QTabWidget
-
-    from ui.widgets import ToggleSwitch
+def test_theme_controls_live_on_the_connection_tab(win):
+    """Light/Dark/System segmented control on Connection, no dropdown."""
+    from PySide6.QtWidgets import QPushButton, QTabWidget
 
     pane = win._ensure_settings()
     tab_widgets = pane.findChildren(QTabWidget)
     assert tab_widgets, "settings has a tab widget"
     labels = [tab_widgets[0].tabText(i) for i in range(tab_widgets[0].count())]
     assert "Appearance" not in labels, labels
-    general_index = labels.index("General")
-    general_page = tab_widgets[0].widget(general_index)
-    assert pane.theme_toggle in general_page.findChildren(ToggleSwitch)
-    # The old dropdown + auto checkbox are gone (2026-11-25).
+    connection_index = labels.index("Connection")
+    connection_page = tab_widgets[0].widget(connection_index)
+    for mode in ("light", "dark", "system"):
+        assert pane._theme_buttons[mode] in connection_page.findChildren(QPushButton)
     assert not hasattr(pane, "theme_mode_combo")
     assert not hasattr(pane, "auto_theme_checkbox")
 
@@ -85,14 +82,16 @@ def test_checked_but_empty_reads_no_user_returned(win):
         None, "Could not verify identity - check the URL/token (see log).", checked=True
     )
     rows = _identity_rows(pane)
-    assert rows[:4] == ["No user returned"] * 4, rows
+    # Only the three profile-value rows are _set_user_info's; the role row
+    # is a separate renderer (_set_collection_role), so it is not asserted.
+    assert rows[:3] == ["No user returned"] * 3, rows
 
 
 def test_unchecked_reads_not_checked_yet(win):
     pane = win._ensure_settings()
     pane._set_user_info(None, "", checked=False)
     rows = _identity_rows(pane)
-    assert rows[:4] == ["Not checked yet"] * 4, rows
+    assert rows[:3] == ["Not checked yet"] * 3, rows
 
 
 def test_profile_payload_renders_fields(win):
@@ -109,7 +108,6 @@ def test_profile_payload_renders_fields(win):
     )
     assert pane._user_identifier.text() == "curator1"
     assert pane._user_display.text() == "Ada Curator"
-    assert pane._user_super.text() == "Yes"
     assert pane._user_affil.text() == "Example U"
     assert pane._user_status.text() == "Connected."
 
@@ -119,7 +117,6 @@ def test_absent_profile_fields_read_not_set(win):
     pane._set_user_info({"identifier": "curator1"}, "", checked=True)
     assert pane._user_identifier.text() == "curator1"
     assert pane._user_display.text() == "Not set"
-    assert pane._user_super.text() == "No"
     assert pane._user_affil.text() == "Not set"
 
 
@@ -154,7 +151,7 @@ def test_empty_token_refresh_stays_offline_and_named(win):
     try:
         pane._refresh_user_info()  # short-circuits locally: no token
         rows = _identity_rows(pane)
-        assert rows == ["Not checked yet"] * 5, rows
+        assert rows == ["Not checked yet"] * 4, rows
     finally:
         pane.token_edit.setText(saved)
 
@@ -166,24 +163,25 @@ def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, mo
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
         labels = [pane._nav.item(i).text() for i in range(pane._nav.count())]
         assert labels == [
-            "General",
-            "Extensions",
-            "Diagnostics",
+            "Connection",
+            "Libraries",
             "Help",
             "About",
         ], labels
         # The tab bar is hidden: the list is the one tab strip.
         assert not pane._tabs.tabBar().isVisible()
         # Selecting an entry swaps the page.
-        pane.select_page("diagnostics")
-        assert pane._tabs.currentWidget() is pane._diag_page
+        pane.select_page("diagnostics")  # legacy alias → connection
+        assert pane._tabs.currentWidget() is pane._tabs.widget(0)
+        pane.select_page("general")  # legacy alias → connection
+        assert pane._tabs.currentWidget() is pane._tabs.widget(0)
         pane.select_page("about")
         assert pane._tabs.currentWidget() is pane._about_page
     finally:
@@ -191,43 +189,51 @@ def test_settings_has_a_vertical_navigation_with_five_entries(qapp, tmp_path, mo
         pane.deleteLater()
 
 
-def test_settings_card_header_wears_the_shared_tint(qapp, tmp_path, monkeypatch):
-    """The header band is the shared role, not a raw hex (dv-p2jr)."""
+def test_settings_card_header_wears_the_shared_pale(qapp, tmp_path, monkeypatch):
+    """The header is the kit-default pale band, not a raw hex (dv-p2jr, dv-gs3c)."""
     from PySide6.QtWidgets import QFrame
 
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
     from ui.theme import role
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
         top = pane._card.findChild(QFrame, "CardTopBar")
         assert top is not None
-        # The sheet is built from the role, so it resolves to the role's colour.
-        assert role("SURFACE_TINT") in top.styleSheet()
+        # The sheet is the kit default, so it carries the pale page role.
+        assert role("SURFACE_PAGE") in top.styleSheet()
     finally:
         pane.close()
         pane.deleteLater()
 
 
-def test_identity_rows_live_on_the_diagnostics_page(qapp, tmp_path, monkeypatch):
-    """The signed-in user moved off General (dv-cjf2)."""
+def test_identity_rows_live_on_the_connection_page(qapp, tmp_path, monkeypatch):
+    """The signed-in user block moved under Check connection (dv-9a40)."""
+    from PySide6.QtWidgets import QWidget
+
     from curation.config import Config
     from ui.settings_dialog import SettingsPane
 
-    monkeypatch.setattr(SettingsPane, "_start_size_worker", lambda self, **_kw: None)
+    monkeypatch.setattr(SettingsPane, "_start_probe_worker", lambda self, **_kw: None)
     cfg = Config()
     cfg.app.workspace = tmp_path
     pane = SettingsPane(cfg)
     try:
-        assert pane._user_affil.parentWidget() is pane._diag_page
-        general = pane._tabs.widget(0)
-        assert pane._user_affil.parentWidget() is not general
-        # The environment facts moved here too.
-        assert pane._diag_text.parentWidget() is pane._diag_page
+        connection_page = pane._tabs.widget(0)
+        # The block sits in a rounded Identity frame inside the tab's
+        # scroll area now (dv-zif3); assert the ancestry, not the immediate
+        # parent, so the rows still count as living on the page.
+        ancestor: QWidget | None = pane._user_affil
+        while ancestor is not None and ancestor is not connection_page:
+            ancestor = ancestor.parentWidget()
+        assert ancestor is connection_page
+        # The environment dump is gone; Diagnostics no longer exists.
+        assert not hasattr(pane, "_diag_page")
+        assert not hasattr(pane, "_diag_text")
     finally:
         pane.close()
         pane.deleteLater()

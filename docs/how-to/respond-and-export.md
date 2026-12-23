@@ -14,7 +14,13 @@ Use these steps after you have [run the checks](run-checks.md) on a dataset.
 
 2. To edit the rules themselves, open **Configure Rules** from the top nav (its page is titled **Review configuration**). Set each metadata field to **Required**, **Optional**, or **Not checked**, and manage text-search rules under **Content-based Rules**. A **Required** rule blocks approval under the active ruleset; an **Optional** rule is a recommendation and never blocks. Rulesets apply per Dataverse (`*` means all instances) and are stored in `requirements_profiles.json` beside `config.json`. Select **Save** to apply your edits or **Revert** to discard them.
 
-3. Open the **Response** page. The letter on the left is assembled from the findings listed in **Recommendations** on the right: every incomplete metadata check and every failed file check. Switch a finding off to drop its paragraph from the letter, edit any paragraph in place — edits are saved automatically per dataset — and pick a severity in the **Show** dropdown above the list to narrow it. **Link highlights** draws a line from each recommendation to its paragraph and highlights both when you hover or edit one; hide the list with the sidebar button, and use a finding's up and down arrows to change where its paragraph appears.
+3. Open the **Response** page. The letter on the left is assembled from the findings listed in **Recommendations** on the right: every incomplete metadata check and every failed file check. The whole letter — opening, paragraphs and closing — is one continuous text surface under a single outline, so you can click and drag to select across paragraph boundaries.
+
+   - Switch a finding off to drop its paragraph from the letter.
+   - Edit the text in place — edits are saved automatically for this dataset.
+   - Pick a severity in the **Show** dropdown above the list to narrow it.
+   - Turn on **Link highlights** to draw a line from each recommendation to its paragraph and highlight both when you hover or edit one.
+   - Hide the list with the sidebar button, and use a finding's up and down arrows to change where its paragraph appears.
 
 4. Use the letter's actions.
 
@@ -24,7 +30,7 @@ Use these steps after you have [run the checks](run-checks.md) on a dataset.
 
    **Reset templates**, above the recommendations, puts every paragraph back to its standard text.
 
-5. Complete the **Sensitivity & ethics review** on the Response page. Answer the five judgment calls: human participants, consent/REB documentation, direct-identifier risk (the automated scan does not count small cells, so check cell sizes yourself), Indigenous data (CARE), and restricted files under terms of use. The two machine-derivable answers are prefilled with a **Suggested:** value from the scans. Answers persist per dataset. If the active ruleset has `requires_sensitivity` set to `true`, selecting **Approve & Publish** stays blocked until every answer is filled in. When the instance supplies curation labels, those labels replace the generic decision options and this particular gate does not apply.
+5. Complete the sensitivity review in the **Dataset checks** card on the dataset page — the rows appear once the checks have run. Answer the five judgment calls: human participants, consent/REB documentation, direct-identifier risk (the automated scan does not count small cells, so check cell sizes yourself), Indigenous data (CARE), and restricted files under terms of use. Each row shows a score chip and an **Evidence** expander with the signals the scans found; record your answer in the row's disposition menu. Answers persist per dataset. If the active ruleset sets `requires_sensitivity` to `true`, approval stays blocked until a disposition is recorded for every question. When the instance supplies curation labels, those labels replace the generic decision options and this particular gate does not apply.
 
 6. Record your decision and curation label in the Assessment controls. Choose a decision — the generic set is **Approve & Publish**, **Contact Author (Revisions Required)**, **Reject Submission**, and **Hold for Internal Review** — and select a [curation label](../reference/glossary.md) from the instance's own set when one is available. A decision that asks for revisions puts the dataset into a waiting state; when the depositor updates the draft, re-run the checks and continue from there. Any later decision closes the follow-up.
 

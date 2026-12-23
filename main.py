@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from curation.startup_probe import mark
 from ui.i18n import t
@@ -166,11 +166,15 @@ def _kick_update_check() -> None:
     """
     import os
 
+    # The env var wins over everything: managed installs can force the
+    # daily check off regardless of the in-app toggle.
     if os.environ.get("DOCENT_NO_UPDATE_CHECK"):
         return
     try:
         from ui import updater
 
+        if not updater.auto_check_enabled():
+            return
         if not updater.is_check_due():
             return
         worker = updater.UpdateCheckWorker(force=False)
@@ -228,6 +232,90 @@ def build_parser() -> argparse.ArgumentParser:
         help=t("app.cli.trace_popups_help"),
     )
     return parser
+
+
+# ---- crash guard ---------------------------------------------------------
+
+_CRASH_WINDOW: Any | None = None
+_SHUTTING_DOWN: bool = False
+
+
+def register_crash_window(window: Any) -> None:
+    """Record the live main window for the crash dialog's anchor.
+
+    The global excepthook is installed before the window exists (the window
+    is built after the hook, so a crash during construction still has no
+    window to anchor to), so the hook reads this module-level holder at
+    crash time instead of closing over a not-yet-built window.
+    """
+    global _CRASH_WINDOW
+    _CRASH_WINDOW = window or None
+
+
+def _mark_shutdown() -> None:
+    """Remember that the app is quitting (``aboutToQuit``).
+
+    A crash raised during shutdown must not open a modal dialog that blocks
+    the process which is trying to exit.
+    """
+    global _SHUTTING_DOWN
+    _SHUTTING_DOWN = True
+
+
+def _live_crash_parent() -> Any | None:
+    """Return the window a crash dialog should anchor to, or None on teardown.
+
+    ``None`` means "print to stderr rather than show a dialog": the app is
+    already quitting, the ``QApplication`` is gone, or the window's native
+    object was destroyed. Any Qt surprise while resolving the parent also
+    folds into ``None`` — showing a dialog is never worth another crash.
+    """
+    try:
+        from PySide6.QtWidgets import QApplication, QWidget
+    except Exception:
+        return None
+    try:
+        if _SHUTTING_DOWN:
+            return None
+        app = cast(QApplication, QApplication.instance())
+        if app is None:
+            return None
+        window = _CRASH_WINDOW
+        if window is None or not isinstance(window, QWidget):
+            try:
+                window = app.activeWindow()
+            except RuntimeError:
+                return None
+        if window is None or not isinstance(window, QWidget):
+            return None
+        # The Python wrapper can outlive its native object; touching it is
+        # what raises when the C++ side is already gone.
+        _ = window.windowTitle()
+        return window
+    except Exception:
+        return None
+
+
+def _excepthook(exc_type: Any, exc: BaseException, tb: Any) -> None:
+    """Global crash guard: a copyable dialog, or a stderr line on teardown.
+
+    The dialog is anchored to the live main window so it is centred on it;
+    once the app is shutting down there is no safe parent, so the traceback
+    goes to stderr instead of a modal dialog that would hang the exit.
+    """
+    import traceback
+
+    msg = "".join(traceback.format_exception(exc_type, exc, tb))
+    try:
+        parent = _live_crash_parent()
+        if parent is None:
+            print(msg, file=sys.stderr)
+            return
+        from ui.dialogs import show_critical
+
+        show_critical(parent, t("app.unexpected_error"), msg)
+    except Exception:
+        print(msg, file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; complexity burns down as dv-hcg decomposition lands
@@ -393,20 +481,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 - grandfathered; c
         return app.exec()
 
     # Global crash guard — show a copyable dialog instead of silently exiting
-    def _excepthook(exc_type: Any, exc: BaseException, tb: Any) -> None:
-        import traceback
-
-        msg = "".join(traceback.format_exception(exc_type, exc, tb))
-        try:
-            from ui.dialogs import show_critical
-
-            show_critical(None, t("app.unexpected_error"), msg)
-        except Exception:
-            print(msg, file=sys.stderr)
-
+    app.aboutToQuit.connect(_mark_shutdown)
     sys.excepthook = _excepthook
 
     window = MainWindow(cfg)
+    register_crash_window(window)
     mark("MainWindow constructed")
     window.show()
     mark("window shown")

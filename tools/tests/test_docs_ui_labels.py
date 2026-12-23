@@ -35,7 +35,7 @@ DOCUMENTED_LABELS: dict[str, str] = {
     "Verify Files": "detail.header.verify_files",
     "Reload Metadata": "detail.header.reload_metadata",
     "Automated checks": "detail.sections.auto_checks",
-    "Test connection": "settings.fields.test_connection",
+    "Check connection": "settings.fields.test_connection",
     "Dataset checks": "detail.sections.dataset_checks",
     "File checks": "detail.sections.file_manifest",
     "Response": "detail.header.response_tab",
