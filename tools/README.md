@@ -12,7 +12,7 @@ script is run directly or through a `poe` task from the repository root.
 | `build/check_version.py` | — | Fails when a release tag disagrees with `engine.__version__`; the release workflow runs it |
 | `build/smoke_app.py` | `poe smoke` | Runs the frozen exe: `--headless --help` plus a CSV/PII probe |
 | `build/clean_tree.py` | `poe clean` | Removes `build/`, `dist/`, `.pyi-cache/` and stray `*.spec` files |
-| `audit/audit_deps.py` | `poe audit` | Vulnerability scan of the locked dependency set (pip-audit/OSV) |
+| `audit/audit_deps.py` | `poe audit` | Vulnerability scan of the locked dependency set (pip-audit/OSV); `audit/audit_allowlist.json` holds time-boxed exceptions for advisories with no fixed release |
 | `audit/make_licenses.py` | `poe license-report` | Writes `dist/licenses.md`, the license inventory |
 | `audit/make_sbom.py` | `poe sbom` | Writes the CycloneDX and SPDX SBOMs |
 | `audit/make_notice.py` | `poe notice` | Writes `dist/NOTICE`, the attribution file |

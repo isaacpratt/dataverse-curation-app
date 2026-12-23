@@ -1,0 +1,9 @@
+[
+  {
+    "id": "CVE-2026-137940",
+    "package": "pillow",
+    "reason": "No fixed Pillow release exists yet (13.0.0 is latest; upstream fix unreleased). Local crash only when an app runs ImageMath divide/modulo on a crafted mode-I TIFF; this app does not use ImageMath. Drop when the fixed release ships (dv-43nl).",
+    "bead": "dv-aax1",
+    "review_after": "2027-01-31"
+  }
+]
