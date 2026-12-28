@@ -696,7 +696,7 @@ requires-dist = [
     { name = "netcdf4", specifier = ">=1.6" },
     { name = "numpy", specifier = ">=2" },
     { name = "openpyxl", specifier = ">=3.1" },
-    { name = "piigex", specifier = ">=0.2.0,<0.3" },
+    { name = "piigex", specifier = ">=0.2.0,<1.3" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "pypdf", specifier = ">=4.0" },
     { name = "pyreadstat", specifier = ">=1.2" },
@@ -1816,14 +1816,14 @@ wheels = [
 
 [[package]]
 name = "piigex"
-version = "0.2.0"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-stdnum" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7d/6e/220cfb579f18a4ab9e6d693fc420f0e0ec5abdcbeb19df27db894e880599/piigex-0.2.0.tar.gz", hash = "sha256:c58a4bdcd569fbda759adaefa17912b9aa49fe9b654979f61d2cd31b1cf04fa3", size = 74356, upload-time = "2026-05-18T15:57:15.67Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6a/24/f063e58ca716d46e7426cc063598daf32887f2e744a40786b1791edbff1c/piigex-1.2.0.tar.gz", hash = "sha256:6270a212900b61749fae1e6beb4c30c14f2ecf5a50e12499c84f5a3a037530fd", size = 566539, upload-time = "2026-12-22T15:29:59.016Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/14/e4571e9ec40b600d467b7360b0728b4548348f4f36f0b1214cbda62124a0/piigex-0.2.0-py3-none-any.whl", hash = "sha256:43af57581d9166aeee866e32fa940e77cd38d4b8c92e1ae382f9242700d09267", size = 72001, upload-time = "2026-05-18T15:57:14.34Z" },
+    { url = "https://files.pythonhosted.org/packages/97/f2/73a151ccf5997596bc0ca222807fd9322c8f5e9b46ecb52b42e60d428791/piigex-1.2.0-py3-none-any.whl", hash = "sha256:62da52bceb36749fdae83d7da8942216429aee20e3b60bd2c4ec66ed8b9aa1d4", size = 263733, upload-time = "2026-12-22T15:29:57.396Z" },
 ]
 
 [[package]]
